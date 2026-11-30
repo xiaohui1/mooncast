@@ -1,20 +1,20 @@
 {
-  "latest_version": "1.4.2",
-  "published_at": "2026-11-27 14:50:46 UTC",
-  "notes": "## 月映 · MoonCast v1.4.2\n\n- 构建基线提交：`2ad7d62`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **播放器内置免 Key 在线搜字幕与本地关联推荐**：\n   - 新增轻量在线字幕搜索引擎（零配置免 Key、国内直连、域名白名单防 SSRF 安全代理），内置本地确定性重排（压制枪版/残片，优先同年份、同季集、同压制版本 `BluRay/REMUX/WEB-DL`、简英双语 > 简中 > 繁中、`.ass > .srt`）；\n   - 已采用的在线字幕自动去重缓存至本地并按「归一化片名 + 年份 + 季集 + 版本特征 + 时间轴偏移」建立关联；**仅当云盘目录内无外挂字幕且命中本地缓存推荐时**，在底部「字幕」按钮亮起小蓝点轻提示，点开顶部即可一键秒载并自动还原上次偏移秒数（目录自带字幕时绝不打扰）。\n2. **纯透明自绘电影级字幕层与右侧独立字幕抽屉（标准播放器 + 一起看同步）**：\n   - 外挂、本地上传与在线搜索字幕全面升级为自绘纯透明 `<SubtitleOverlay>`，彻底去除 macOS Chrome / Safari 原生 `<track>` 强加的圆角黑底框，采用白字主行 + 暖金双语英文次行 + 多向细腻黑边描边；\n   - 打开「字幕」时自动隐藏顶栏与底部工具栏，PC 与手机横屏固定在播放器最右侧全高抽屉（手机横屏维持 5 条/页免滑动点按分页防音量手势冲突），手机竖屏采用底部独立半屏面板不挡上方视频；抽屉内集成 **「轨道 / 在线搜 / 调整」** 三标签，支持时间轴偏移（`-2s / -0.5s / +0.5s / +2s / 归零`）、字号滑块与上下位置滑块（字号/位置全局持久记住）。\n3. **播放器点击唤醒工具栏与全屏静置自动藏指针（标准播放器 + 一起看同步）**：\n   - 移除视频画面鼠标移入自动弹出工具栏，改为**点击视频画面才唤醒工具栏**（点字幕抽屉外空白处仅关闭抽屉、不误弹工具栏也不误暂停）；\n   - 工具栏隐藏且正在播放时，鼠标静止 2.2 秒自动隐藏指针，轻移鼠标仅唤醒指针绝不弹出工具栏遮挡字幕。\n4. **后台「本地缓存管理」新增独立「在线字幕缓存」**：\n   - 管理后台「系统配置 → 本地缓存管理」升级为规整四宫格（移动端单列），新增第 4 块「在线字幕缓存」，实时展示缓存字幕文件数、片名关联数与磁盘体积，并提供独立的 **「清空字幕缓存」** 按钮（与搜片、豆瓣、海报缓存严格隔离）。\n5. **观看历史按搜索关键词命名与自动补全封面**：\n   - 从首页或搜片框进入预览时，观看历史标题第一优先使用搜索关键词（彻底告别防和谐火星文或画质子目录名），首页点击海报搜片同步直带现成封面；\n   - 写入无封面观看历史时后台异步按搜索关键词走「本地影库复用 → TMDB / 豆瓣双源刮削」静默补图（零阻塞起播）；首页「继续观看」新增「查看全部」跳转，历史页新增一键「补全缺失封面」给旧记录补图。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.2 && unzip -q mooncast-v1.4.2-docker-kit.zip -d mooncast-1.4.2\ncd mooncast-1.4.2 && chmod +x auto-update.sh && docker compose up -d\n```\n\n### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.2_x86.fpk`\n- ARM64 机型：`mooncast_1.4.2_arm.fpk`\n",
-  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.2",
+  "latest_version": "1.4.3",
+  "published_at": "2026-11-30 12:36:58 UTC",
+  "notes": "## 月映 · MoonCast v1.4.3\n\n- 构建基线提交：`58ec005`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **长视频 HLS 缓冲断流自愈与浏览器磁盘缓存控制（全链路 7 环节加固）**：\n   - 修复视频分片代理响应错误携带缓存头导致连续观看 4K 电影时浏览器磁盘缓存暴涨至 1GB+ 的问题，分片响应统一改为 `Cache-Control: no-store`；\n   - 服务端流代理改用单例长连接池复用，将本地流签名与分片签名有效期由 `2h / 3h` 延长至 **8 小时**，并将文件与分片序号纳入 HMAC 签名防篡改；当上游分片偶发返回 `401/403/410` 时后端自动防抖刷新清单并透明重试，同时对上游报错中的敏感凭证参数脱敏防日志泄露；\n   - 前端标准播放器与「一起看」放映室统一接入托管版 `hls.js` 长播自愈引擎：设置 `backBufferLength: 30`（自动释放 30 秒前历史缓冲，彻底防止 4K 长播撑爆浏览器 MSE 内存）、`maxBufferSize: 120MB` 与跨洞容错；将一次性错误恢复升级为 60 秒滑动窗口可重复恢复，并补齐一起看房间的完整 HLS 错误自愈；\n   - 新增**三阶主动卡顿看门狗**：播放中停滞自动唤醒拉流 → 微小跨洞推进 → 静默热重建清单并自动续播回当前秒数，彻底告别卡死后必须手动拖动进度条的问题（同步覆盖 Safari 原生 HLS 与直链模式）。\n2. **修复 macOS Chrome 原生全屏左右边缘 1px 白线闪烁**：\n   - 新增 `:fullscreen` / `::backdrop` 全局纯黑兜底与播放器稳定硬件合成层（`translateZ(0)`）；在原生全屏状态下将视频上方控制栏、遥测胶囊与弹层的毛玻璃滤镜降级为纯半透明黑底，避免诱发 macOS Chrome CoreAnimation 视频合成层反复切换产生边缘闪烁（非全屏与 PC/移动端交互保持原貌）。\n3. **清空海报缓存保护在用封面 & 缺失海报自动异步补全**：\n   - 后台执行「清空海报缓存」前自动汇总影库（海报、背景图、剧照）与未删除观看历史正在引用的全部封面路径建立保护白名单，严格跳过受保护封面，仅清理无引用的临时/孤儿缓存；后台「海报图片缓存」卡片同步升级展示「受保护张数 · 可清理张数」；\n   - 访问影库、观看历史或点击「补全缺失封面」时自动检测本地磁盘文件是否已丢失，并去重派发后台异步重拉补全且持久化回写，补全后自动受白名单保护；影库/首页/历史页海报加载失败时优雅展示占位卡片，杜绝原生裂图。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.3 && unzip -q mooncast-v1.4.3-docker-kit.zip -d mooncast-1.4.3\ncd mooncast-1.4.3 && chmod +x auto-update.sh && docker compose up -d\n```\n\n### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.3_x86.fpk`\n- ARM64 机型：`mooncast_1.4.3_arm.fpk`\n",
+  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.3",
   "assets": {
     "linux-amd64": {
-      "name": "mooncast-v1.4.2-linux-amd64.tar.gz",
-      "size": 14358234,
-      "sha256": "d0b284212c0a065ecc3d1e5ecda004a3474930b25bc64d3024d05016844af40b",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.2/mooncast-v1.4.2-linux-amd64.tar.gz"
+      "name": "mooncast-v1.4.3-linux-amd64.tar.gz",
+      "size": 14377162,
+      "sha256": "0eb43993bcd5a788941ae3d743de06845e3a852e1d60a0363266f7f4fb193f61",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.3/mooncast-v1.4.3-linux-amd64.tar.gz"
     },
     "linux-arm64": {
-      "name": "mooncast-v1.4.2-linux-arm64.tar.gz",
-      "size": 12186890,
-      "sha256": "8f55c617a8513d5a881d735283abae75976c39b3c60581a328772e36729407bd",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.2/mooncast-v1.4.2-linux-arm64.tar.gz"
+      "name": "mooncast-v1.4.3-linux-arm64.tar.gz",
+      "size": 12205805,
+      "sha256": "470da111570005052725ac98b2ebd6d67f3e7e7cc135cc2c920302f656f1f483",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.3/mooncast-v1.4.3-linux-arm64.tar.gz"
     }
   }
 }
