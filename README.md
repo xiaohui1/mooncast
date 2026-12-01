@@ -1,107 +1,73 @@
-<p align="center">
-  <img src="assets/logo.svg" width="92" height="92" alt="月映 · MoonCast" />
-</p>
-
 <h1 align="center">月映 · MoonCast</h1>
 
 <p align="center">
-  <b>私人夸克云影院 — 本地确定性搜片排序 · 302 蓝光直连 · 一起看放映室 · 双源刮削 · 原子整体换源</b>
+  轻量私有云盘家庭影院 · 4K 原画 302 极速直连 · 多端同步观影
 </p>
 
 <p align="center">
-  <a href="https://github.com/xiaohui1/mooncast/releases">📦 下载安装包</a> ·
-  <a href="docs/ALGORITHMS.md">🧠 核心算法白皮书</a> ·
-  <a href="docs/DEPLOY.md">🚀 部署指南</a> ·
-  <a href="docs/FAQ.md">❓ 常见问题</a> ·
-  <a href="CHANGELOG.md">📝 更新日志</a>
+  <a href="https://github.com/xiaohui1/mooncast/releases">📦 下载中心 (Releases)</a> ·
+  <a href="CHANGELOG.md">📝 更新日志 (CHANGELOG)</a> ·
+  <a href="docs/ALGORITHMS.md">🧠 核心算法白皮书</a>
 </p>
 
-> **声明**：本仓库仅用于分发编译成品（Docker 镜像、飞牛 fnOS `.fpk` 安装包、独立二进制）、部署文档、算法白皮书与运维技能，**不包含源代码**；项目本身不内置任何影视资源，所有搜索结果均来自公开网络聚合与用户个人网盘凭证。
+> 本仓库为 **月映 · MoonCast 公开成品与文档仓库**，仅发布编译成品安装包（飞牛 fnOS `.fpk`、Docker 镜像、Linux 独立二进制、Android 手机/TV `.apk`）、更新索引（`version.json` / `packages.json`）、更新日志与脱敏技术文档。
 
 ---
 
 ## 核心特性
 
-* **9 级本地搜片排序、低并发验活与渐进加载**：
-  * 双层降噪（多链接汇总帖局部上下文隔离、防和谐标题归一化、非影视与 `<30MB` 空包拦截），8 线程分页验活 + 单条 403 违规隔离 + 连续 2 次 429 温和冷却，首屏 20 条秒出并静默补齐至 60 条；
-  * 零额外请求识破标题党虚标集数、多季合集严格优先单季、短剧/衍生片自动降权、剥离网盘 SVIP 伪 60 帧广告语、按单集均体积/整片体积客观加权与同字节克隆沉底。
-* **4K 蓝光 302 直连 & PC / 移动端双视图影院播放器**：
-  * 302 原画直连零 NAS 代理流量；桌面端提供 macOS 悬浮毛玻璃影院与快捷键，移动端（竖屏/横屏）采用独立双视图布局（极简单行底栏、全屏右侧选集抽屉、彻底防滚动误触）；
-  * 内置 6 阶段外挂字幕编码自动探测（原生兼容 UTF-16 LE/BE、GB18030/GBK）、ASS 矢量绘图坐标滤除与 5 级中文字幕智能持久关联。
-* **「一起看」共享观影房间**：
-  * 支持最多 5 人跨网同步观影、房主控制权开关、30 秒周期 NTP RTT 半程偏移校准、三段式无感漂移追赶（`<0.8s` 死区 / `0.8s~3.0s` 施加 `±3%` 平滑倍速 / `>=3.0s` 硬跳）、弱网缓冲保护与单向显式指令零回环。
-* **全链路 0ms 异步清理 & 追更「原子整体换源」**：
-  * 预览关闭 0ms 立刻止声关窗，所有夸克临时目录与回收站清理全部后台异步执行；
-  * 目录树与追更统一执行四档八级画质优选（`4K 60帧高码 > 4K 60帧 > 4K 高码 > 4K HDR > 4K > 1080P > 杜比视界沉底`），原分享失效时支持一键「原子整体换源」（新仓转存成功后再切换数据库并后台异步清理旧云盘目录，绝不丢片）。
-* **TMDB + 豆瓣双源刮削、账号安全加固 & 后台一键系统更新**：国内直连豆瓣自动兜底与 30 分钟双层缓存、防伪造真实 IP 分档限流、注册验证码及管理员多节点一键测速升级。
+- **4K 原画 302 极速直连（零 NAS 代理流量）**：播放直连获取云盘高码原画流，Android 原生端内置多线程本地 Range 代理直连 CDN，4K 杜比视界与高码 REMUX 秒开流畅、零服务端中转带宽压力。
+- **全站聚合搜片与 9 级本地排序**：内置多源聚合搜片与单飞并发合并，双层上下文降噪自动过滤标题党虚标、非影视与空包资源，8 线程按需验活并支持首屏 20 条秒出与滚动续拉。
+- **文件夹级精准追更与原子整体换源**：自动按画质评分优选高码片源并主动避开普通屏幕偏色的杜比视界资源；追更源失效后支持一键先验转存再原子切换，旧目录异步清理不丢片。
+- **「一起看」共享放映室**：支持多人同看、房主进度控制、30 秒周期 NTP RTT 校准与平滑变速追赶同步，弱网环境自动保护不打断缓冲。
+- **全链路外挂字幕与免 Key 在线搜字幕**：内置 6 阶段编码探测（完美兼容 UTF-16 / GBK / UTF-8）与 ASS 矢量绘图过滤，支持无字幕小蓝点推荐与纯透明电影级自绘字幕层。
+- **多端统一体验与云端同步**：个人影库、观看历史、搜索历史与字幕偏好跨端云同步；移动端底部悬浮导航搭配全层级返回手势拦截，操作顺滑跟手。
 
 ---
 
-## 核心本地算法一览（100% 确定性算法 · 零外部 AI 依赖）
+## 服务端与多端客户端部署矩阵
 
-月映的核心体验不依赖昂贵且不稳定的云端 AI，而是由四大 **100% 本地确定性工程算法** 驱动——毫秒级响应、完全可复现、全链路单元测试回归把关：
+所有安装包均在 [GitHub Releases](https://github.com/xiaohui1/mooncast/releases) 页面统一发布，并提供 `SHA256SUMS` 校验文件：
 
-| 算法引擎 | 解决的核心痛点 | 关键技术机制 |
+| 平台 / 形态 | 交付产物 | 说明 |
 | :--- | :--- | :--- |
-| **一、搜片降噪与 9 级排序** | 死链泛滥、汇总帖串片、标题虚标集数、短剧与伪 60 帧广告抢榜 | L1/L2 双层净化 · 8 线程分页验活 · `403` 隔离与连续 2 次 `429` 冷却 · `include_items` 虚标识破 · 双版体积折半与同字节克隆沉底 |
-| **二、目录画质与原子换源** | 杜比视界在普通屏幕绿紫偏色、追更断链后重找源易错集/留垃圾 | 杜比音轨隔离 · `400→10` 四档八级评分 · 单集均体积破平 · 纯杜比兜底 · 新仓转存 + 后台异步删旧仓 |
-| **三、一起看放映室同步** | 多端跨网进度漂移、频繁 seek 卡顿与多端相互触发 ping-pong 震荡 | 30s NTP RTT 半程偏移校准 · 期望播放点推算 · 三段式漂移校准（`±3%` 无感变速）· `readyState < 3` 缓冲保护 · 操作者回显忽略 |
-| **四、外挂字幕全链路解码** | 原盘 UTF-16/GBK 字幕加载失败、ASS 矢量特效坐标刷屏、切集丢字幕 | 6 阶段 BOM / 奇偶位 `0x00` 启发式编码探测 · ASS `[Events]` 作用域与 `{\p1}` 绘图过滤 · 5 级关联与简英双语优先打分 |
-
-> 👉 **查看完整数学公式、流程图与状态机详解：[阅读《核心算法与工程架构白皮书》](docs/ALGORITHMS.md)**
+| **飞牛 fnOS（x86_64 / ARM64）** | `mooncast_<版本号>_x86.fpk` / `mooncast_<版本号>_arm.fpk` | 飞牛应用中心「手动安装」上传对应架构 `.fpk` 即可使用 |
+| **Docker Compose** | `ghcr.io/xiaohui1/mooncast:latest` · `mooncast-v<版本号>-docker-kit.zip` | 单 `/data` 目录持久化，支持 `amd64` 与 `arm64` 多架构自动拉取 |
+| **Linux 独立二进制** | `mooncast-v<版本号>-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 单二进制开箱即用，内嵌前端静态资源，仅需指定数据目录即可运行 |
+| **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放、杜比视界/多音轨/ASS 字幕、全层级返回拦截、支持 OTA 原地升级 |
+| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器交互、TV 扫码配对、HDMI 音频直通，支持 OTA 原地升级 |
+| **Windows / macOS 桌面端** | *规划建设中* | 敬请期待（将采用原生窗口 + `mpv` 硬解架构） |
 
 ---
 
-## 快速部署
+## 快速部署指引
 
-### 方式一：Docker 一键部署（推荐，单目录 `/data` 持久化）
+### 1. Docker 一键部署（单目录 `/data` 持久化）
 
-```yaml
-services:
-  mooncast:
-    image: ghcr.io/xiaohui1/mooncast:latest
-    container_name: mooncast
-    restart: unless-stopped
-    ports:
-      - "5220:5220"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      - TZ=Asia/Shanghai
-      - MOONCAST_DATA=/data
-    volumes:
-      - ./data:/data
-```
-
-或直接前往 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast-vX.Y.Z-docker-kit.zip` 解压后执行：
+从 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应版本的 `mooncast-v<版本号>-docker-kit.zip`：
 
 ```bash
-docker compose up -d
+mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
+cd mooncast && chmod +x auto-update.sh && docker compose up -d
 ```
 
-### 方式二：飞牛 fnOS 原生安装包（`.fpk`）
+服务默认监听 `5220` 端口，全部数据库、海报缓存与运行日志均保存在挂载的 `/data` 目录中。
 
-1. 前往 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应架构安装包：
-   * x86_64 机型：`mooncast_X.Y.Z_x86.fpk`
-   * ARM64 机型：`mooncast_X.Y.Z_arm.fpk`
-2. 打开飞牛应用中心 → **手动安装** → 上传 `.fpk` 完成安装（默认端口 `5220`）。
+### 2. 飞牛 fnOS 安装
 
----
+1. 根据设备处理器架构在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast_<版本号>_x86.fpk` 或 `mooncast_<版本号>_arm.fpk`；
+2. 打开飞牛「应用中心 → 手动安装」，上传 `.fpk` 文件并按向导完成安装。
 
-## 首次使用说明
+### 3. Android 手机 / Android TV 客户端安装与升级
 
-1. 启动后访问 `http://<你的设备IP>:5220`。
-2. 首次启动会在挂载目录 `/data/init_credentials.txt` 生成初始管理员账号与随机密码（日志中也会输出）。
-3. 登录后进入顶部 **「管理」** 页面：
-   * 扫码登录更新 **夸克 Web Cookie** 与 **QuarkTV 4K 凭证**；
-   * 其余路径、游客限流、临时缓存与刮削源均有开箱即用的默认配置，可按需微调。
+1. 手机下载 `mooncast-mobile-v<版本号>.apk`，电视/盒子下载 `mooncast-tv-v<版本号>.apk`；
+2. 正式发布版采用固定 Release 签名，后续新版本支持在 APP 内检测更新并 **原地覆盖升级**；
+3. 若此前曾安装过早期测试版（随机签名或 `-debug.apk`），首次切换至正式固定签名版时请先卸载旧包一次。
 
 ---
 
-## 文档导航
+## 相关文档与说明
 
-* [核心算法与工程架构白皮书（搜片排序 / 放映室同步公式 / 字幕解码）](docs/ALGORITHMS.md)
-* [完整部署与升级指南（Docker / 飞牛 / 反代）](docs/DEPLOY.md)
-* [常见问题与防风控说明](docs/FAQ.md)
-* [版本更新日志](CHANGELOG.md)
-* [AI 自动部署技能](skills/mooncast-deploy/SKILL.md)
+- 更新详情与历史演进：[`CHANGELOG.md`](CHANGELOG.md)
+- 本地确定性算法与工程原理：[`docs/ALGORITHMS.md`](docs/ALGORITHMS.md)
+- 发布包完整性校验：每次随 Release 附带 `SHA256SUMS`，下载后可执行 `sha256sum -c SHA256SUMS` 校验。
