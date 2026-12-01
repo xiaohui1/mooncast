@@ -1,20 +1,20 @@
 {
-  "latest_version": "1.4.4",
-  "published_at": "2026-12-01 08:51:00 UTC",
-  "notes": "## 月映 · MoonCast v1.4.4\n\n- 构建基线提交：`516d02c`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）、`Android 手机`、`Android TV`（`.apk`）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **Android 手机 WebView 壳与双形态原生播放升级**：\n   - 手机端采用全面屏安全区 WebView 壳 + `MoonCastNative` 原生桥接，内建 Media3 + libmpv 备用双内核播放引擎与本地多线程 Range 代理，原生支持杜比视界、多音轨切换及 `.ass` / `.srt` 外挂字幕渲染；\n   - Android TV 端同步提供 Leanback 遥控器交互、扫码配对与 HDMI 音频直通支持。\n2. **播放器交互与弹窗体验打磨**：\n   - 播放器全部原生悬浮窗（选集、字幕、画质、音轨、视轨、字幕设置、媒体信息）统一增加右上角关闭按钮、居中弹出与点击外部关闭支持；\n   - 修复移动端播放器右侧功能栏三图标未随控制栏自动隐藏的问题，并精简全局客户端设置中的冗余配置项。\n3. **APK 返回手势全层级拦截（Android ↔ Web 联动）**：\n   - 建立前端 LIFO 返回拦截栈与原生 `WebView` 联动机制，手势/按键返回按「顶层弹窗与选集抽屉 → 搜片结果回首页 / 退出放映室 → 非首页 Tab 切回首页 → 首页双击退出」四级优先级逐层响应，彻底解决详情弹窗或搜片子页返回直接触发退出提示的问题。\n4. **移动端底部悬浮导航与搜索历史云同步**：\n   - 优化移动端底部悬浮导航栏交互与视觉体验，提升单手操作流畅度；\n   - 新增按账号隔离的搜索历史云端同步，多端（Web / 手机）切换无缝继承近期搜片记录。\n5. **双仓自动同步发布安卓客户端与 OTA `version.json`**：\n   - 升级 GitHub Actions 发布流水线为 `meta` / `build_server` / `build_android` / `publish_release` 并行架构，支持 `skip_server` 纯客户端发版模式；\n   - 每次正式发版自动将服务端安装包、Android 手机/TV APK、统一 `SHA256SUMS` 与客户端 OTA `version.json` 同步发布至公开仓 Release，并自动同步脱敏首页 `README.md`、`CHANGELOG.md` 与 `docs/ALGORITHMS.md`。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.4 && unzip -q mooncast-v1.4.4-docker-kit.zip -d mooncast-1.4.4\ncd mooncast-1.4.4 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.4_x86.fpk`\n- ARM64 机型：`mooncast_1.4.4_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.4.4-linux-amd64.tar.gz`（13.7 MB）\n- `linux-arm64`：`mooncast-v1.4.4-linux-arm64.tar.gz`（11.7 MB）\n\n### 原生客户端安装包（Android 手机 / Android TV）\n- **Android 手机版**：`mooncast-mobile-v1.4.4.apk`（44.9 MB）— 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放\n- **Android TV 版**：`mooncast-tv-v1.4.4.apk`（45.6 MB）— Leanback 遥控器界面 + 扫码配对 + HDMI 音频直通\n- **客户端 OTA 索引**：`version.json`（同步用于应用内更新检测与 SHA-256 校验）\n- **覆盖升级提示**：本版本采用固定 Release 签名，支持后续版本应用内 OTA 原地覆盖升级；若设备当前安装的是早期随机签名版或 `-debug.apk`，首次升级需先卸载旧包再安装本版本，此后即可直接覆盖升级。\n",
-  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.4",
+  "latest_version": "1.4.5",
+  "published_at": "2026-12-01 12:40:01 UTC",
+  "notes": "## 月映 · MoonCast v1.4.5\n\n- 构建基线提交：`8ab4db4`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）、`Android 手机`、`Android TV`（`.apk`）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **旧机 / 联发科机型 EXO 硬解失败自动降级**：\n   - `MoonCastPlayerActivity` 精准识别 `ERROR_CODE_DECODING_FAILED` 等硬解崩溃错误，EXO 硬解失败时不再原地重复重试，自动无缝切换至 MPV 内核并续播当前进度；若 MPV 硬解仍不兼容，继续自动降级为 MPV 软解（`hwdec=no`）。\n2. **移动端影片详情弹窗层级与布局修复**：\n   - 提升影库详情弹窗遮罩层至 `z-50`（高于底部悬浮导航栏 `z-40`），设置 `max-h-[88dvh]` 与底部安全区留白，彻底解决「删除收藏」等底部按钮被底栏遮挡的问题；\n   - 移动端剧情简介默认折叠为 3 行并支持「展开 / 收起」切换（PC 端保持原样不动）。\n3. **安卓清后台 / 切线路登录态持久化防丢失**：\n   - 全链路调用 `CookieManager.flush()` 强制 Cookie 落盘，结合原生 `PrefsStore` 持久化与跨线路自动续种 `mooncast_token` Cookie，并在前端退出登录时同步清空原生凭证，确保清后台、切换访问线路及固定签名覆盖升级后登录态均不丢失。\n4. **搜片结果页按钮与国内直链 OTA 分发优化**：\n   - 搜片结果页返回操作按钮优化为「返回」，提升移动端单手操作直觉；\n   - 完善 Gitee 国内直链自动分发与端内 OTA 原地覆盖升级链路。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.5 && unzip -q mooncast-v1.4.5-docker-kit.zip -d mooncast-1.4.5\ncd mooncast-1.4.5 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.5_x86.fpk`\n- ARM64 机型：`mooncast_1.4.5_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.4.5-linux-amd64.tar.gz`（13.7 MB）\n- `linux-arm64`：`mooncast-v1.4.5-linux-arm64.tar.gz`（11.7 MB）\n\n### 原生客户端安装包（Android 手机 / Android TV）\n- **Android 手机版**：`mooncast-mobile-v1.4.5.apk`（44.9 MB）— 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放\n- **Android TV 版**：`mooncast-tv-v1.4.5.apk`（45.6 MB）— Leanback 遥控器界面 + 扫码配对 + HDMI 音频直通\n- **客户端 OTA 索引**：`version.json`（同步用于应用内更新检测与 SHA-256 校验）\n- **覆盖升级提示**：本版本采用固定 Release 签名，支持后续版本应用内 OTA 原地覆盖升级；若设备当前安装的是早期随机签名版或 `-debug.apk`，首次升级需先卸载旧包再安装本版本，此后即可直接覆盖升级。\n",
+  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.5",
   "assets": {
     "linux-amd64": {
-      "name": "mooncast-v1.4.4-linux-amd64.tar.gz",
-      "size": 14406227,
-      "sha256": "327e4af257521e013d9122a25d9a79877dec6068330462ead333c4af6488b7fc",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.4/mooncast-v1.4.4-linux-amd64.tar.gz"
+      "name": "mooncast-v1.4.5-linux-amd64.tar.gz",
+      "size": 14405499,
+      "sha256": "266a960b27787aa3ae80316f9cc85622060ffdffd5d4e77add478dba6aff71fe",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.5/mooncast-v1.4.5-linux-amd64.tar.gz"
     },
     "linux-arm64": {
-      "name": "mooncast-v1.4.4-linux-arm64.tar.gz",
-      "size": 12232566,
-      "sha256": "306e82af97e29806b7326f94465e5e74907ec42720e8c06142890598c97b9c2f",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.4/mooncast-v1.4.4-linux-arm64.tar.gz"
+      "name": "mooncast-v1.4.5-linux-arm64.tar.gz",
+      "size": 12233079,
+      "sha256": "b274faa8745b07570e334c72e5ac0408ba9797d82291055083c30e007d6e0545",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.5/mooncast-v1.4.5-linux-arm64.tar.gz"
     }
   }
 }
