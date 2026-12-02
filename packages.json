@@ -1,20 +1,20 @@
 {
-  "latest_version": "1.4.5",
-  "published_at": "2026-12-01 12:40:01 UTC",
-  "notes": "## 月映 · MoonCast v1.4.5\n\n- 构建基线提交：`8ab4db4`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）、`Android 手机`、`Android TV`（`.apk`）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **旧机 / 联发科机型 EXO 硬解失败自动降级**：\n   - `MoonCastPlayerActivity` 精准识别 `ERROR_CODE_DECODING_FAILED` 等硬解崩溃错误，EXO 硬解失败时不再原地重复重试，自动无缝切换至 MPV 内核并续播当前进度；若 MPV 硬解仍不兼容，继续自动降级为 MPV 软解（`hwdec=no`）。\n2. **移动端影片详情弹窗层级与布局修复**：\n   - 提升影库详情弹窗遮罩层至 `z-50`（高于底部悬浮导航栏 `z-40`），设置 `max-h-[88dvh]` 与底部安全区留白，彻底解决「删除收藏」等底部按钮被底栏遮挡的问题；\n   - 移动端剧情简介默认折叠为 3 行并支持「展开 / 收起」切换（PC 端保持原样不动）。\n3. **安卓清后台 / 切线路登录态持久化防丢失**：\n   - 全链路调用 `CookieManager.flush()` 强制 Cookie 落盘，结合原生 `PrefsStore` 持久化与跨线路自动续种 `mooncast_token` Cookie，并在前端退出登录时同步清空原生凭证，确保清后台、切换访问线路及固定签名覆盖升级后登录态均不丢失。\n4. **搜片结果页按钮与国内直链 OTA 分发优化**：\n   - 搜片结果页返回操作按钮优化为「返回」，提升移动端单手操作直觉；\n   - 完善 Gitee 国内直链自动分发与端内 OTA 原地覆盖升级链路。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.5 && unzip -q mooncast-v1.4.5-docker-kit.zip -d mooncast-1.4.5\ncd mooncast-1.4.5 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.5_x86.fpk`\n- ARM64 机型：`mooncast_1.4.5_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.4.5-linux-amd64.tar.gz`（13.7 MB）\n- `linux-arm64`：`mooncast-v1.4.5-linux-arm64.tar.gz`（11.7 MB）\n\n### 原生客户端安装包（Android 手机 / Android TV）\n- **Android 手机版**：`mooncast-mobile-v1.4.5.apk`（44.9 MB）— 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放\n- **Android TV 版**：`mooncast-tv-v1.4.5.apk`（45.6 MB）— Leanback 遥控器界面 + 扫码配对 + HDMI 音频直通\n- **客户端 OTA 索引**：`version.json`（同步用于应用内更新检测与 SHA-256 校验）\n- **覆盖升级提示**：本版本采用固定 Release 签名，支持后续版本应用内 OTA 原地覆盖升级；若设备当前安装的是早期随机签名版或 `-debug.apk`，首次升级需先卸载旧包再安装本版本，此后即可直接覆盖升级。\n",
-  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.5",
+  "latest_version": "1.4.6",
+  "published_at": "2026-12-02 02:31:58 UTC",
+  "notes": "## 月映 · MoonCast v1.4.6\n\n- 构建基线提交：`fcb5dd2`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）、`Android 手机`、`Android TV`（`.apk`）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **Android「服务器与订阅」页同步生效线路与清空恢复自动优选**：\n   - 打开「服务器与订阅」页时，`手动服务器地址` 优先展示当前实际连通线路（`resolveEffectiveBaseUrl()`），与外层「客户端设置」保持一致；\n   - 清空手动地址点击「保存并连接」时彻底清除旧手动地址并恢复自动订阅优选；仅改订阅地址或未变更自动优选线路直接保存时不再锁死为手动地址；\n   - 修复浅色背景下左上角返回箭头不可见问题，补充「留空保存即恢复自动订阅优选」提示，并将顶部输入框标签精简为「订阅地址」。\n2. **飞牛 fnOS `.fpk` 支持自定义端口与可见共享目录持久化**：\n   - 新增安装向导 `wizard/install` 与配置向导 `wizard/config`，支持安装及后续应用设置中自定义 Web 访问端口（`1-65535` 校验）；\n   - 启动与回调脚本自动解析飞牛共享数据目录（`$TRIM_DATA_SHARE_PATHS` 首目录，不可用时回落 `$TRIM_PKGVAR`）持久化 `data` 与 `logs`，首次检测到旧版 `$TRIM_PKGVAR/data/mooncast.db` 时自动平滑迁移，卸载保留共享目录数据不丢失；\n   - 回调动态同步 `$TRIM_APPDEST/ui/config` 端口并在配置变更且服务运行时自动重启生效；`main` 停机增加最多 5 秒优雅等待保护 SQLite WAL 落盘。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.4.6 && unzip -q mooncast-v1.4.6-docker-kit.zip -d mooncast-1.4.6\ncd mooncast-1.4.6 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.4.6_x86.fpk`\n- ARM64 机型：`mooncast_1.4.6_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.4.6-linux-amd64.tar.gz`（13.7 MB）\n- `linux-arm64`：`mooncast-v1.4.6-linux-arm64.tar.gz`（11.7 MB）\n\n### 原生客户端安装包（Android 手机 / Android TV）\n- **Android 手机版**：`mooncast-mobile-v1.4.6.apk`（44.9 MB）— 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放\n- **Android TV 版**：`mooncast-tv-v1.4.6.apk`（45.6 MB）— Leanback 遥控器界面 + 扫码配对 + HDMI 音频直通\n- **客户端 OTA 索引**：`version.json`（同步用于应用内更新检测与 SHA-256 校验）\n- **覆盖升级提示**：本版本采用固定 Release 签名，支持后续版本应用内 OTA 原地覆盖升级；若设备当前安装的是早期随机签名版或 `-debug.apk`，首次升级需先卸载旧包再安装本版本，此后即可直接覆盖升级。\n",
+  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.4.6",
   "assets": {
     "linux-amd64": {
-      "name": "mooncast-v1.4.5-linux-amd64.tar.gz",
-      "size": 14405499,
-      "sha256": "266a960b27787aa3ae80316f9cc85622060ffdffd5d4e77add478dba6aff71fe",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.5/mooncast-v1.4.5-linux-amd64.tar.gz"
+      "name": "mooncast-v1.4.6-linux-amd64.tar.gz",
+      "size": 14405476,
+      "sha256": "0b85c1378378bef8f4a48dcfa24791996efe6237b3d9c117260f7cae67612159",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.6/mooncast-v1.4.6-linux-amd64.tar.gz"
     },
     "linux-arm64": {
-      "name": "mooncast-v1.4.5-linux-arm64.tar.gz",
-      "size": 12233079,
-      "sha256": "b274faa8745b07570e334c72e5ac0408ba9797d82291055083c30e007d6e0545",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.5/mooncast-v1.4.5-linux-arm64.tar.gz"
+      "name": "mooncast-v1.4.6-linux-arm64.tar.gz",
+      "size": 12233093,
+      "sha256": "f10e8c47a9a3ee106ab442a9af3b6e97299a1cbdc3422a8a2c338251632f3a35",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.4.6/mooncast-v1.4.6-linux-arm64.tar.gz"
     }
   }
 }
