@@ -10,7 +10,7 @@
   <a href="docs/ALGORITHMS.md">🧠 核心算法白皮书</a>
 </p>
 
-> 本仓库为 **月映 · MoonCast 公开成品与文档仓库**，仅发布编译成品安装包（飞牛 fnOS `.fpk`、Docker 镜像、Linux 独立二进制、Android 手机/TV `.apk`）、更新索引（`version.json` / `packages.json`）、更新日志与脱敏技术文档。
+> 本仓库为 **月映 · MoonCast 公开成品与文档仓库**，仅发布编译成品安装包（飞牛 fnOS `.fpk`、Docker 镜像、Linux 独立二进制、Android 手机/TV `.apk`、Windows `.exe` 与 macOS ARM64 `.dmg`）、更新索引（`version.json` / `packages.json`）、更新日志与脱敏技术文档。
 
 ---
 
@@ -36,7 +36,8 @@
 | **Linux 独立二进制** | `mooncast-v<版本号>-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 单二进制开箱即用，内嵌前端静态资源，仅需指定数据目录即可运行 |
 | **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏安全区 WebView + 原生 Media3/libmpv 双内核播放、杜比视界/多音轨/ASS 字幕、全层级返回拦截、支持 OTA 原地升级 |
 | **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器交互、TV 扫码配对、HDMI 音频直通，支持 OTA 原地升级 |
-| **Windows / macOS 桌面端** | *规划建设中* | 敬请期待（将采用原生窗口 + `mpv` 硬解架构） |
+| **Windows 桌面端** | `mooncast-windows-x64-v<版本号>-setup.exe` | Tauri v2 + 内置 `mpv` 4K/杜比视界硬解引擎、无白边沉浸式控制栏、中文输入法搜字幕、支持在线更新 |
+| **macOS 桌面端（Apple Silicon）** | `mooncast-macos-arm64-v<版本号>.dmg` | Apple Silicon（M 系列芯片）原生 `VideoToolbox` 硬解、原生融合顶栏、支持在线更新 |
 
 ---
 
@@ -63,6 +64,12 @@ cd mooncast && chmod +x auto-update.sh && docker compose up -d
 1. 手机下载 `mooncast-mobile-v<版本号>.apk`，电视/盒子下载 `mooncast-tv-v<版本号>.apk`；
 2. 正式发布版采用固定 Release 签名，后续新版本支持在 APP 内检测更新并 **原地覆盖升级**；
 3. 若此前曾安装过早期测试版（随机签名或 `-debug.apk`），首次切换至正式固定签名版时请先卸载旧包一次。
+
+### 4. Windows / macOS（Apple Silicon）桌面端安装
+
+1. **Windows 10/11 (x64)**：下载并运行 `mooncast-windows-x64-v<版本号>-setup.exe`，内置 `mpv` 4K 硬解引擎，覆盖安装会自动关闭旧进程；
+2. **macOS (Apple Silicon / M1-M4)**：下载并打开 `mooncast-macos-arm64-v<版本号>.dmg`，将 `MoonCast` 拖入「应用程序」即可使用（首次打开如遇未签名提示，可在「系统设置 → 隐私与安全性」中允许打开）；
+3. 桌面端支持内建「检查更新」与本地诊断日志，自动通过订阅/直连线路接入服务端。
 
 ---
 
