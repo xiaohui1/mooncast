@@ -1,5 +1,20 @@
 # 更新日志
 
+## v1.4.8
+
+1. **Android 端 70G 原盘满速拉流、60~90 秒预加载与默认硬解修复**：
+   - 修复 `OkHttpClient` 默认走 HTTP/2 多路复用将 12 路并发合并到单条 TCP 导致网速受限的问题，显式强制 `Protocol.HTTP_1_1` 多连接并发，并移除移动网络限流、改用 O(1) 懒游标分片与即时断流回收，无论 Wi-Fi 还是 4G/5G 均可跑满宽带；
+   - 移除 `MpvEngine` 每帧 `video-bitrate`/`audio-bitrate` 监听与主线程同步 JNI 抢锁；开启 `cache-on-disk=yes`（`1024MiB` / 低内存 `512MiB`、`90s` 前向预加载）并去掉起播 3 秒强制等待，20G~70G 原盘均能秒开并稳定向前缓冲 60~90 秒；
+   - 修复 `hwdecValue` 将杜比/HDR 片源强退软解的 Bug，默认 APK 安装即启用硬件解码（`mediacodec-copy,mediacodec`）；
+   - 顶部遥测胶囊对齐桌面端三段式结构（`分辨率 | 速率 MB/s | 缓冲 XXs`），卡片速率统一为 `MB/s`，解码状态简化为 `硬解`/`软解`，并隐藏左上角冗余分辨率副标题行。
+2. **macOS 与 Windows 桌面端高危 Bug 修复及 70G 缓冲加固**：
+   - 修复 macOS 打包脚本 `fetch-mpv-macos.sh` 漏打入 `Frameworks/*.dylib` 与缺少 Apple Silicon ad-hoc 重签名导致 `.app` 无法起播的致命问题，生成 `tauri.bundle.macos.json` 自动打入全部动态库并校验；
+   - 修复 macOS `--gpu-api=auto` 兼容性与 `/tmp/mc-<8>.sock` 短 IPC 路径（防 104 字节截断）；桌面端升级 `--cache-on-disk=yes` / `768MiB` / `90s` 缓冲并清理 `local_proxy` 句柄累积；
+   - 修复 Windows 在线更新拉起安装程序报 `os error 740`（改用 Windows Shell 触发 UAC 提权）。
+3. **服务端夸克上游 IPv6 连接重置修复与默认线路锁定**：
+   - 服务端 `httpx` 新增 `dialIPv4First`（IPv4 优先、失败回退 IPv6），夸克只读与幂等接口遇到 `connection reset by peer` / `EOF` 自动清理空闲连接并退避重试；
+   - 国内订阅 `endpoints.json` 默认 `priority` 收敛为单一公网 IPv4 域名，原 `lan` / `ipv6` 移入 `disabled` 保留不删，防止多端登录态因切换线路而频繁切换。
+
 ## v1.4.7
 
 1. **全新发布 Windows & macOS（Apple Silicon ARM64）原生桌面客户端**：
