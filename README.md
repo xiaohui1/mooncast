@@ -68,7 +68,12 @@ cd mooncast && chmod +x auto-update.sh && docker compose up -d
 ### 4. Windows / macOS（Apple Silicon）桌面端安装
 
 1. **Windows 10/11 (x64)**：下载并运行 `mooncast-windows-x64-v<版本号>-setup.exe`，内置 `mpv` 4K 硬解引擎，覆盖安装会自动关闭旧进程；
-2. **macOS (Apple Silicon / M1-M4)**：下载并打开 `mooncast-macos-arm64-v<版本号>.dmg`，将 `MoonCast` 拖入「应用程序」即可使用（首次打开如遇未签名提示，可在「系统设置 → 隐私与安全性」中允许打开）；
+2. **macOS (Apple Silicon / M1-M4)**：
+   - **方式 A（推荐，无隔离弹窗）**：在终端执行以下命令从国内码云直连安装（自动清除隔离标记，后续 App 内在线更新零弹窗）：
+     ```bash
+     curl -fL "https://gitee.com/yueguang145/mooncast-endpoints/releases/download/v<版本号>/mooncast-macos-arm64-v<版本号>.dmg" -o /tmp/mc.dmg && hdiutil attach /tmp/mc.dmg -nobrowse -mountpoint /tmp/mc_mnt && rm -rf /Applications/MoonCast.app && cp -R /tmp/mc_mnt/MoonCast.app /Applications/MoonCast.app && hdiutil detach /tmp/mc_mnt && xattr -cr /Applications/MoonCast.app && open /Applications/MoonCast.app
+     ```
+   - **方式 B（手动下载 `.dmg`）**：拖入「应用程序」后，若微信/浏览器下载触发系统提示「已损坏」或未签名，执行一次 `xattr -cr /Applications/MoonCast.app`（或在「系统设置 → 隐私与安全性」点击「仍要打开」）即可，之后应用内检查更新不再弹窗；
 3. 桌面端支持内建「检查更新」与本地诊断日志，自动通过订阅/直连线路接入服务端。
 
 ---

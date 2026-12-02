@@ -1,5 +1,19 @@
 # 更新日志
 
+## v1.4.9
+
+1. **Android 端纯内存按物理内存分级大缓冲、Vulkan 1.2 优先与杜比视界色彩修复**：
+   - 彻底关闭导致卡顿与写入反压的 `cache-on-disk=yes`，回归零磁盘 I/O 的纯内存环形缓冲，并按设备真实物理内存（RAM）自动分级分配缓冲上限：`≥12 GB` 手机给到 `512 MiB / 90s`、`8 GB` 给到 `384 MiB / 60s`、`≤6 GB` / TV 盒子给到 `192 MiB / 45s`（低内存 `128 MiB`）；
+   - 借鉴 TVBox（FongMi）优化策略：Android 10+ 支持 Vulkan 1.2 的设备默认启用 `gpu-api=vulkan` + `gpu-context=androidvk`（不支持自动回退 OpenGL ES）、本地回环读块 `stream-buffer-size` 提升至 `4 MiB`、开启 `hwdec-software-fallback=yes`；
+   - EXO 内核同步按物理内存分级拉大 `DefaultLoadControl` 水位（`12GB+` 设 `45s~90s`），秒开 `1.5s` 不受影响；
+   - 恢复杜比视界（DV）在 Android MPV 自动走多线程软解防绿屏（`软解（杜比防偏色）`），普通片源保持默认硬解；且自动切 MPV 仅对当次播放生效，不覆写用户默认 EXO 偏好。
+2. **Windows & macOS 桌面端纯内存大缓冲、瞬时测速与顶栏遮挡修复**：
+   - 桌面端关闭 `--cache-on-disk=yes`，回归纯内存 `512 MiB / 90s` 前向预加载；
+   - 代理测速改为 500ms 滑动窗口瞬时速率，解决长片稳态后全程平均速率越看越低的错觉；
+   - 修复 Windows 融合顶栏（`32px`）遮挡 Web 顶部 Toast 提示框的问题。
+3. **macOS 整包深度重签名与无隔离安装指引**：
+   - CI 先生成 `MoonCast.app` 并执行 `codesign --force --deep --sign -` + `codesign --verify --deep --strict` 校验后再封装 `.dmg`，并补充首次安装一键去隔离命令及 App 内后续零弹窗在线升级指引。
+
 ## v1.4.8
 
 1. **Android 端 70G 原盘满速拉流、60~90 秒预加载与默认硬解修复**：
