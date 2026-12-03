@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.5.3
+
+1. **Android 端大体积原盘（REMUX）防闪退与全自动智能调度**：
+   - `AndroidManifest.xml` 启用 `android:largeHeap="true"`，`ExoEngine` 改为「视频文件大小三档（`≤5GB` / `5~25GB` / `>25GB`）× 设备可用堆上限 `35%`」动态缓冲预算并关闭 `prioritizeTimeOverSizeThresholds`，彻底解决 40~70GB 高码率原盘起播约 15 秒 OOM 闪退；
+   - `ExoEngine` 接入硬解优先 `MediaCodecSelector` 排序，并移除 `MoonCastPlayerActivity` 中降级与底栏切换对全局 `decodeMode` / `defaultPlayerKernel` 的持久化覆写（另对历史遗留软解配置执行一次自动回迁），实现单次会话智能降级、下片自动恢复硬解/首选内核。
+2. **Android 端字幕与画质映射修复**：
+   - 移除 `MobileVodController` / `TvVodController` 中重复渲染的 `txtSubtitle` 层（统一由 `PlayerView.subtitleView` 负责文本与 PGS 蓝光图形字幕），彻底根治双字幕重叠；
+   - 字幕轨新增 `[内嵌]` / `[外挂]` 来源标识及顶部「关闭字幕」选项（`EXO` 与 `MPV` 双向生效），外挂字幕加 `ROLE_FLAG_ALTERNATE` 避免强制抢占内嵌轨；
+   - `MpvEngine` 与 `MoonCastPlayerActivity` 联动窗口 HDR 模式，修复安卓端 MPV 画面偏暗灰蒙的问题。
+3. **Android 与桌面端控制面板新增「色彩映射模式」切换（不增加播放器工具栏按钮）**：
+   - 默认启用 **明亮模式（Spline）**，可选 **影院模式（BT.2446a）**，分别位于桌面端设置页与 Android 手机/TV 原生控制面板中，桌面端切换支持 `mpv` IPC 热生效；
+   - 桌面端同步补充 `spline36` / `mitchell` 锐化与线性缩放参数，并延续 `v1.5.2` 补包的 macOS `libMoltenVK.dylib` + `--vo=gpu-next,gpu` Vulkan 兼容能力。
+4. **桌面端与 Web 端起播/切集流畅度优化**：
+   - Web 端 `historyPlay.ts` 在原生客户端已拿到 `play.file_id` 时直接拉起播放器，跳过阻塞式 `inspectShare`，实现首页历史续播秒开；
+   - 桌面端 `api_client.rs` 禁用系统代理回环并增加瞬断自动重试 1 次，`mooncast_osc.lua` 新增居中 8 点旋转加载动画与实时网速提示，切集 0ms 归零进度条显示。
+
 ## v1.5.2
 
 1. **macOS 桌面端 `mpv` 启动退出根治与 CI 冒烟门禁**：
@@ -17,6 +33,8 @@
    - Go 后端 `SweepExpired` 接入近 **7 天（168 小时）** 观看历史白名单（覆盖 `quark_fid` 与归一化 `share_url`），7 天内有观看历史的临时预览缓存免受 12 小时默认 TTL 清理，超容量上限时优先淘汰非历史缓存；
    - Web 前端补齐缺失的「智能换源推荐」响应式弹窗（移动端 Bottom Sheet 底部抽屉 + 安全区留白 + 侧滑返回关闭，PC 端居中毛玻璃弹窗），支持一键换源接续播放及无推荐时一键跳转搜片；
    - 移动端首页「继续观看」精简为最多显示最近 2 条，其余点击「查看全部」进入完整历史页（PC 端展示保持不变）。
+5. **Gitee 国内发行版配额自动清理防超限**：
+   - `deploy/scripts/sync_gitee_release.py` 同步前自动保留最近 2 个版本的 Gitee Release 并清理更早旧版附件（历史全版本仍永久保存在 GitHub 公开仓），遇空间限额自动兜底裁至仅保留当前版重试并输出详细错误体，彻底解决 Gitee 免费仓 1 GB 附件空间满导致同步报 `HTTP 400` 的问题。
 
 ## v1.5.1
 
