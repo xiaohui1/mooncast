@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.5.1
+
+1. **桌面端全新安装订阅与更新地址非空兜底修复**：
+   - 修复 GitHub Actions 未配置 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` Secrets 时注入空字符串导致全新安装弹出「拉取订阅失败且无可用本地缓存」及检查更新失效的问题；
+   - 桌面流水线默认注入明文 Gitee 兜底直链（仅在 Secret 非空时覆盖），并配合编译期/运行期双重兜底与单测门禁彻底防止空配置打入正式安装包。
+2. **macOS 专项兼容与交互修复**：
+   - `release-macos.yml` 强制锁定 `runs-on: macos-14` 构建，彻底修复此前 `macos-latest`（macOS 26）引入 `/usr/lib/libhvf.dylib` 依赖导致 macOS 14/15 宿主机 `mpv` 启动闪退与 IPC 超时的问题；
+   - 同步推进 macOS 原生标准标题栏防导航栏遮挡、原生剪贴板修复设置页复制诊断日志 `NotAllowedError` 及 `mpv` 早期退出错误透传。
+3. **全端预览与历史选集加载、切集兜底与定位对齐**：
+   - 对齐无 `shareFid` 预览切集回退、历史续播透传 `shareUrl`/`sharePwd` 与 `mode` 判定、过期预览会话自动重建、Android 按文件名二次校准 `currentIndex` 以及 Desktop 后台补全同目录选集。
+4. **全端彻底解耦 5 流水线发布架构与 Windows 编译提速**：
+   - 下线旧单体 `release.yml`，拆分为独立并行的 `release-server.yml`、`release-android.yml`、`release-windows.yml`、`release-macos.yml` 与 `sync-gitee-release.yml`（含 `cache-warmup-windows.yml`）；
+   - 新增公共发布脚本 `deploy/scripts/publish_platform_assets.py`：服务端 `.fpk` / Linux 二进制约 1 分钟率先建好 Release 上架，Docker Buildx 开启 `type=gha` 层缓存并行推送；三端客户端独立编译增量挂载并基于 `meta-*.json` 幂等合成 `SHA256SUMS` 与 `version.json`（超时 2 分钟自动自建 Release 绝不陪葬）；
+   - 升级 `deploy/scripts/sync_gitee_release.py` 增加 SHA-256 变更校验，同版本号重打时自动删除 Gitee 旧附件并重传新包；
+   - `release-windows.yml` 全面落实 Defender 目录排除、`Swatinem/rust-cache@v2`（`desktop-windows` 跨 Tag 共享缓存）、`npm ci` 缓存与 `cargo test --release` 单遍复用产物加速。
+
 ## v1.5.0
 
 1. **三端历史续播 & 影库收藏选集能力全对齐（按需秒切）**：
