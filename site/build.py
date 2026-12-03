@@ -54,6 +54,9 @@ TEMPLATE = """<!DOCTYPE html>
     .content h1:first-child {{ margin-top: 0; }}
     .content a {{ color: var(--accent); text-decoration: none; }}
     .content a:hover {{ text-decoration: underline; }}
+    .content img {{ max-width: 100%; height: auto; border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 23, 42, .12); vertical-align: middle; }}
+    .content p[align="center"] {{ text-align: center; margin: 18px 0 24px; }}
+    .content sub {{ display: inline-block; margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.5; }}
     .content blockquote {{ margin: 16px 0; padding: 12px 16px; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 0 10px 10px 0; }}
     .content pre {{ background: var(--code-bg); color: var(--code-text); padding: 16px; border-radius: 12px; overflow-x: auto; font-size: 13px; line-height: 1.55; }}
     .content code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9em; }}

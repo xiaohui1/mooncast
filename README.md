@@ -29,48 +29,41 @@
 
 ## 实机界面展示（原始分辨率截图）
 
-> 以下均为各端实机原始分辨率截图，点击图片可查看原图细节。
+> 以下均为各端实机原始分辨率截图，点击任意图片可在新标签页查看 100% 原始分辨率大图。
 
 ### PC 端 / 桌面端
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" alt="PC 端首页：豆瓣热映发现、继续观看与夸克 4K 搜片入口" /></a>
-      <br />
-      <sub><strong>PC 端首页</strong>（1920×919）：热映海报发现 · 继续观看 · 直达 4K 片源检索</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="assets/screenshots/pc-web-player.png"><img src="assets/screenshots/pc-web-player.png" alt="PC Web 影院播放器：阅后即焚预览、4K 极清 M3U8 与秒切选集" /></a>
-      <br />
-      <sub><strong>PC Web 影院播放</strong>（1517×855）：阅后即焚预览 · 4K 极清 M3U8 · 一键收藏与秒切选集</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2">
-      <a href="assets/screenshots/pc-desktop-player-4k.png"><img src="assets/screenshots/pc-desktop-player-4k.png" alt="Windows/macOS 桌面端原生 4K 蓝光原盘播放：实测 41.7 MB/s" width="88%" /></a>
-      <br />
-      <sub><strong>桌面端原生 4K 硬解引擎（mpv）</strong>（1152×648）：4K UHD BluRay REMUX 杜比视界原盘 · <strong>多线程拉流实测 41.7 MB/s</strong></sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="assets/screenshots/pc-home.png" target="_blank"><img src="assets/screenshots/pc-home.png" alt="PC 端首页：豆瓣热映发现、继续观看与夸克 4K 搜片入口" style="max-width:100%;height:auto;" /></a>
+  <br />
+  <sub><strong>PC 端首页</strong>（原图 1920×919）：热映海报发现 · 继续观看 · 直达 4K 片源检索</sub>
+</p>
+
+<p align="center">
+  <a href="assets/screenshots/pc-web-player.png" target="_blank"><img src="assets/screenshots/pc-web-player.png" alt="PC Web 影院播放器：阅后即焚预览、4K 极清 M3U8 与秒切选集" style="max-width:100%;height:auto;" /></a>
+  <br />
+  <sub><strong>PC Web 影院播放</strong>（原图 1517×855）：阅后即焚预览 · 4K 极清 M3U8 · 一键收藏与秒切选集</sub>
+</p>
+
+<p align="center">
+  <a href="assets/screenshots/pc-desktop-player-4k.png" target="_blank"><img src="assets/screenshots/pc-desktop-player-4k.png" alt="Windows/macOS 桌面端原生 4K 蓝光原盘播放：实测 41.7 MB/s" style="max-width:100%;height:auto;" /></a>
+  <br />
+  <sub><strong>桌面端原生 4K 硬解引擎（mpv）</strong>（原图 1152×648）：4K UHD BluRay REMUX 杜比视界原盘 · <strong>多线程拉流实测 41.7 MB/s</strong></sub>
+</p>
 
 ### 手机端（Android 原生客户端）
 
-<table>
-  <tr>
-    <td align="center" width="32%">
-      <a href="assets/screenshots/mobile-home.jpg"><img src="assets/screenshots/mobile-home.jpg" alt="手机端首页：全面屏毛玻璃悬浮导航与热映发现" width="260" /></a>
-      <br />
-      <sub><strong>手机端首页</strong>（1216×2640）<br />全面屏悬浮导航 · 豆瓣热映发现 · 一键搜源</sub>
-    </td>
-    <td align="center" width="68%">
-      <a href="assets/screenshots/mobile-player-remux.jpg"><img src="assets/screenshots/mobile-player-remux.jpg" alt="手机端原生 4K 63.62GB 蓝光原盘播放与实时流遥测" /></a>
-      <br />
-      <sub><strong>手机端原生 4K 蓝光原盘播放</strong>（2640×1216）<br />实测 <strong>63.62 GB 4K REMUX</strong> · HEVC 硬解 + TrueHD 音轨 · <strong>加载速率 14.6 MB/s（远超 6.3 MB/s 片源码率）</strong> · 实时流遥测</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="assets/screenshots/mobile-player-remux.jpg" target="_blank"><img src="assets/screenshots/mobile-player-remux.jpg" alt="手机端原生 4K 63.62GB 蓝光原盘播放与实时流遥测" style="max-width:100%;height:auto;" /></a>
+  <br />
+  <sub><strong>手机端原生 4K 蓝光原盘播放</strong>（原图 2640×1216）：实测 <strong>63.62 GB 4K REMUX</strong> · HEVC 硬解 + TrueHD 音轨 · <strong>加载速率 14.6 MB/s（远超 6.3 MB/s 片源码率）</strong> · 实时流遥测</sub>
+</p>
+
+<p align="center">
+  <a href="assets/screenshots/mobile-home.jpg" target="_blank"><img src="assets/screenshots/mobile-home.jpg" alt="手机端首页：全面屏毛玻璃悬浮导航与热映发现" width="320" style="max-width:100%;height:auto;" /></a>
+  <br />
+  <sub><strong>手机端首页</strong>（原图 1216×2640）：全面屏悬浮毛玻璃导航 · 豆瓣热映发现 · 一键搜源与继续观看</sub>
+</p>
 
 ---
 
