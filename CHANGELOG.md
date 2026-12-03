@@ -1,5 +1,16 @@
 # 更新日志
 
+## v1.5.6
+
+1. **Windows / macOS 桌面端切换云端转码画质闪退彻底修复**：
+   - 统一转码档位优先使用 0 NAS 带宽 302 直连 CDN `media.m3u8`，完善 HLS 入口判定（覆盖 `.m3u8`、`/stream/m3u8/`、`mode=transcode` 及 `mpegurl` 响应类型），严禁将转码流送入仅供原画使用的本地多线程 Range 代理；
+   - `mpv` 启动与内置配置启用 `--keep-open=yes` / `--idle=yes` 与独立 `--user-agent`，切画质失败时仅弹出提示并保留当前画质，绝不闪退关闭窗口。
+2. **Android 端 MPV 转码流解析修复 & EXO 画面比例居中修复**：
+   - 修复 `MpvEngine` 将全部请求头按 `\r\n` 拼入逗号分隔 `http-header-fields` 导致 `User-Agent` 逗号破坏请求头的问题（`User-Agent` 改走独立 `user-agent` 属性），同时转码流跳过杜比视界软解分支，让 MPV 原生直出云端转码 HLS；
+   - 修复 `ExoEngine` 经过 `16:9` 后残留 `WRAP_CONTENT` 且缺少 `Gravity.CENTER` 导致切回原始比例时画面贴顶、底部出现双倍黑边的问题，并补全 `(0, 0)` 比例重置与分辨率变化自动重算居中。
+3. **Go 后端 M3U8 代理分片扩展名兜底兼容**：
+   - 新增 `/api/v1/stream/seg.ts` 路由别名并更新 M3U8 改写输出（保留 `/api/v1/stream/ts` 向后兼容），彻底消除 FFmpeg/mpv `allowed_segment_extensions` 对无扩展名分片的拦截。
+
 ## v1.5.5
 
 1. **Windows / macOS 桌面端播放器稳定性与交互全面修复（零改动 Android 代码）**：
