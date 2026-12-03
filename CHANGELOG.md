@@ -1,5 +1,23 @@
 # 更新日志
 
+## v1.5.2
+
+1. **macOS 桌面端 `mpv` 启动退出根治与 CI 冒烟门禁**：
+   - 将 Windows 专用的 `--title-bar=no` 严格限定为 Windows 平台注入，并清除 `desktop/binaries/resources/mpv.conf` 中硬编码的 `title-bar=no`，彻底修复 macOS `mpv 0.42` 启动瞬间 `exit status: 1` 退出的问题；
+   - `mpv_process.rs` 同时捕获 `stdout` 与 `stderr` 并加前缀写入日志环形缓冲，提前退出时完整保留真实报错信息；
+   - `.github/workflows/release-macos.yml` 打包验证阶段新增 macOS `mpv` 实际参数与配置文件 CLI 冒烟门禁。
+2. **Windows 桌面端播放器视觉与切集体验全面优化**：
+   - 使用 20 阶 smoothstep 平滑渐变替换顶部与底部 3 条硬阶梯透明度色带，彻底消除明亮画面下的顶部横向波纹；
+   - 画面比例由 3 档升级为对齐安卓端的 5 档并默认 **`原始`**（`原始 / 16:9 / 4:3 / 铺满 / 拉伸`）；
+   - 选集与上/下集切换新增 0ms 即时 OSD 反馈与高亮，Rust 端引入可中断在途任务 + 代数校验（最新点击优先，彻底解决连点延迟 4~5 秒），并在起播稳定后安全预热下一集解析。
+3. **Android 端版本号统一与选集切换彻底修复**：
+   - `android/app/build.gradle.kts` 废弃易重置的 `20000 + GITHUB_RUN_NUMBER`，统一改用与 `version.json` 100% 一致的语义化 `versionCode`（`major * 100000 + minor * 1000 + patch`，`v1.5.2` 为 `105002`），解决覆盖安装报「已安装更高版本」与升级后循环提示更新的问题，并给升级弹窗更新日志加上限高滚动防止底部按钮被截断；
+   - 根治 `preview` 模式选集切换原地不动（154 → 110 仍播 154）的 5 处叠加原因：分离显式切集计划禁止继承旧 `currentFid`、强制未转存集直走 `switch-share-file`、`MoonCastApiClient` 优先读取 `play.file_id`、引入 `episodeLoadJob` 取消旧任务 + 代数校验并禁止 `calibrateEpisodeSelection` 反向回退目标集，同步覆盖 TV 端。
+4. **后端历史缓存 7 天保护与 Web 移动端体验补全**：
+   - Go 后端 `SweepExpired` 接入近 **7 天（168 小时）** 观看历史白名单（覆盖 `quark_fid` 与归一化 `share_url`），7 天内有观看历史的临时预览缓存免受 12 小时默认 TTL 清理，超容量上限时优先淘汰非历史缓存；
+   - Web 前端补齐缺失的「智能换源推荐」响应式弹窗（移动端 Bottom Sheet 底部抽屉 + 安全区留白 + 侧滑返回关闭，PC 端居中毛玻璃弹窗），支持一键换源接续播放及无推荐时一键跳转搜片；
+   - 移动端首页「继续观看」精简为最多显示最近 2 条，其余点击「查看全部」进入完整历史页（PC 端展示保持不变）。
+
 ## v1.5.1
 
 1. **桌面端全新安装订阅与更新地址非空兜底修复**：
