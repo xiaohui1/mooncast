@@ -1,20 +1,20 @@
 {
-  "latest_version": "1.5.4",
-  "published_at": "2026-12-03 10:10:11 UTC",
-  "notes": "## 月映 · MoonCast v1.5.4\n\n- 构建基线提交：`812ab3c`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **macOS 桌面端播放器交互与 Retina 缩放专项修复（零改动 Windows 逻辑）**：\n   - 仅在非 Windows 平台初始化关闭 `window-dragging`，彻底解决 macOS Cocoa 底层抢夺底栏按钮、进度条与弹出菜单左键点击的问题；\n   - 仅在非 Windows 平台隐藏多余的右上角自绘 `[—] [□] [×]`（统一使用左上角系统原生红/黄/绿按钮），窗口模式下顶部标题与遥测胶囊下移预留安全区避开原生透明标题栏拦截，全屏模式自动贴顶；\n   - 修复 macOS Retina 屏下 `ui_scale` 虚大导致底栏 `画质 / 倍速 / 画面比例 / 音量` 被挤出隐藏与菜单过高顶栏的问题。\n2. **Windows / macOS 桌面端在线更新器彻底修复与进度条升级**：\n   - `AppUpdateManager` 拆分清单查询 Client（12s 超时）与大文件流式下载 Client（`connect_timeout 15s` + `read_timeout 30s`，取消全局 12s 总超时限制，国内 Gitee/镜像直连免代理绕路），根治检测到新版本却在 12 秒被掐断无法下载安装的问题；\n   - 桌面端设置页新增可视化下载进度条、百分比、已下载/总大小、实时网速、下载源切换及 SHA-256 校验阶段提示，并增加下载中防重复点击锁定。\n3. **Go 后端历史续播「假失效」根治与存量自愈**：\n   - `upsertHistory` 与 `resumeHistory` 自动从 `media_key = share:http...` 反推补齐缺失的 `share_url`，并回溯历史 `preview_sessions` 补全 `share_pwd` 与 `share_fid`；\n   - 缓存清理后触发无感重建时，若缺少 `share_fid` 自动按 `episode_name` 在分享目录中精准匹配对应集数（支持精确名、去扩展名、`S01E12`/`第12集`/`148 4K.mp4` 等）避免错跳第 1 集，并回写修复该条历史记录；区分「分享真失效（`410` 触发智能换源）」与「夸克接口临时波动（`502` 提示重试）」；\n   - 服务启动自动执行幂等迁移，补全存量历史记录缺失的 `share_url`。\n4. **Android 端同步版本说明**：\n   - Android 端代码保持零修改，随 `v1.5.4` 同步版本号（`105004`）打包发布。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.5.4 && unzip -q mooncast-v1.5.4-docker-kit.zip -d mooncast-1.5.4\ncd mooncast-1.5.4 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.5.4_x86.fpk`\n- ARM64 机型：`mooncast_1.5.4_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.5.4-linux-amd64.tar.gz`（13.8 MB）\n- `linux-arm64`：`mooncast-v1.5.4-linux-arm64.tar.gz`（11.7 MB）\n",
-  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.5.4",
+  "latest_version": "1.5.5",
+  "published_at": "2026-12-03 11:20:35 UTC",
+  "notes": "## 月映 · MoonCast v1.5.5\n\n- 构建基线提交：`6557a51`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **Windows / macOS 桌面端播放器稳定性与交互全面修复（零改动 Android 代码）**：\n   - **切集从 `00:00` 重新开始**：`mpv_ipc.rs` 切集加载新文件前先清除进程级全局 `start` 偏移并显式传入 `start: \"0\"`，彻底解决切集后自动跳到上一集播放时间的问题；\n   - **彻底修复白底白字对比度与高分屏缩放**：重构顶部「实时流遥测」胶囊悬停/展开样式及 `render_sub_popover` 全部 7 处误反的 ASS 透明度，并为字幕弹窗全面接入 `S(...)` DPI 自适应缩放；\n   - **切回原画防 `403` 与历史上下文补全**：会话持久化当前集原画请求头（切回 4K 原画透传完整 headers 防 403 黑屏）；桌面端上报观看历史补全 `share_url / share_pwd / share_fid`；\n   - **切集回滚与字幕联动修复**：切集失败回滚时同步清除居中转圈和归零锁避免卡死；切集成功后自动清空旧字幕并异步拉取新集推荐字幕；Windows 启动在线更新安装器后温和退出释放占用锁。\n2. **后端网盘收藏/追更目录防和谐加固**：\n   - 全链路保持夸克网盘文件 100% 不重命名；收藏入库、追更初始化、追更原子换源三处建目录统一收口至 `SafeQuarkFolderName`，优先保留原分享混淆子目录名，无混淆子目录时统一采用无语义安全目录名（`mc_<pwd_id>`），彻底避免在网盘路径暴露明文中文剧名，让收藏资源存活更久。\n3. **夸克双码清晰引导、PC Cookie 自动保活与首次初始化规范**：\n   - 保留 PC 码与 TV 码双授权架构，在管理后台清晰标注各自用途；后端新增 PC Cookie 每 6 小时低频保活探测与自动续期，失效时管理后台顶部主动预警并提供一键重扫入口；\n   - 全新安装空库初始化默认管理员用户名统一改为 `admin`（不影响存量旧库账号），同步规范初始凭据文件品牌文案。\n4. **Android 端同步版本说明**：\n   - Android 端代码保持零修改，随 `v1.5.5` 同步版本号（`105005`）打包发布。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.5.5 && unzip -q mooncast-v1.5.5-docker-kit.zip -d mooncast-1.5.5\ncd mooncast-1.5.5 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.5.5_x86.fpk`\n- ARM64 机型：`mooncast_1.5.5_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.5.5-linux-amd64.tar.gz`（13.8 MB）\n- `linux-arm64`：`mooncast-v1.5.5-linux-arm64.tar.gz`（11.7 MB）\n",
+  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.5.5",
   "assets": {
     "linux-amd64": {
-      "name": "mooncast-v1.5.4-linux-amd64.tar.gz",
-      "size": 14423297,
-      "sha256": "aec2ac25b80d6cbfc5c83ae3120bb4853d94b8ef7cd3b16c6c2de257e443d530",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.4/mooncast-v1.5.4-linux-amd64.tar.gz"
+      "name": "mooncast-v1.5.5-linux-amd64.tar.gz",
+      "size": 14422674,
+      "sha256": "b87fe4a28989cdb624411caecc9fa6ccd239e9b8a6426d86a39c8ccf5e448df4",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.5/mooncast-v1.5.5-linux-amd64.tar.gz"
     },
     "linux-arm64": {
-      "name": "mooncast-v1.5.4-linux-arm64.tar.gz",
-      "size": 12249766,
-      "sha256": "3032b0f623604510945e41da9765df5e118ac574d0a0fd86807c2de1bf79fb36",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.4/mooncast-v1.5.4-linux-arm64.tar.gz"
+      "name": "mooncast-v1.5.5-linux-arm64.tar.gz",
+      "size": 12248453,
+      "sha256": "4dfac595b1fca0591694e20de2fe661e7bbb3951b56120201c3833bf0bd32a3d",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.5/mooncast-v1.5.5-linux-arm64.tar.gz"
     }
   }
 }
