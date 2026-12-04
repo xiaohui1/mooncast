@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.5.7
+
+1. **ARM64 Docker 多架构镜像彻底修复与编译期校验门禁**：
+   - 移除 `Dockerfile` 中对 BuildKit 自动注入变量 `TARGETOS` / `TARGETARCH` 的默认值覆盖，并补充 CI QEMU 构建步骤，彻底解决 `linux/arm64` 镜像误打包 `x86_64` 二进制导致容器启动报 `exec format error` 的问题；
+   - 在 Docker 构建阶段新增 ELF `e_machine` 架构断言门禁（`arm64` 必须为 `AArch64`，`amd64` 必须为 `x86-64`），从源头阻断跨架构错包流出。
+2. **账号密码修改入口重构、后台重置用户密码与服务端应急重置（仅服务端同步生效）**：
+   - **个人改密入口显性化**：移除藏在「观看历史」底部的旧改密表单，重构为双端自适应弹窗——PC 端升级右上角账号胶囊为毛玻璃下拉菜单（含账号信息、修改密码、退出登录），移动端在「我的」顶部账号卡片右侧直接展示「修改密码」按钮；
+   - **管理员重置任意用户密码**：在「管理后台 → 用户管理」每行操作区新增「重置密码」按钮与确认弹窗（支持直接重置普通用户或管理员密码，无需旧密码）；
+   - **管理员离线应急重置**：服务端新增 `--reset-admin-password` 命令行参数与 `MOONCAST_RESET_ADMIN_PASSWORD` 环境变量支持，便于极端忘密场景在宿主机快速恢复默认管理员账号密码。
+3. **日志误报 `context canceled` 降噪与扫码轮询防重入加固**：
+   - 后端统一过滤客户端主动断开导致的 `context.Canceled`，不再按 `HTTP 500` 写入红色「服务端接口异常」日志，同时为真实 5xx 异常日志补齐请求 `method` 与 `path` 便于定位；
+   - 管理后台 PC Cookie 与夸克 TV 扫码轮询由并发 `setInterval` 改为串行 `setTimeout` 防重入，避免耗时波动或切页时产生并发失效与取消异常。
+4. **Android TV 端国产电视/盒子桌面入口修复 & 桌面端同步**：
+   - 为 Android TV 端主入口同时声明 `CATEGORY_LAUNCHER` 与 `CATEGORY_LEANBACK_LAUNCHER`，并将 `android.software.leanback` 放宽为 `required="false"`，彻底解决小米、海信、TCL、当贝桌面及各类国产 AOSP 电视盒子安装后桌面与已安装列表找不到入口的问题；
+   - Windows / macOS 桌面端代码保持零修改，随 `v1.5.7` 同步版本号对齐发布。
+
 ## v1.5.6
 
 1. **Windows / macOS 桌面端切换云端转码画质闪退彻底修复**：
