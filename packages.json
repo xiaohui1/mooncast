@@ -1,20 +1,20 @@
 {
-  "latest_version": "1.5.6",
-  "published_at": "2026-12-03 13:06:46 UTC",
-  "notes": "## 月映 · MoonCast v1.5.6\n\n- 构建基线提交：`d703b79`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **Windows / macOS 桌面端切换云端转码画质闪退彻底修复**：\n   - 统一转码档位优先使用 0 NAS 带宽 302 直连 CDN `media.m3u8`，完善 HLS 入口判定（覆盖 `.m3u8`、`/stream/m3u8/`、`mode=transcode` 及 `mpegurl` 响应类型），严禁将转码流送入仅供原画使用的本地多线程 Range 代理；\n   - `mpv` 启动与内置配置启用 `--keep-open=yes` / `--idle=yes` 与独立 `--user-agent`，切画质失败时仅弹出提示并保留当前画质，绝不闪退关闭窗口。\n2. **Android 端 MPV 转码流解析修复 & EXO 画面比例居中修复**：\n   - 修复 `MpvEngine` 将全部请求头按 `\\r\\n` 拼入逗号分隔 `http-header-fields` 导致 `User-Agent` 逗号破坏请求头的问题（`User-Agent` 改走独立 `user-agent` 属性），同时转码流跳过杜比视界软解分支，让 MPV 原生直出云端转码 HLS；\n   - 修复 `ExoEngine` 经过 `16:9` 后残留 `WRAP_CONTENT` 且缺少 `Gravity.CENTER` 导致切回原始比例时画面贴顶、底部出现双倍黑边的问题，并补全 `(0, 0)` 比例重置与分辨率变化自动重算居中。\n3. **Go 后端 M3U8 代理分片扩展名兜底兼容**：\n   - 新增 `/api/v1/stream/seg.ts` 路由别名并更新 M3U8 改写输出（保留 `/api/v1/stream/ts` 向后兼容），彻底消除 FFmpeg/mpv `allowed_segment_extensions` 对无扩展名分片的拦截。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.5.6 && unzip -q mooncast-v1.5.6-docker-kit.zip -d mooncast-1.5.6\ncd mooncast-1.5.6 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.5.6_x86.fpk`\n- ARM64 机型：`mooncast_1.5.6_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.5.6-linux-amd64.tar.gz`（13.8 MB）\n- `linux-arm64`：`mooncast-v1.5.6-linux-arm64.tar.gz`（11.7 MB）\n",
-  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.5.6",
+  "latest_version": "1.5.7",
+  "published_at": "2026-12-04 04:19:14 UTC",
+  "notes": "## 月映 · MoonCast v1.5.7\n\n- 构建基线提交：`900ac55`\n- 适用平台：`linux/amd64`、`linux/arm64`（Docker / 飞牛 fnOS `.fpk` / 独立二进制）\n- 校验文件：`SHA256SUMS`\n\n### 本次更新内容\n1. **ARM64 Docker 多架构镜像彻底修复与编译期校验门禁**：\n   - 移除 `Dockerfile` 中对 BuildKit 自动注入变量 `TARGETOS` / `TARGETARCH` 的默认值覆盖，并补充 CI QEMU 构建步骤，彻底解决 `linux/arm64` 镜像误打包 `x86_64` 二进制导致容器启动报 `exec format error` 的问题；\n   - 在 Docker 构建阶段新增 ELF `e_machine` 架构断言门禁（`arm64` 必须为 `AArch64`，`amd64` 必须为 `x86-64`），从源头阻断跨架构错包流出。\n2. **账号密码修改入口重构、后台重置用户密码与服务端应急重置（仅服务端同步生效）**：\n   - **个人改密入口显性化**：移除藏在「观看历史」底部的旧改密表单，重构为双端自适应弹窗——PC 端升级右上角账号胶囊为毛玻璃下拉菜单（含账号信息、修改密码、退出登录），移动端在「我的」顶部账号卡片右侧直接展示「修改密码」按钮；\n   - **管理员重置任意用户密码**：在「管理后台 → 用户管理」每行操作区新增「重置密码」按钮与确认弹窗（支持直接重置普通用户或管理员密码，无需旧密码）；\n   - **管理员离线应急重置**：服务端新增 `--reset-admin-password` 命令行参数与 `MOONCAST_RESET_ADMIN_PASSWORD` 环境变量支持，便于极端忘密场景在宿主机快速恢复默认管理员账号密码。\n3. **日志误报 `context canceled` 降噪与扫码轮询防重入加固**：\n   - 后端统一过滤客户端主动断开导致的 `context.Canceled`，不再按 `HTTP 500` 写入红色「服务端接口异常」日志，同时为真实 5xx 异常日志补齐请求 `method` 与 `path` 便于定位；\n   - 管理后台 PC Cookie 与夸克 TV 扫码轮询由并发 `setInterval` 改为串行 `setTimeout` 防重入，避免耗时波动或切页时产生并发失效与取消异常。\n4. **Android TV 端国产电视/盒子桌面入口修复 & 桌面端同步**：\n   - 为 Android TV 端主入口同时声明 `CATEGORY_LAUNCHER` 与 `CATEGORY_LEANBACK_LAUNCHER`，并将 `android.software.leanback` 放宽为 `required=\"false\"`，彻底解决小米、海信、TCL、当贝桌面及各类国产 AOSP 电视盒子安装后桌面与已安装列表找不到入口的问题；\n   - Windows / macOS 桌面端代码保持零修改，随 `v1.5.7` 同步版本号对齐发布。\n\n### 核心算法与工程架构白皮书\n- 全站搜片排序、目录画质评估、共享放映室时间同步公式与外挂字幕编码关联算法（100% 本地确定性实现）：[查看算法白皮书 `docs/ALGORITHMS.md`](https://github.com/xiaohui1/mooncast/blob/main/docs/ALGORITHMS.md)\n\n### 服务端部署包（Docker / 飞牛 fnOS / Linux 二进制）\n#### Docker 一键部署（单目录 `/data` 持久化）\n```bash\nmkdir -p mooncast-1.5.7 && unzip -q mooncast-v1.5.7-docker-kit.zip -d mooncast-1.5.7\ncd mooncast-1.5.7 && chmod +x auto-update.sh && docker compose up -d\n```\n#### 飞牛 fnOS 安装包\n- x86_64 机型：`mooncast_1.5.7_x86.fpk`\n- ARM64 机型：`mooncast_1.5.7_arm.fpk`\n#### Linux 独立二进制\n- `linux-amd64`：`mooncast-v1.5.7-linux-amd64.tar.gz`（13.8 MB）\n- `linux-arm64`：`mooncast-v1.5.7-linux-arm64.tar.gz`（11.7 MB）\n",
+  "release_url": "https://github.com/xiaohui1/mooncast/releases/tag/v1.5.7",
   "assets": {
     "linux-amd64": {
-      "name": "mooncast-v1.5.6-linux-amd64.tar.gz",
-      "size": 14422606,
-      "sha256": "66f0887e7451acf0f7b0910a9089e0fb8add5d203cfd509ee85db25be6789084",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.6/mooncast-v1.5.6-linux-amd64.tar.gz"
+      "name": "mooncast-v1.5.7-linux-amd64.tar.gz",
+      "size": 14434128,
+      "sha256": "38d6e1ca1e8ff85264b5bf18759a4f9713b09d022de5785750a86482cd86dbff",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.7/mooncast-v1.5.7-linux-amd64.tar.gz"
     },
     "linux-arm64": {
-      "name": "mooncast-v1.5.6-linux-arm64.tar.gz",
-      "size": 12248278,
-      "sha256": "8d0079abc5f0bf142ed41e4b1b5fe942cc76df49703f9a0c70a9360d94c25246",
-      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.6/mooncast-v1.5.6-linux-arm64.tar.gz"
+      "name": "mooncast-v1.5.7-linux-arm64.tar.gz",
+      "size": 12261469,
+      "sha256": "42c764e91460916b85bf09c2e15f4150d7aaa1a79f311aa0ee125ef23bc92ddf",
+      "url": "https://github.com/xiaohui1/mooncast/releases/download/v1.5.7/mooncast-v1.5.7-linux-arm64.tar.gz"
     }
   }
 }
