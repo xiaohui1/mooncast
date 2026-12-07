@@ -1,0 +1,39 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote-bridge",
+  "description": "Minimal ACL for trusted remote MoonCast web origins in the main window",
+  "windows": [
+    "main"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "http://*/*",
+      "https://*/*",
+      "http://*:*/*",
+      "https://*:*/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "core:window:allow-set-theme",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "allow-native-open-player",
+    "allow-native-open-player-hud",
+    "allow-native-open-settings",
+    "allow-native-check-update",
+    "allow-native-copy-diagnostic-logs",
+    "allow-native-write-clipboard",
+    "allow-native-sync-auth-token",
+    "allow-native-set-window-theme",
+    "allow-desktop-window-drag",
+    "allow-desktop-window-minimize",
+    "allow-desktop-window-toggle-maximize",
+    "allow-desktop-window-close"
+  ]
+}

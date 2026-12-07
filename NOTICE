@@ -1,0 +1,26 @@
+月映 · MoonCast — 第三方开源协议声明与致谢 (NOTICE)
+
+本项目整体采用 GNU Affero General Public License v3.0 (AGPL-3.0) 开源。
+任何基于本项目源码的修改或衍生作品，在分发或通过网络对外提供服务时，
+均须遵守 AGPL-3.0 协议完整公开对应源码并保留本声明。
+
+本项目在实现过程中集成或参考了以下开源项目，特此致谢：
+
+1. PanSou (MIT License)
+   https://github.com/fish2018/pansou
+
+2. LitePan (PolyForm Noncommercial License 1.0.0)
+   https://github.com/Ponphil/LitePan
+   注意：参考其 HTTP 隔离与 302 链路设计，请遵守其非商业用途限制。
+
+3. quark-auto-save (GNU AGPL-3.0)
+   https://github.com/Cp0204/quark-auto-save
+
+4. FongMi/TV (GNU GPL-3.0)
+   https://github.com/FongMi/TV
+   Android 播放器模块（android/player）参考其架构并保留原版权声明。
+
+5. takagen99/Box (GNU AGPL-3.0)
+   https://github.com/takagen99/Box
+
+本软件仅作个人学习、研究与合法管理自有媒体内容使用，非夸克官方产品。

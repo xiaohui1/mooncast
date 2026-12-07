@@ -1,0 +1,9 @@
+/.gradle/
+/build/
+/app/build/
+/player/build/
+/local.properties
+/keystore.properties
+/*.jks
+/*.keystore
+/.idea/

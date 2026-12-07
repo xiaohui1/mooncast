@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通用操作按钮：获焦蓝底白边，按压深蓝，默认卡片 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_accent" />
+            <corners android:radius="@dimen/tv_card_radius" />
+            <stroke android:width="2dp" android:color="@color/tv_white" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_accent_press" />
+            <corners android:radius="@dimen/tv_card_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_card" />
+            <corners android:radius="@dimen/tv_card_radius" />
+            <stroke android:width="1dp" android:color="@color/tv_stroke" />
+        </shape>
+    </item>
+</selector>

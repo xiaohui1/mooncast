@@ -1,0 +1,227 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #eef2fa;
+    --bg-gradient:
+      radial-gradient(circle at 15% 15%, rgba(186, 214, 255, 0.55) 0%, transparent 45%),
+      radial-gradient(circle at 85% 20%, rgba(216, 206, 255, 0.42) 0%, transparent 48%),
+      linear-gradient(135deg, #e7effc 0%, #eef2fa 48%, #ececf8 100%);
+    --sidebar-bg: linear-gradient(180deg, rgba(211, 226, 250, 0.78) 0%, rgba(224, 232, 249, 0.68) 100%);
+    --sidebar-border: rgba(255, 255, 255, 0.72);
+    --sidebar-active: rgba(255, 255, 255, 0.96);
+    --surface-bento: rgba(255, 255, 255, 0.84);
+    --surface-elevated: rgba(255, 255, 255, 0.94);
+    --surface-subtle: rgba(15, 23, 42, 0.045);
+    --surface-subtle-hover: rgba(15, 23, 42, 0.08);
+    --border-hairline: rgba(15, 23, 42, 0.07);
+    --border-highlight: rgba(255, 255, 255, 0.95);
+    --text-primary: #182032;
+    --text-secondary: #5b677d;
+    --text-tertiary: #8d99ae;
+    --accent: #2563eb;
+    --shadow-bento: 0 10px 32px -10px rgba(31, 56, 112, 0.09), 0 1px 3px rgba(31, 56, 112, 0.04);
+    --shadow-sheet: 0 28px 72px -16px rgba(24, 32, 50, 0.22), 0 4px 16px -4px rgba(24, 32, 50, 0.08);
+  }
+
+  html.dark {
+    --bg-canvas: #0b0d14;
+    --bg-gradient:
+      radial-gradient(ellipse 80% 48% at 50% -12%, rgba(56, 139, 255, 0.14), transparent 68%),
+      radial-gradient(circle at 12% 80%, rgba(99, 102, 241, 0.08), transparent 45%),
+      linear-gradient(145deg, #090b10 0%, #0d1018 50%, #090b11 100%);
+    --sidebar-bg: linear-gradient(180deg, rgba(20, 24, 36, 0.82) 0%, rgba(16, 19, 29, 0.78) 100%);
+    --sidebar-border: rgba(255, 255, 255, 0.08);
+    --sidebar-active: rgba(255, 255, 255, 0.12);
+    --surface-bento: rgba(24, 28, 40, 0.74);
+    --surface-elevated: rgba(28, 32, 46, 0.9);
+    --surface-subtle: rgba(255, 255, 255, 0.06);
+    --surface-subtle-hover: rgba(255, 255, 255, 0.11);
+    --border-hairline: rgba(255, 255, 255, 0.09);
+    --border-highlight: rgba(255, 255, 255, 0.14);
+    --text-primary: #f5f7fb;
+    --text-secondary: #9aa4b8;
+    --text-tertiary: #667085;
+    --accent: #0a84ff;
+    --shadow-bento: 0 14px 36px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-sheet: 0 32px 84px -16px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  }
+
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    background-image: var(--bg-gradient);
+    background-attachment: fixed;
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    letter-spacing: -0.011em;
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+}
+
+.sidebar-glass {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  border-right: 1px solid var(--sidebar-border);
+}
+
+.bento-card {
+  background: var(--surface-bento);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  border: 1px solid var(--border-highlight);
+  box-shadow: var(--shadow-bento);
+}
+
+.glass-surface {
+  background: var(--surface-bento);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-bento), inset 0 1px 0 0 var(--border-highlight);
+}
+
+.glass-sheet {
+  background: var(--surface-elevated);
+  backdrop-filter: blur(44px) saturate(190%);
+  -webkit-backdrop-filter: blur(44px) saturate(190%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-sheet), inset 0 1px 0 0 var(--border-highlight);
+}
+
+.subtle-chip {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+.subtle-chip-hover:hover {
+  background: var(--surface-subtle-hover);
+}
+
+.mac-dock {
+  background: var(--surface-bento);
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  border: 1px solid var(--border-highlight);
+  box-shadow: 0 16px 40px -12px rgba(24, 36, 72, 0.14), inset 0 1px 0 0 var(--border-highlight);
+}
+
+.poster-card {
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.poster-card:hover {
+  transform: scale(1.03) translateY(-3px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+@keyframes mooncast-flow-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.search-flow-bar {
+  animation: mooncast-flow-bar 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+/* 电影级透明外挂字幕样式（去除浏览器默认黑底块，保留多向细腻黑边投影确保亮暗场景均清晰） */
+video::cue {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #ffffff;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 600;
+  line-height: 1.38;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.96),
+    0 0 6px rgba(0, 0, 0, 0.9),
+    1px 1px 0 rgba(0, 0, 0, 0.88),
+    -1px -1px 0 rgba(0, 0, 0, 0.88),
+    1px -1px 0 rgba(0, 0, 0, 0.88),
+    -1px 1px 0 rgba(0, 0, 0, 0.88);
+}
+
+video::-webkit-media-text-track-display-backdrop {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* 原生全屏纯黑兜底与 macOS Chrome 硬件视频合成层防边缘 1px 白线闪烁 */
+:fullscreen,
+:fullscreen::backdrop,
+:-webkit-full-screen,
+:-webkit-full-screen::backdrop {
+  background: #000000 !important;
+  background-color: #000000 !important;
+}
+
+.mooncast-video {
+  display: block;
+  background-color: #000000;
+  outline: none;
+}
+
+:fullscreen .mooncast-video,
+:-webkit-full-screen .mooncast-video {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* 移动端（< 768px）120Hz GPU 合成层与滚动性能优化：PC 端保持 100% 不变 */
+@media (max-width: 767px) {
+  html,
+  body {
+    background-attachment: scroll;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .bento-card,
+  .glass-surface {
+    background: var(--surface-elevated);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .glass-sheet {
+    backdrop-filter: blur(12px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+  }
+
+  .poster-card {
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .poster-card:hover {
+    transform: none;
+  }
+  .poster-card:active {
+    transform: scale(0.97) translateZ(0);
+  }
+}

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 影院深色 + 月光蓝，遥控器焦点发光边框用（MarcoMovie 式深蓝黑大屏） -->
+    <color name="tv_cinema">#0B1120</color>
+    <color name="tv_cinema_deep">#070C16</color>
+    <color name="tv_surface">#111827</color>
+    <color name="tv_card">#131C31</color>
+    <color name="tv_card_elevated">#1A2744</color>
+    <color name="tv_accent">#38BDF8</color>
+    <color name="tv_accent_deep">#2563EB</color>
+    <color name="tv_accent_start">#38BDF8</color>
+    <color name="tv_accent_end">#2563EB</color>
+    <color name="tv_accent_press">#1D4ED8</color>
+    <color name="tv_on_primary">#FFFFFF</color>
+    <color name="tv_glow">#CC38BDF8</color>
+    <color name="tv_glow_white">#E6FFFFFF</color>
+    <color name="tv_text">#F8FAFC</color>
+    <color name="tv_text_secondary">#94A3B8</color>
+    <color name="tv_text_hint">#64748B</color>
+    <color name="tv_stroke">#334155</color>
+    <color name="tv_divider">#243049</color>
+    <color name="tv_verified">#34D399</color>
+    <color name="tv_warning">#FACC15</color>
+    <color name="tv_error">#FCA5A5</color>
+    <color name="tv_placeholder">#1E293B</color>
+    <color name="tv_scrim">#CC0B1120</color>
+    <color name="tv_white">#FFFFFF</color>
+    <color name="tv_progress_track">#334155</color>
+    <color name="tv_disabled">#475569</color>
+
+    <!-- 悬浮 Dock -->
+    <color name="tv_dock_bg">#D90E1626</color>
+    <color name="tv_dock_border">#2E3D5C</color>
+    <color name="tv_dock_text">#B6C2D6</color>
+
+    <!-- Hero 氛围底（无横版剧照时的渐变占位） -->
+    <color name="tv_backdrop_a">#16233F</color>
+    <color name="tv_backdrop_b">#0B1120</color>
+    <color name="tv_hero_scrim_top">#000B1120</color>
+    <color name="tv_hero_scrim_bottom">#F20B1120</color>
+</resources>

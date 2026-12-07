@@ -1,0 +1,4 @@
+-keep class dev.jdtech.mpv.** { *; }
+-keep class org.jellyfin.media3.** { *; }
+-keep class com.mooncast.player.** { *; }
+-keep class com.mooncast.app.** { *; }

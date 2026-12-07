@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 手机 Flavor：仅 MAIN + LAUNCHER，绝不声明 LEANBACK_LAUNCHER -->
+    <application>
+        <activity
+            android:name="com.mooncast.app.mobile.MobileMainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:theme="@style/Theme.MoonCast.Mobile"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.mooncast.app.mobile.ui.DetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MoonCast.Mobile"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.mooncast.app.mobile.ui.ServerConfigActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MoonCast.Mobile"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+
+</manifest>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MoonCast" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/moon_blue</item>
+        <item name="colorOnPrimary">@color/cinema_bg</item>
+        <item name="colorSecondary">@color/moon_blue_deep</item>
+        <item name="colorSurface">@color/cinema_card</item>
+        <item name="android:colorBackground">@color/cinema_bg</item>
+        <item name="android:windowBackground">@color/cinema_bg</item>
+        <item name="android:statusBarColor">@color/cinema_bg</item>
+        <item name="android:navigationBarColor">@color/cinema_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">@color/cinema_text</item>
+    </style>
+
+    <style name="Theme.MoonCast.NoActionBar" parent="Theme.MoonCast" />
+
+    <style name="Theme.MoonCast.Player" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:statusBarColor">@color/black</item>
+        <item name="android:navigationBarColor">@color/black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.MoonCast.PlayerSheet</item>
+    </style>
+
+    <!-- 与 :player 同名样式双写，保证 app 主题编译期能解析到底栏弹窗主题 -->
+    <style name="Theme.MoonCast.PlayerSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="android:colorBackground">@color/cinema_bg</item>
+        <item name="colorSurface">@color/cinema_card</item>
+        <item name="colorOnSurface">@color/cinema_text</item>
+        <item name="android:textColorPrimary">@color/cinema_text</item>
+        <item name="android:navigationBarColor">@color/cinema_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

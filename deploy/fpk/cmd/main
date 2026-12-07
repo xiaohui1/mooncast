@@ -1,0 +1,75 @@
+#!/bin/bash
+set -u
+
+SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
+SHARE_DIR="${SHARE_DIR%%:*}"
+if [ -z "$SHARE_DIR" ] || ! mkdir -p "$SHARE_DIR" 2>/dev/null || [ ! -w "$SHARE_DIR" ]; then
+  SHARE_DIR="$TRIM_PKGVAR"
+  mkdir -p "$SHARE_DIR"
+fi
+
+PIDFILE="$TRIM_PKGVAR/run/mooncast.pid"
+LOG="$SHARE_DIR/logs/mooncast.log"
+BIN="$TRIM_APPDEST/bin/mooncast"
+
+mkdir -p "$TRIM_PKGVAR/run" "$SHARE_DIR/data" "$SHARE_DIR/logs"
+
+if [ "$SHARE_DIR" != "$TRIM_PKGVAR" ] && [ ! -f "$SHARE_DIR/data/mooncast.db" ] && [ -f "$TRIM_PKGVAR/data/mooncast.db" ]; then
+  cp -a "$TRIM_PKGVAR/data/." "$SHARE_DIR/data/"
+fi
+
+PORT=""
+if [ -f "$SHARE_DIR/port.conf" ]; then
+  PORT="$(tr -d '[:space:]' <"$SHARE_DIR/port.conf")"
+fi
+if [ -z "$PORT" ] && [ -f "$TRIM_PKGVAR/port.conf" ]; then
+  PORT="$(tr -d '[:space:]' <"$TRIM_PKGVAR/port.conf")"
+fi
+if [ -z "$PORT" ]; then
+  PORT="${wizard_port:-}"
+fi
+if [ -z "$PORT" ]; then
+  PORT="${TRIM_SERVICE_PORT:-5220}"
+fi
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  PORT="${TRIM_SERVICE_PORT:-5220}"
+fi
+
+case "${1:-}" in
+  start)
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      exit 0
+    fi
+    export MOONCAST_DATA="$SHARE_DIR/data"
+    export MOONCAST_LOGS="$SHARE_DIR/logs"
+    export MOONCAST_LISTEN=":$PORT"
+    export TZ="Asia/Shanghai"
+    nohup "$BIN" >>"$LOG" 2>&1 &
+    echo $! >"$PIDFILE"
+    ;;
+  stop)
+    if [ -f "$PIDFILE" ]; then
+      PID="$(cat "$PIDFILE")"
+      if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+        kill "$PID" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+          if ! kill -0 "$PID" 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+          kill -9 "$PID" 2>/dev/null || true
+        fi
+      fi
+      rm -f "$PIDFILE"
+    fi
+    ;;
+  status)
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      exit 0
+    fi
+    exit 3
+    ;;
+esac
+exit 0

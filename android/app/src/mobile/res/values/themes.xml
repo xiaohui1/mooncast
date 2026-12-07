@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MoonCast.Mobile" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/mobile_accent</item>
+        <item name="colorOnPrimary">@color/mobile_card</item>
+        <item name="colorSecondary">@color/mobile_accent_dim</item>
+        <item name="colorSurface">@color/mobile_card</item>
+        <item name="colorOnSurface">@color/mobile_text</item>
+        <item name="android:colorBackground">@color/mobile_cinema</item>
+        <item name="android:windowBackground">@color/mobile_cinema</item>
+        <item name="android:statusBarColor">@color/mobile_cinema</item>
+        <item name="android:navigationBarColor">@color/mobile_card</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:textColorPrimary">@color/mobile_text</item>
+        <item name="android:textColorSecondary">@color/mobile_text_secondary</item>
+    </style>
+</resources>

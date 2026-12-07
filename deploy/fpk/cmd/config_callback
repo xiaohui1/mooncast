@@ -1,0 +1,41 @@
+#!/bin/bash
+set -u
+
+SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
+SHARE_DIR="${SHARE_DIR%%:*}"
+if [ -z "$SHARE_DIR" ] || ! mkdir -p "$SHARE_DIR" 2>/dev/null || [ ! -w "$SHARE_DIR" ]; then
+  SHARE_DIR="$TRIM_PKGVAR"
+  mkdir -p "$SHARE_DIR"
+fi
+
+PORT="${wizard_port:-}"
+if [ -z "$PORT" ] && [ -f "$SHARE_DIR/port.conf" ]; then
+  PORT="$(tr -d '[:space:]' <"$SHARE_DIR/port.conf")"
+fi
+if [ -z "$PORT" ] && [ -f "$TRIM_PKGVAR/port.conf" ]; then
+  PORT="$(tr -d '[:space:]' <"$TRIM_PKGVAR/port.conf")"
+fi
+if [ -z "$PORT" ]; then
+  PORT="${TRIM_SERVICE_PORT:-5220}"
+fi
+PORT="$(printf '%s' "$PORT" | tr -d '[:space:]')"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  PORT="${TRIM_SERVICE_PORT:-5220}"
+fi
+printf '%s\n' "$PORT" >"$SHARE_DIR/port.conf"
+if [ -n "${TRIM_PKGVAR:-}" ]; then
+  mkdir -p "$TRIM_PKGVAR" 2>/dev/null || true
+  printf '%s\n' "$PORT" >"$TRIM_PKGVAR/port.conf" 2>/dev/null || true
+fi
+
+UI_CFG="$TRIM_APPDEST/ui/config"
+if [ -f "$UI_CFG" ] && [ -w "$UI_CFG" ] && ! grep -q 'wizard_port' "$UI_CFG" 2>/dev/null; then
+  sed -i -E "s/\"port\"[[:space:]]*:[[:space:]]*[0-9]+/\"port\": ${PORT}/" "$UI_CFG"
+fi
+
+MAIN_CMD="$(dirname "$0")/main"
+if "$MAIN_CMD" status >/dev/null 2>&1; then
+  "$MAIN_CMD" stop && "$MAIN_CMD" start
+fi
+
+exit 0

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Widget.MoonCast.Chip" parent="Widget.Material3.Chip.Filter">
+        <item name="chipBackgroundColor">@color/mobile_chip_bg</item>
+        <item name="android:textColor">@color/mobile_chip_text</item>
+        <item name="chipStrokeWidth">0dp</item>
+        <item name="chipMinHeight">32dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="ensureMinTouchTargetSize">false</item>
+    </style>
+
+    <style name="Widget.MoonCast.Chip.Assist" parent="Widget.Material3.Chip.Assist">
+        <item name="chipBackgroundColor">@color/mobile_card_elevated</item>
+        <item name="android:textColor">@color/mobile_text</item>
+        <item name="chipStrokeWidth">0dp</item>
+        <item name="chipMinHeight">32dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="ensureMinTouchTargetSize">false</item>
+    </style>
+
+    <style name="Widget.MoonCast.BottomNav" parent="Widget.Material3.BottomNavigationView">
+        <item name="backgroundTint">@color/mobile_card</item>
+        <item name="itemIconTint">@color/mobile_bottom_nav_tint</item>
+        <item name="itemTextColor">@color/mobile_bottom_nav_tint</item>
+        <item name="itemActiveIndicatorStyle">@style/Widget.MoonCast.NavIndicator</item>
+        <item name="itemRippleColor">@color/mobile_ripple</item>
+        <item name="elevation">0dp</item>
+        <item name="labelVisibilityMode">labeled</item>
+    </style>
+
+    <style name="Widget.MoonCast.NavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">@color/mobile_indicator</item>
+    </style>
+
+    <style name="Widget.MoonCast.TextInput" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxStrokeColor">@color/mobile_accent</item>
+        <item name="hintTextColor">@color/mobile_text_secondary</item>
+        <item name="android:textColorHint">@color/mobile_text_hint</item>
+        <item name="boxBackgroundColor">@color/mobile_card</item>
+    </style>
+</resources>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="moon_bg">#0B1120</color>
+    <color name="moon_card">#F7FFFFFF</color>
+    <color name="moon_cyan">#38BDF8</color>
+    <color name="moon_blue">#2563EB</color>
+    <color name="moon_yellow">#FFFFFFFF</color>
+    <color name="moon_white">#FFFFFFFF</color>
+    <color name="moon_white_80">#CCFFFFFF</color>
+    <color name="moon_white_60">#99FFFFFF</color>
+    <color name="moon_black">#FF000000</color>
+    <color name="moon_black_20">#33000000</color>
+    <color name="moon_black_50">#80000000</color>
+    <color name="moon_black_70">#B3000000</color>
+    <color name="moon_scrim_start">#CC000000</color>
+    <color name="moon_transparent">#00000000</color>
+    <color name="moon_track_unsupported">#FF2563EB</color>
+    <color name="moon_sheet_bg">#F7FFFFFF</color>
+    <color name="moon_seek_track">#4DFFFFFF</color>
+    <color name="moon_seek_progress">#FFFFFFFF</color>
+    <color name="moon_card_text">#111827</color>
+    <color name="moon_card_muted">#64748B</color>
+    <color name="moon_card_accent">#2563EB</color>
+    <color name="moon_card_accent_bg">#EFF6FF</color>
+</resources>

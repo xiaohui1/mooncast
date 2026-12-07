@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  登录页：左右分屏。左边手填服务器/账号/密码直接登录，右边常驻扫码二维码，
+  两条路都不需要滚动就能看到（只有展开「手机扫码确认登录」备用面板时才会滚动）。
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/pairing_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_cinema"
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:paddingStart="@dimen/tv_page_padding"
+    android:paddingTop="24dp"
+    android:paddingEnd="@dimen/tv_page_padding"
+    android:paddingBottom="24dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <!-- 左：手填登录 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_tv_card"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_login_title"
+                android:textColor="@color/tv_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/pairing_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="20dp"
+                android:textColor="@color/tv_accent"
+                android:textSize="14sp"
+                tools:text="正在连接…" />
+
+            <TextView
+                style="@style/Tv.FieldLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/tv_login_server_label" />
+
+            <EditText
+                android:id="@+id/pairing_server_input"
+                style="@style/Tv.LoginField"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:hint="@string/tv_login_server_hint"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:nextFocusDown="@+id/pairing_username_input"
+                android:nextFocusUp="@id/pairing_login"
+                android:textSize="16sp" />
+
+            <TextView
+                style="@style/Tv.FieldLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/tv_login_username_label" />
+
+            <EditText
+                android:id="@+id/pairing_username_input"
+                style="@style/Tv.LoginField"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:hint="@string/tv_login_username_hint"
+                android:importantForAutofill="no"
+                android:inputType="textPersonName"
+                android:nextFocusDown="@+id/pairing_password_input"
+                android:nextFocusUp="@id/pairing_server_input"
+                android:textSize="16sp" />
+
+            <TextView
+                style="@style/Tv.FieldLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/tv_login_password_label" />
+
+            <EditText
+                android:id="@+id/pairing_password_input"
+                style="@style/Tv.LoginField"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:hint="@string/tv_login_password_hint"
+                android:importantForAutofill="no"
+                android:inputType="textPassword"
+                android:nextFocusDown="@+id/pairing_login"
+                android:nextFocusUp="@id/pairing_username_input"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/pairing_login"
+                style="@style/Tv.PrimaryButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="16dp"
+                android:nextFocusDown="@id/pairing_toggle_lan"
+                android:nextFocusRight="@+id/pairing_toggle_lan"
+                android:nextFocusUp="@id/pairing_password_input"
+                android:text="@string/tv_login_action" />
+        </LinearLayout>
+
+        <!-- 右：扫码（常驻二维码，不用往下翻） -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="20dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_tv_card"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_lan_push"
+                android:textColor="@color/tv_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/pairing_lan_panel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <FrameLayout
+                    android:layout_width="188dp"
+                    android:layout_height="188dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_tv_qr_frame"
+                    android:padding="10dp">
+
+                    <ImageView
+                        android:id="@+id/pairing_lan_image"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@string/tv_pairing_lan_hint"
+                        android:scaleType="fitCenter" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/pairing_lan_url"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center"
+                    android:textColor="@color/tv_accent"
+                    android:textSize="13sp"
+                    tools:text="http://192.168.1.8:37211/" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:text="@string/tv_pairing_lan_hint"
+                    android:textColor="@color/tv_text_hint"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/pairing_toggle_lan"
+                style="@style/Tv.SecondaryButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="14dp"
+                android:nextFocusUp="@id/pairing_login"
+                android:text="@string/tv_login_refresh_qr"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

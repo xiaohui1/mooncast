@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 页面与间距 -->
+    <dimen name="tv_page_padding">40dp</dimen>
+    <dimen name="tv_tab_gap">12dp</dimen>
+    <dimen name="tv_section_gap">32dp</dimen>
+    <dimen name="tv_row_gap">20dp</dimen>
+
+    <!-- 海报墙（10 英尺大屏尺度） -->
+    <dimen name="tv_poster_width">184dp</dimen>
+    <dimen name="tv_poster_height">276dp</dimen>
+    <dimen name="tv_continue_width">288dp</dimen>
+    <dimen name="tv_continue_height">148dp</dimen>
+    <!-- 续播横条卡：缩略图 64dp + 上下 padding，整行 84dp，给海报墙让出空间 -->
+    <dimen name="tv_continue_row_height">84dp</dimen>
+    <dimen name="tv_continue_thumb_height">64dp</dimen>
+    <dimen name="tv_card_radius">14dp</dimen>
+    <dimen name="tv_card_radius_large">18dp</dimen>
+    <dimen name="tv_focus_stroke">3dp</dimen>
+    <dimen name="tv_grid_gap">20dp</dimen>
+    <dimen name="tv_qr_size">240dp</dimen>
+
+    <!-- 悬浮 Dock -->
+    <dimen name="tv_dock_height">64dp</dimen>
+    <dimen name="tv_dock_padding">10dp</dimen>
+    <dimen name="tv_dock_item_padding_h">28dp</dimen>
+    <dimen name="tv_dock_margin_top">16dp</dimen>
+
+    <!-- Hero 区 -->
+    <dimen name="tv_hero_height">56dp</dimen>
+    <dimen name="tv_home_poster_row_height">212dp</dimen>
+    <dimen name="tv_home_poster_width">136dp</dimen>
+    <dimen name="tv_home_poster_height">204dp</dimen>
+    <dimen name="tv_section_title_height">32dp</dimen>
+    <dimen name="tv_hero_title_size">24sp</dimen>
+    <dimen name="tv_hero_meta_size">12sp</dimen>
+    <dimen name="tv_section_title_size">16sp</dimen>
+
+    <!-- 表单 / 设置 -->
+    <dimen name="tv_login_card_width">560dp</dimen>
+    <dimen name="tv_field_height">58dp</dimen>
+    <dimen name="tv_setting_row_min">76dp</dimen>
+</resources>
+
+
+
+
+
+
+

@@ -7,10 +7,18 @@
 <p align="center">
   <a href="https://github.com/xiaohui1/mooncast/releases">📦 下载中心 (Releases)</a> ·
   <a href="CHANGELOG.md">📝 更新日志 (CHANGELOG)</a> ·
-  <a href="docs/ALGORITHMS.md">🧠 核心算法白皮书</a>
+  <a href="docs/BACKEND_ARCHITECTURE.md">⚙️ Go 后台架构设计</a> ·
+  <a href="docs/CLIENT_ARCHITECTURE.md">📱 三端客户端设计</a> ·
+  <a href="docs/ALGORITHMS.md">🧠 核心算法说明</a>
 </p>
 
-> 本仓库为 **月映 · MoonCast 公开成品与文档仓库**，发布全平台编译成品（飞牛 fnOS `.fpk`、Docker 镜像、Linux 独立二进制、Android 手机/TV `.apk`、Windows `.exe` 与 macOS Apple Silicon `.dmg`）、OTA 更新清单与技术说明。
+<p align="center">
+  <img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License" />
+  <img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8" alt="Go" />
+  <img src="https://img.shields.io/badge/fnOS-Docker%20%2F%20.fpk-0b7285" alt="fnOS" />
+</p>
+
+> **开源说明**：本项目现已正式开源，采用 **GNU AGPL-3.0**发布完整源码与构建配置。**任何个人或组织对本项目代码进行修改、二次开发或衍生分发（含修改后对外提供网络服务），均须按同协议完整公开对应源码。**
 
 ---
 
@@ -91,9 +99,21 @@
 - **全能原生播放内核（智能调度 + 色彩映射可选）**：
   - **Android 手机 / TV 端**：Media3 (ExoPlayer) + `libmpv` 双内核全自动硬解调度，按视频体积（`≤5GB / 5~25GB / >25GB`）× 设备运存动态分配缓冲预算，稳播 60GB+ 蓝光原盘不闪退；支持 PGS 蓝光图形字幕、ASS 字幕与免 Key 在线搜字幕；
   - **Windows / macOS 桌面端**：Tauri v2 + 内置 `mpv`（Windows `D3D11VA` / macOS Apple Silicon `VideoToolbox` + `MoltenVK` Vulkan 渲染），支持 4K HDR / 杜比视界与多音轨；
-  - **控制面板色彩映射切换**：默认 **明亮模式（Spline，通透不偏暗）**，同时在桌面端与 Android 控制面板保留 **影院模式（BT.2446a）** 可随时切换对比观感（不向播放器工具栏堆砌多余按钮）。
+  - **控制面板色彩映射切换**：默认 **明亮模式（Spline，通透不偏暗）**，同时在桌面端与 Android 控制面板保留 **影院模式（BT.2446a）** 可随时切换对比观感。
 - **「一起看」共享放映室**：支持多人同屏观影、房主进度控制、周期 RTT 时钟校准与平滑变速追赶同步。
 - **多端统一体验与省心维护**：支持多用户隔离权限、家庭线路自动测速优选、应用内一键检测更新（带进度条、网速显示与 SHA-256 校验原地覆盖升级）。
+
+---
+
+## 技术架构文档（点击查看详情）
+
+为保持首页清爽，详细的工程架构与模块设计已拆分为独立文档，点击下方链接即可阅读：
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| **[Go 语言后台架构设计 (`docs/BACKEND_ARCHITECTURE.md`)](docs/BACKEND_ARCHITECTURE.md)** | 分层结构、Go 单二进制内嵌前端、`internal/quark` 双鉴权 302 链路、临时预览池与 7 天防误删、文件夹级追更调度、SQLite 8 表设计、RBAC 权限与安全模型 |
+| **[三端客户端架构设计 (`docs/CLIENT_ARCHITECTURE.md`)](docs/CLIENT_ARCHITECTURE.md)** | **Android 手机端**（WebView 桥 + 原生播放器 + 动态内存预算）、**Android TV 端**（Leanback 遥控交互 + 局域网配对 + 拼音键盘）、**Windows / macOS 桌面端**（Tauri v2 + Rust 多线程 Range 代理 + mpv IPC） |
+| **[核心算法说明 (`docs/ALGORITHMS.md`)](docs/ALGORITHMS.md)** | 搜片去重与评分排序、Range 并发分片调度、杜比视界策略、动态内存缓冲计算等核心算法解析 |
 
 ---
 
@@ -128,29 +148,19 @@
 | **网盘管理能力** | 查容量、解析分享链接、转存、删除清理、追更 ✅ | 官方未开放分享转存与管理接口 ❌ |
 | **客户端 4K 原画直连** | 原生端（手机/TV/Win/Mac）高速直连 ✅ | 提供免 Cookie 原画 302 兜底 ✅ |
 | **浏览器网页端多画质** | 原画需经服务端反代 | 直接 302 播放 4K/2K/1080P 云转码 HLS，**0 NAS 流量** ✅ |
-| **什么是「免 Cookie」？** | 拉流请求需携带账号 Cookie 与 Referer | 链接自带一次性时效签名，拉流**不传主账号 Cookie**，跨网/多端并发更抗风控不易掉号，且发给家人/游客也绝不泄露账号凭证 |
-
-> **最佳实践**：首次部署时把两个二维码依次扫一遍，就能同时拥有 **「全自动搜片转存清理追更」+「全端 0 NAS 流量 4K 直连」+「免 Cookie 抗风控与网页端云转码」** 的完全体体验。
+| **什么是「免 Cookie」？** | 拉流请求需携带账号 Cookie 与 Referer | 链接自带一次性时效签名，拉流**不传主账号 Cookie**，跨网/多端并发更抗风控不易掉号 |
 
 ---
 
 ## 原理解析二：客户端多线程分片拉流引擎的优点
 
-传统播放器播网盘大文件时，通常只开 **1 条 HTTP 连接** 顺序拉流。一旦单连接遇到 CDN 限速、网络微抖动或快进拖动，播放 40~70 GB 的 4K 蓝光原盘（码率常达 50~100 Mbps）就会立刻卡顿转圈。
+月映的 **Android（手机 / TV）与 Desktop（Windows / macOS）原生客户端** 均在本地内置了 **多线程并发 Range 分片拉流代理引擎**，视频流由客户端**直接连接夸克 CDN（完全不消耗 NAS 宽带）**：
 
-月映的 **Android（手机 / TV）与 Desktop（Windows / macOS）原生客户端** 均在本地内置了 **多线程并发 Range 分片拉流代理引擎**，视频流由客户端**直接连接夸克 CDN（完全不消耗 NAS 宽带）**，带来五大实用优势：
-
-1. **突破单连接限速，带宽直接拉满**：
-   - 将视频文件切分为固定大小的分片窗口，使用可配置的并发线程（如 8~16 线程）并行向 CDN 发起 `HTTP Range` 请求；
-   - 如上方实机截图所示：桌面端实测拉流可达 **41.7 MB/s**，手机端播放 **63.62 GB 蓝光原盘** 实测 **14.6 MB/s**（超过片源 `6.3 MB/s` 码率两倍以上），高码率 4K 杜比视界全程丝滑无卡顿。
-2. **滑动窗口预读，快进拖动秒级响应**：
-   - 引擎始终在当前播放位置前方维护一个滑动缓冲窗口；用户快进/回退时，旧在途分片请求会立即取消（Abort），新位置优先抢占全部并发线程，指哪播哪几乎零等待。
-3. **动态内存预算，超大原盘稳播不闪退**：
-   - 移动端结合视频总体积三档（`≤5GB` / `5~25GB` / `>25GB`）与设备实际可用内存自动收敛缓冲池上限，既保证充足前向缓冲抗弱网抖动，又杜绝播放 70GB REMUX 时因堆内存暴涨导致闪退。
-4. **单分片瞬断自动重试，弱网不掉链子**：
-   - 单个 TCP 分片遇到波动或超时只重试该小分片，不会像单线程播放那样直接中断整条连接导致播放器报错退出。
-5. **纯本地回环代理，0 NAS 流量压力**：
-   - 整个多线程并发拉流与合并都在用户的手机/电脑/电视本地完成，飞牛 NAS 或服务端仅在起播和切集时返回几 KB 的元数据 JSON，**家里 30 Mbps 小水管上传也能轻松支持多台设备外网同时看 4K 原画**。
+1. **突破单连接限速，带宽直接拉满**：将视频按固定窗口切片并行发起 `HTTP Range` 请求，实测桌面端可达 **41.7 MB/s**、手机端 63.62 GB 原盘可达 **14.6 MB/s**。
+2. **滑动窗口预读，快进拖动秒级响应**：拖动进度条时立即取消旧在途请求，新位置优先抢占全部并发线程。
+3. **动态内存预算，超大原盘稳播不闪退**：结合视频总体积三档（`≤5GB` / `5~25GB` / `>25GB`）与设备运存动态收敛缓冲池上限。
+4. **单分片瞬断自动重试**：单个 TCP 分片波动仅重试该小分片，不会中断整条播放链路。
+5. **纯本地回环代理，0 NAS 流量压力**：飞牛 NAS / 服务端仅在起播和切集时返回几 KB 元数据 JSON。
 
 ---
 
@@ -163,52 +173,54 @@
 | **飞牛 fnOS（x86_64 / ARM64）** | `mooncast_<版本号>_x86.fpk` / `mooncast_<版本号>_arm.fpk` | 飞牛应用中心「手动安装」上传对应架构 `.fpk` 即可使用，支持自定义端口与数据持久化 |
 | **Docker Compose** | `ghcr.io/xiaohui1/mooncast:latest` · `mooncast-v<版本号>-docker-kit.zip` | 单 `/data` 目录持久化，支持 `amd64` 与 `arm64` 多架构自动拉取 |
 | **Linux 独立二进制** | `mooncast-v<版本号>-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 单二进制开箱即用，内嵌前端静态资源，指定数据目录即可运行 |
-| **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏悬浮导航 + Media3/`libmpv` 双内核 + 本地多线程拉流 + 动态内存预算，支持应用内 OTA 原地升级 |
-| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器适配、扫码配对、HDMI 音频直通与 4K 硬解，支持 OTA 原地升级 |
+| **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏悬浮导航 + Media3/`libmpv` 双内核 + 本地多线程拉流 + 动态内存预算 |
+| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器适配、分屏扫码配对、内置拼音首字母键盘、HDMI 直通与 4K 硬解 |
 | **Windows 桌面端** | `mooncast-windows-x64-v<版本号>-setup.exe` | Tauri v2 + 内置 `mpv` 4K/HDR 硬解与本地多线程代理，支持带进度条在线更新 |
-| **macOS 桌面端（Apple Silicon）** | `mooncast-macos-arm64-v<版本号>.dmg` | Apple Silicon（M1-M4）原生 `VideoToolbox` + `MoltenVK` Vulkan 渲染、原生融合顶栏，支持在线更新 |
+| **macOS 桌面端（Apple Silicon）** | `mooncast-macos-arm64-v<版本号>.dmg` | Apple Silicon（M1-M4）原生 `VideoToolbox` + `MoltenVK` Vulkan 渲染，支持在线更新 |
 
 ---
 
-## 快速部署指引
+## 快速部署与从源码构建
 
 ### 1. Docker 一键部署（单目录 `/data` 持久化）
-
-从 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应版本的 `mooncast-v<版本号>-docker-kit.zip`：
-
 ```bash
 mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
 cd mooncast && chmod +x auto-update.sh && docker compose up -d
 ```
+服务默认监听 `5220` 端口，数据保存在 `/data`，首次启动可在 `/data/init_credentials.txt` 查看初始管理员凭据。
 
-服务默认监听 `5220` 端口，全部数据库、海报缓存与运行日志均保存在挂载的 `/data` 目录中，首次启动可在 `/data/init_credentials.txt` 查看初始管理员凭据。
-
-### 2. 飞牛 fnOS 安装
-
-1. 根据设备处理器架构在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast_<版本号>_x86.fpk` 或 `mooncast_<版本号>_arm.fpk`；
-2. 打开飞牛「应用中心 → 手动安装」，上传 `.fpk` 文件并按向导完成安装。
-
-### 3. Android 手机 / Android TV 客户端安装与升级
-
-1. 手机下载 `mooncast-mobile-v<版本号>.apk`，电视/盒子下载 `mooncast-tv-v<版本号>.apk`；
-2. 正式版采用固定 Release 签名，后续新版本可直接在 APP 内检测更新并 **原地覆盖升级**；
-3. 若此前曾安装过早期测试版（随机签名或 `-debug.apk`），首次切换正式签名版请先卸载旧包一次。
-
-### 4. Windows / macOS（Apple Silicon）桌面端安装
-
-1. **Windows 10/11 (x64)**：下载并运行 `mooncast-windows-x64-v<版本号>-setup.exe`，内置 `mpv` 4K 硬解引擎，覆盖安装会自动关闭旧进程；
-2. **macOS (Apple Silicon / M1-M4)**：
-   - **方式 A（推荐，无隔离弹窗）**：在终端执行以下命令从国内直连安装（自动清除隔离标记，后续应用内在线更新零弹窗，将 `<版本号>` 替换为具体版本如 `1.5.4`）：
-     ```bash
-     curl -fL "https://gitee.com/yueguang145/mooncast-endpoints/releases/download/v<版本号>/mooncast-macos-arm64-v<版本号>.dmg" -o /tmp/mc.dmg && hdiutil attach /tmp/mc.dmg -nobrowse -mountpoint /tmp/mc_mnt && rm -rf /Applications/MoonCast.app && cp -R /tmp/mc_mnt/MoonCast.app /Applications/MoonCast.app && hdiutil detach /tmp/mc_mnt && xattr -cr /Applications/MoonCast.app && open /Applications/MoonCast.app
-     ```
-   - **方式 B（手动下载 `.dmg`）**：拖入「应用程序」后，若系统提示「已损坏」或未签名，执行一次 `xattr -cr /Applications/MoonCast.app`（或在「系统设置 → 隐私与安全性」点击「仍要打开」）即可；
-3. 桌面端内建「检查在线更新」（支持进度条、实时网速与多源自动切换）及「色彩映射风格」实时切换。
+### 2. 从源码构建（简要）
+- **服务端 + Web**：`cd web && npm install && npm run build`，随后根目录执行 `CGO_ENABLED=0 go build -o mooncast ./cmd/mooncast`
+- **Android 手机 / TV**：进入 `android/` 执行 `./gradlew :app:assembleMobileRelease :app:assembleTvRelease`（默认订阅与更新地址通过环境变量 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` 注入，源码不含任何私有配置）
+- **Desktop（Win / macOS）**：进入 `desktop/` 执行 `npm install && npx tauri build`（具体见 `.github/workflows/` 构建流水线定义）
 
 ---
 
-## 相关文档与校验
+## 开源协议与第三方开源致谢
 
-- 更新详情与版本演进：[`CHANGELOG.md`](CHANGELOG.md)
-- 本地确定性算法与工程原理：[`docs/ALGORITHMS.md`](docs/ALGORITHMS.md)
-- 安装包完整性校验：每次随 Release 附带 `SHA256SUMS`，下载后可执行 `sha256sum -c SHA256SUMS` 校验。
+### 1. 本项目开源协议（修改必须开源）
+本项目整体采用 **GNU AGPL-3.0** 开源许可协议发布（见仓库根目录 `LICENSE` 与 `NOTICE`）：
+- **允许**：自由学习、研究、使用、修改与再分发本项目源码或编译产物；
+- **强制义务（Copyleft）**：
+  1. **修改必须开源**：任何基于本项目源码的修改版本、衍生项目，在向外分发二进制/源码时，**必须采用相同协议完整开源修改后的全部源码**；若采用 AGPL-3.0，通过网络向第三方提供修改后服务端访问时，同样须向用户提供对应源码；
+  2. **保留版权与声明**：必须完整保留原作者及上游第三方项目的版权声明、许可声明与 `NOTICE` 文件；
+  3. **禁止商业侵权**：请同时遵守下方上游非商业组件（如 LitePan）的许可限制，勿将本项目直接包装为付费商业 SaaS 出售。
+
+### 2. 第三方开源致谢
+本项目在架构与功能实现中集成或参考了以下优秀开源项目，特此致谢并严格遵守其开源许可：
+
+| 上游项目 | 开源协议 | 仓库地址 | 参考 / 集成说明 |
+| :--- | :--- | :--- | :--- |
+| **PanSou** | MIT | https://github.com/fish2018/pansou | 内置多源聚合搜索核心引擎 |
+| **LitePan** | PolyForm Noncommercial 1.0.0 | https://github.com/Ponphil/LitePan | 参考 HTTP 隔离传输、302 播放链路与刮削规则（非商业用途） |
+| **quark-auto-save** | GNU AGPL-3.0 | https://github.com/Cp0204/quark-auto-save | 对照实现夸克分享转存闭环与剧集追更思路 |
+| **FongMi/TV** | GNU GPL-3.0 | https://github.com/FongMi/TV | Android 播放器内核封装、TV 遥控器 HUD 交互 |
+| **takagen99/Box** | GNU AGPL-3.0 | https://github.com/takagen99/Box | 播放器交互细节参考 |
+
+---
+
+## 免责声明
+
+本项目是业余时间维护的**个人媒体库与技术研究工具**，**本身不提供、不存储、不分发任何影视成片、图片资源库或固定播放地址，也不内置资源数据库**。
+
+所有在线检索与播放能力均依赖于使用者自行配置的网盘账号 Cookie / 登录态、自行启用的聚合插件以及对观看内容是否拥有合法权利。请仅用于**个人学习交流与合法观看自有 / 已授权内容**；因使用本项目或违反网盘用户协议、当地法律法规产生的一切风险与责任均由使用者自行承担。

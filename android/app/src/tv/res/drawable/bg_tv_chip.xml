@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 胶囊：获焦白底蓝字（强对比），选中蓝底白边，默认深底灰边 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_white" />
+            <corners android:radius="24dp" />
+            <stroke android:width="2dp" android:color="@color/tv_accent" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_accent_deep" />
+            <corners android:radius="24dp" />
+            <stroke android:width="1dp" android:color="@color/tv_accent" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_card" />
+            <corners android:radius="24dp" />
+            <stroke android:width="1dp" android:color="@color/tv_stroke" />
+        </shape>
+    </item>
+</selector>

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2024 FongMi
+  SPDX-License-Identifier: GPL-3.0-only
+  Adapted from FongMi/TV dialog_subtitle_setting.xml (字号 + 时间轴偏移精简版).
+  Modifications © MoonCast.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_sheet"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        style="@style/PlayerSheetTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/player_subtitle_tools" />
+
+    <TextView
+        style="@style/PlayerSheetBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/player_subtitle_size" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <SeekBar
+            android:id="@+id/seek_subtitle_size"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="36"
+            android:progress="18"
+            android:progressTint="@color/moon_card_accent"
+            android:thumbTint="@color/moon_card_accent" />
+
+        <TextView
+            android:id="@+id/txt_subtitle_size"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:gravity="end"
+            android:textColor="@color/moon_card_text"
+            tools:text="18sp" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/PlayerSheetBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/player_subtitle_offset" />
+
+    <TextView
+        android:id="@+id/txt_subtitle_offset"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/moon_cyan"
+        android:textSize="16sp"
+        tools:text="0.0s" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btn_offset_minus_2"
+            style="@style/PlayerCardAction"
+            android:text="@string/player_offset_minus_2" />
+
+        <TextView
+            android:id="@+id/btn_offset_minus_05"
+            style="@style/PlayerCardAction"
+            android:text="@string/player_offset_minus_05" />
+
+        <TextView
+            android:id="@+id/btn_offset_reset"
+            style="@style/PlayerCardAction"
+            android:text="@string/player_offset_reset" />
+
+        <TextView
+            android:id="@+id/btn_offset_plus_05"
+            style="@style/PlayerCardAction"
+            android:text="@string/player_offset_plus_05" />
+
+        <TextView
+            android:id="@+id/btn_offset_plus_2"
+            style="@style/PlayerCardAction"
+            android:text="@string/player_offset_plus_2" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/btn_subtitle_search"
+        style="@style/PlayerCardAction"
+        android:layout_marginTop="16dp"
+        android:text="@string/player_subtitle_search" />
+</LinearLayout>

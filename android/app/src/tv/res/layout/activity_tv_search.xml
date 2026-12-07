@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/search_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_cinema"
+    android:clipChildren="false"
+    android:orientation="vertical"
+    android:paddingStart="@dimen/tv_page_padding"
+    android:paddingTop="28dp"
+    android:paddingEnd="@dimen/tv_page_padding"
+    android:paddingBottom="20dp">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_tab_search"
+                android:textColor="@color/tv_accent"
+                android:textSize="@dimen/tv_section_title_size"
+                android:textStyle="bold" />
+
+            <!-- 顶部搜索栏：卡片化输入 + 主操作按钮 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_tv_card"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp">
+
+                <!-- 内置键盘输入：这里只做显示，实际输入由下方 TvSearchKeyboard 完成，不弹系统输入法 -->
+                <TextView
+                    android:id="@+id/search_input"
+                    style="@style/Tv.LoginField"
+                    android:layout_width="0dp"
+                    android:layout_height="@dimen/tv_field_height"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tv_input"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:hint="@string/tv_search_hint"
+                    android:maxLines="1"
+                    android:nextFocusRight="@id/search_submit"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:textColor="@color/tv_text"
+                    android:textColorHint="@color/tv_text_hint"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/search_submit"
+                    style="@style/Tv.PrimaryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/tv_field_height"
+                    android:layout_marginStart="16dp"
+                    android:nextFocusLeft="@id/search_input"
+                    android:text="@string/tv_search_action" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/search_pinyin_hint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/tv_search_pinyin_hint"
+                android:textColor="@color/tv_text_hint"
+                android:textSize="13sp" />
+
+            <com.mooncast.app.tv.TvSearchKeyboard
+                android:id="@+id/search_keyboard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/search_hot_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:text="@string/tv_search_hot"
+                android:textColor="@color/tv_accent"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <androidx.leanback.widget.HorizontalGridView
+                android:id="@+id/search_hot"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:focusable="true"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp" />
+
+            <TextView
+                android:id="@+id/search_history_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="@string/tv_search_history"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="14sp" />
+
+            <androidx.leanback.widget.HorizontalGridView
+                android:id="@+id/search_history"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:focusable="true"
+                android:nextFocusDown="@id/search_results"
+                android:nextFocusUp="@id/search_input"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp" />
+
+            <TextView
+                android:id="@+id/search_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:focusable="true"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <androidx.leanback.widget.VerticalGridView
+                android:id="@+id/search_results"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="12dp"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:focusable="true"
+                android:nextFocusUp="@id/search_history"
+                android:paddingTop="6dp"
+                android:paddingBottom="12dp" />
+        </LinearLayout>
+
+        <!-- 分享目录浮层：点开搜索结果先看目录、选文件再播 -->
+        <LinearLayout
+            android:id="@+id/search_dir_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#D90A0F17"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="60dp"
+                android:layout_marginEnd="60dp"
+                android:background="@drawable/bg_tv_card"
+                android:orientation="vertical"
+                android:padding="26dp">
+
+                <TextView
+                    android:id="@+id/search_dir_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/tv_text"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/search_dir_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="13sp" />
+
+                <androidx.leanback.widget.VerticalGridView
+                    android:id="@+id/search_dir_grid"
+                    android:layout_width="match_parent"
+                    android:layout_height="520dp"
+                    android:layout_marginTop="14dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/tv_search_dir_hint"
+                    android:textColor="@color/tv_text_hint"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

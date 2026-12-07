@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设置页分组标题（深色大屏分组卡片） -->
+    <string name="tv_group_account">账号与线路</string>
+    <string name="tv_group_playback">播放内核</string>
+    <string name="tv_group_advanced">高级</string>
+    <string name="tv_group_danger">危险操作</string>
+</resources>

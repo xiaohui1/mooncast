@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_brand">月映 · MoonCast TV</string>
+    <string name="tv_tab_home">首页</string>
+    <string name="tv_tab_library">私人影库</string>
+    <string name="tv_tab_search">遥控搜片</string>
+    <string name="tv_tab_settings">设置</string>
+    <string name="tv_connecting">正在连接月映服务器…</string>
+    <string name="tv_continue_watching">继续观看</string>
+    <string name="tv_douban_wall">豆瓣热门发现</string>
+    <string name="tv_library_empty">影库为空，登录后即可看到私人影片</string>
+    <string name="tv_filter_all">全部</string>
+    <string name="tv_filter_movie">电影</string>
+    <string name="tv_filter_tv">剧集</string>
+    <string name="tv_play">立即播放</string>
+    <string name="tv_resume">继续播放</string>
+    <string name="tv_episodes">选集</string>
+    <string name="tv_back">返回</string>
+    <string name="tv_search_hint">输入片名，按确认搜索</string>
+    <string name="tv_search_action">搜索</string>
+    <string name="tv_search_history">搜索历史</string>
+    <string name="tv_search_hot">热门搜索</string>
+    <string name="tv_search_pinyin_hint">支持拼音首字母，如 ljswr → 两京十五日</string>
+    <string name="tv_search_dir_hint">方向键选择文件 · 确认播放 · 返回关闭</string>
+    <string name="tv_no_result">没有找到片源</string>
+    <string name="tv_preparing">正在准备播放…</string>
+    <string name="tv_line_unknown">未连接</string>
+    <string name="tv_kernel">默认播放内核</string>
+    <string name="tv_hdmi">HDMI 音频直通</string>
+    <string name="tv_hdmi_on">已开启（接功放 / 回音壁）</string>
+    <string name="tv_hdmi_off">已关闭（FFmpeg 软解 PCM）</string>
+    <string name="tv_logout">退出当前账号</string>
+    <string name="tv_lan_push">手机扫码登录</string>
+    <string name="tv_sync_key">重新连接</string>
+    <string name="tv_pairing_title">手机扫码登录月映</string>
+    <string name="tv_pairing_tvqr_hint">打开手机月映，扫描上方二维码确认登录</string>
+    <string name="tv_pairing_lan_hint">手机扫码后填账号密码，点确认登录即可</string>
+    <string name="tv_no_episodes">没有可播放的集数</string>
+    <string name="tv_retry">加载失败，按确认重试</string>
+</resources>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 对齐 Web 端浅色：#eef2fa 画布、白卡片、#182032 字、#2563eb 强调 -->
+    <color name="mobile_cinema">#EEF2FA</color>
+    <color name="mobile_card">#FFFFFFFF</color>
+    <color name="mobile_card_elevated">#F5F7FC</color>
+    <color name="mobile_accent">#2563EB</color>
+    <color name="mobile_accent_dim">#1D4ED8</color>
+    <color name="mobile_text">#182032</color>
+    <color name="mobile_text_secondary">#5B677D</color>
+    <color name="mobile_text_hint">#8D99AE</color>
+    <color name="mobile_stroke">#E2E8F0</color>
+    <color name="mobile_verified">#059669</color>
+    <color name="mobile_warning">#D97706</color>
+    <color name="mobile_error">#DC2626</color>
+    <color name="mobile_scrim">#CCEEF2FA</color>
+    <color name="mobile_white_10">#0F182032</color>
+    <color name="mobile_black_40">#66000000</color>
+    <color name="mobile_ripple">#332563EB</color>
+    <color name="mobile_indicator">#1A2563EB</color>
+    <color name="mobile_on_media">#FFFFFFFF</color>
+    <color name="mobile_on_media_secondary">#CCFFFFFF</color>
+</resources>

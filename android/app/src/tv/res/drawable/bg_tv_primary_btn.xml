@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主操作按钮：渐变填充，获焦白边光晕，按压加深，禁用变暗 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <gradient android:angle="0" android:startColor="@color/tv_accent_start" android:endColor="@color/tv_accent_end" />
+                    <corners android:radius="@dimen/tv_card_radius" />
+                    <stroke android:width="2dp" android:color="@color/tv_white" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_accent_press" />
+            <corners android:radius="@dimen/tv_card_radius" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_disabled" />
+            <corners android:radius="@dimen/tv_card_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="0" android:startColor="@color/tv_accent_start" android:endColor="@color/tv_accent_end" />
+            <corners android:radius="@dimen/tv_card_radius" />
+        </shape>
+    </item>
+</selector>
