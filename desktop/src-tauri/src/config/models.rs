@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-pub const FALLBACK_SUB_URL: &str = "";
-pub const FALLBACK_UPDATE_URL: &str = "";
+pub const FALLBACK_SUB_URL: &str =
+    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json";
+pub const FALLBACK_UPDATE_URL: &str =
+    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json";
 
 pub const DEFAULT_SUB_URL: &str = env!("MOONCAST_DEFAULT_SUB_URL");
 pub const DEFAULT_UPDATE_URL: &str = env!("MOONCAST_DEFAULT_UPDATE_URL");

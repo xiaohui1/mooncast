@@ -737,11 +737,11 @@ mod tests {
     #[test]
     fn converts_gitee_raw_url_to_api_v5() {
         let api = gitee_contents_api_url(
-            "https://gitee.com/owner/repo/raw/master/endpoints.json",
+            "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json",
         );
         assert_eq!(
             api.as_deref(),
-            Some("https://gitee.com/api/v5/repos/owner/repo/contents/endpoints.json?ref=master")
+            Some("https://gitee.com/api/v5/repos/yueguang145/mooncast-endpoints/contents/endpoints.json?ref=master")
         );
         assert_eq!(gitee_contents_api_url("https://example.com/a/b"), None);
     }

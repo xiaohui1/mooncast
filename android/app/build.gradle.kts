@@ -29,7 +29,7 @@ fun secretField(name: String): String {
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-val plaintextEndpointsUrl = ""
+val plaintextEndpointsUrl = "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json"
 val defaultSubUrl = secretField("MOONCAST_DEFAULT_SUB_URL").trim().let { fromSecret ->
     when {
         fromSecret.isBlank() -> plaintextEndpointsUrl
@@ -38,7 +38,7 @@ val defaultSubUrl = secretField("MOONCAST_DEFAULT_SUB_URL").trim().let { fromSec
     }
 }
 val defaultUpdateUrl = secretField("MOONCAST_UPDATE_URL").ifBlank {
-    ""
+    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json"
 }
 val versionParts = appVersionName
     .substringBefore('-')
