@@ -1,0 +1,159 @@
+name: Release Android (Mobile + TV APK)
+
+on:
+  push:
+    tags:
+      - 'release-v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（留空则读取 VERSION 文件）'
+        required: false
+        type: string
+      flavor:
+        description: '构建目标（all=手机+TV，tv=仅TV，mobile=仅手机）'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - tv
+          - mobile
+      dry_run:
+        description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build_android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version & flavor
+        id: resolve
+        run: |
+          set -euo pipefail
+          V="${{ inputs.version }}"
+          if [ -z "$V" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              TAG="${GITHUB_REF#refs/tags/}"
+              V="${TAG#release-v}"
+            else
+              V="$(tr -d ' \r\n' < VERSION)"
+            fi
+          fi
+          FLAVOR="${{ inputs.flavor }}"
+          [ -z "$FLAVOR" ] && FLAVOR="all"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "flavor=$FLAVOR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: false
+
+      - name: Initialize Gradle Wrapper
+        working-directory: android
+        run: |
+          if [ ! -f ./gradlew ]; then
+            gradle wrapper --gradle-version 8.11.1 --no-daemon
+          fi
+          chmod +x ./gradlew
+
+      - name: Restore Android Keystore (optional)
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${STORE_PASS:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASS:-}" ]; then
+            echo "未配置签名密钥 Secret，本次将构建 Debug 测试包"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > release.jks
+          cat > keystore.properties <<EOF
+          storeFile=release.jks
+          storePassword=${STORE_PASS}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASS}
+          EOF
+
+      - name: Run Unit Tests & Build APKs
+        working-directory: android
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+        run: |
+          set -euo pipefail
+          FLAVOR="${{ steps.resolve.outputs.flavor }}"
+          TASKS=":player:testDebugUnitTest"
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
+            TASKS="$TASKS :app:testMobileDebugUnitTest"
+            if [ -f keystore.properties ]; then
+              TASKS="$TASKS :app:assembleMobileRelease"
+            else
+              TASKS="$TASKS :app:assembleMobileDebug"
+            fi
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
+            TASKS="$TASKS :app:testTvDebugUnitTest"
+            if [ -f keystore.properties ]; then
+              TASKS="$TASKS :app:assembleTvRelease"
+            else
+              TASKS="$TASKS :app:assembleTvDebug"
+            fi
+          fi
+          ./gradlew $TASKS --no-daemon
+
+      - name: Cleanup Keystore
+        if: always()
+        working-directory: android
+        run: rm -f release.jks keystore.properties
+
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          V="${{ steps.resolve.outputs.version }}"
+          mkdir -p android-assets
+          for pair in \
+            "android/app/build/outputs/apk/mobile/release/app-mobile-release.apk:mooncast-mobile-v${V}.apk" \
+            "android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk:mooncast-mobile-v${V}-debug.apk" \
+            "android/app/build/outputs/apk/tv/release/app-tv-release.apk:mooncast-tv-v${V}.apk" \
+            "android/app/build/outputs/apk/tv/debug/app-tv-debug.apk:mooncast-tv-v${V}-debug.apk"; do
+            SRC="${pair%%:*}"
+            DEST="${pair##*:}"
+            if [ -f "$SRC" ]; then
+              cp -v "$SRC" "android-assets/$DEST"
+            fi
+          done
+          ls -lh android-assets/
+
+      - name: Upload Android Dry-Run Artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-dryrun-v${{ steps.resolve.outputs.version }}
+          path: android-assets/*
+          retention-days: 3
+
+      - name: Publish Android APKs to GitHub Release
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.resolve.outputs.tag }}
+          files: android-assets/*

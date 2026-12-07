@@ -1,0 +1,125 @@
+name: Release macOS (Apple Silicon DMG)
+
+on:
+  push:
+    tags:
+      - 'release-v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（留空则读取 VERSION 文件）'
+        required: false
+        type: string
+      dry_run:
+        description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build_macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version & build metadata
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ inputs.version }}"
+          if [ -z "$V" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              TAG="${GITHUB_REF#refs/tags/}"
+              V="${TAG#release-v}"
+            else
+              V="$(tr -d ' \r\n' < VERSION)"
+            fi
+          fi
+          BASE_V="${V%%-*}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
+          VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          shared-key: "desktop-macos"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Prepare self-contained mpv Sidecar
+        run: |
+          chmod +x desktop/scripts/fetch-mpv-macos.sh
+          ./desktop/scripts/fetch-mpv-macos.sh aarch64-apple-darwin
+
+      - name: Run Rust unit tests
+        working-directory: desktop/src-tauri
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: cargo test
+
+      - name: Build macOS ARM64 DMG
+        working-directory: desktop
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npx tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.bundle.macos.json
+          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/MoonCast.app"
+          FW_COUNT="$(find "${APP_DIR}/Contents/Frameworks" -maxdepth 1 -name '*.dylib' | wc -l | tr -d ' ')"
+          test "${FW_COUNT}" -gt 0
+          codesign --force --deep --sign - "${APP_DIR}"
+          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+          V="${{ steps.resolve.outputs.version }}"
+          DMG_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          STAGE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg-stage"
+          rm -rf "${STAGE_DIR}" && mkdir -p "${STAGE_DIR}" "${DMG_DIR}"
+          cp -R "${APP_DIR}" "${STAGE_DIR}/MoonCast.app"
+          ln -s /Applications "${STAGE_DIR}/Applications"
+          hdiutil create -volname "MoonCast" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_DIR}/MoonCast_${V}_aarch64.dmg"
+
+      - name: Collect macOS DMG
+        run: |
+          set -euo pipefail
+          V="${{ steps.resolve.outputs.version }}"
+          mkdir -p macos-assets
+          DMG_SRC="$(find desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n1)"
+          test -n "$DMG_SRC"
+          cp -v "$DMG_SRC" "macos-assets/mooncast-macos-arm64-v${V}.dmg"
+
+      - name: Upload macOS Dry-Run Artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dryrun-v${{ steps.resolve.outputs.version }}
+          path: macos-assets/*
+          retention-days: 3
+
+      - name: Publish macOS DMG to GitHub Release
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.resolve.outputs.tag }}
+          files: macos-assets/*
