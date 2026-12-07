@@ -94,8 +94,8 @@ jobs:
       - name: Run unit tests & build Debug APKs (Mobile + TV)
         working-directory: android
         env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL }}
-          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL }}
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
         run: |
           ./gradlew :player:testDebugUnitTest :app:testMobileDebugUnitTest :app:testTvDebugUnitTest \
             :app:assembleMobileDebug :app:assembleTvDebug --no-daemon
@@ -132,8 +132,8 @@ jobs:
       - name: Run Rust tests & build Windows NSIS installer
         working-directory: desktop
         env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL }}
-          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL }}
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
         run: |
           cd src-tauri
           cargo test
@@ -174,8 +174,8 @@ jobs:
       - name: Run Rust tests & build macOS DMG
         working-directory: desktop
         env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL }}
-          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL }}
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
         run: |
           cd src-tauri
           cargo test
