@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>月映 · 客户端设置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-canvas: #eef2fa;
+      --bg-gradient:
+        radial-gradient(circle at 15% 15%, rgba(186, 214, 255, 0.52) 0%, transparent 45%),
+        radial-gradient(circle at 85% 20%, rgba(216, 206, 255, 0.38) 0%, transparent 48%),
+        linear-gradient(135deg, #e7effc 0%, #eef2fa 48%, #ececf8 100%);
+      --card: rgba(255, 255, 255, 0.84);
+      --border: rgba(255, 255, 255, 0.95);
+      --border-subtle: rgba(15, 23, 42, 0.09);
+      --input-bg: rgba(255, 255, 255, 0.92);
+      --log-bg: rgba(15, 23, 42, 0.045);
+      --text: #182032;
+      --muted: #5b677d;
+      --accent: #2563eb;
+      --ok: #059669;
+      --err: #dc2626;
+      --btn-bg: rgba(15, 23, 42, 0.055);
+      --shadow: 0 10px 32px -10px rgba(31, 56, 112, 0.1), 0 1px 3px rgba(31, 56, 112, 0.04);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-canvas: #0b0d14;
+        --bg-gradient:
+          radial-gradient(ellipse 80% 48% at 50% -12%, rgba(56, 139, 255, 0.14), transparent 68%),
+          linear-gradient(145deg, #090b10 0%, #0d1018 50%, #090b11 100%);
+        --card: rgba(24, 28, 40, 0.78);
+        --border: rgba(255, 255, 255, 0.12);
+        --border-subtle: rgba(255, 255, 255, 0.1);
+        --input-bg: rgba(15, 23, 42, 0.85);
+        --log-bg: rgba(15, 23, 42, 0.85);
+        --text: #f5f7fb;
+        --muted: #9aa4b8;
+        --accent: #0a84ff;
+        --ok: #34d399;
+        --err: #f87171;
+        --btn-bg: rgba(255, 255, 255, 0.08);
+        --shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.55);
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-canvas);
+      background-image: var(--bg-gradient);
+      background-attachment: fixed;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      padding: 18px;
+      font-size: 13px;
+    }
+    h1 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 14px;
+      backdrop-filter: blur(28px) saturate(170%);
+      -webkit-backdrop-filter: blur(28px) saturate(170%);
+      box-shadow: var(--shadow);
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 10px;
+      letter-spacing: 0.4px;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; margin-top: 8px; }
+    input, select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--input-bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .check-row { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; cursor: pointer; color: var(--text); }
+    .check-row input[type="checkbox"] { width: auto; accent-color: var(--accent); }
+    .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    button {
+      flex: 1;
+      min-width: 96px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.5; word-break: break-all; }
+    .hint.ok { color: var(--ok); }
+    .hint.err { color: var(--err); }
+    .ota-progress-wrap { display: none; margin-top: 10px; }
+    .ota-progress-wrap.show { display: block; }
+    .ota-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--log-bg);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+    }
+    .ota-progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #38bdf8);
+      transition: width 120ms linear;
+    }
+    .ota-progress-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .log-box {
+      margin-top: 10px;
+      max-height: 140px;
+      overflow-y: auto;
+      background: var(--log-bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 8px;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <h1>月映 · 桌面端设置</h1>
+
+  <div class="section">
+    <div class="section-title">服务器与线路</div>
+    <div id="activeLine" class="hint">当前线路：加载中...</div>
+    <label for="manualUrl">手动覆盖服务器地址（留空则恢复自动订阅）</label>
+    <input id="manualUrl" type="url" placeholder="http://127.0.0.1:5220" />
+    <div class="row">
+      <button id="probeBtn">测速连通</button>
+      <button id="saveServerBtn" class="primary">应用并切换</button>
+      <button id="resetSubBtn">重置自动订阅</button>
+    </div>
+    <div id="serverHint" class="hint"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">4K 原画硬解引擎（mpv）</div>
+    <label for="decoderMode">解码模式</label>
+    <select id="decoderMode">
+      <option value="hardware">硬件解码（推荐 · D3D11VA / VideoToolbox）</option>
+      <option value="software">软件解码（CPU）</option>
+    </select>
+
+    <label for="dvPolicy">杜比视界 / HDR 策略</label>
+    <select id="dvPolicy">
+      <option value="auto">自动（gpu-next 智能映射/直通）</option>
+      <option value="force_tone_map">强制色调映射（SDR 显示器推荐）</option>
+      <option value="passthrough">HDR 直通</option>
+    </select>
+
+    <label for="colorToneMode">色彩映射风格（切换可实时对比观感）</label>
+    <select id="colorToneMode">
+      <option value="bright">明亮模式（Spline · 推荐，画面更通透）</option>
+      <option value="cinema">影院模式（BT.2446a · 经典暗室对比）</option>
+    </select>
+
+    <label for="proxyThreads">并发拉流线程数（4 ~ 16）</label>
+    <input id="proxyThreads" type="number" min="4" max="16" value="12" />
+
+    <label for="subtitleScale">外挂/内嵌字幕缩放（0.5 ~ 2.5）</label>
+    <input id="subtitleScale" type="number" min="0.5" max="2.5" step="0.1" value="1.0" />
+
+    <div class="row">
+      <button id="savePlayerBtn" class="primary">保存播放器偏好</button>
+    </div>
+    <div id="playerHint" class="hint"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">在线更新与本地客户端诊断日志</div>
+    <div id="versionInfo" class="hint">版本信息：加载中...</div>
+    <label class="check-row">
+      <input id="localLogToggle" type="checkbox" checked />
+      <span>开启本地客户端诊断日志（仅记录桌面端桥接/播放/授权/网络，不含服务端日志）</span>
+    </label>
+    <div id="logFilePath" class="hint">日志文件：加载中...</div>
+    <div class="row">
+      <button id="checkUpdateBtn">检查在线更新</button>
+      <button id="installUpdateBtn" class="primary" style="display:none;">下载并安装更新</button>
+      <button id="copyLogsBtn">复制诊断日志</button>
+      <button id="clearLogsBtn">清空日志</button>
+    </div>
+    <div id="otaHint" class="hint"></div>
+    <div id="otaProgressWrap" class="ota-progress-wrap">
+      <div class="ota-progress-track"><div id="otaProgressBar" class="ota-progress-bar"></div></div>
+      <div class="ota-progress-meta">
+        <span id="otaProgressLeft">准备下载...</span>
+        <span id="otaProgressRight">0%</span>
+      </div>
+    </div>
+    <pre id="logPreview" class="log-box">(暂无日志)</pre>
+  </div>
+
+  <script>
+    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+    let pendingRelease = null;
+
+    async function refreshLogPreview() {
+      try {
+        const txt = await invoke('settings_get_logs');
+        const lines = String(txt || '').split('\n').filter(Boolean);
+        document.getElementById('logPreview').textContent = lines.slice(-30).join('\n') || '(暂无日志)';
+      } catch (_) {}
+    }
+
+    async function loadState() {
+      try {
+        const s = await invoke('settings_get_state');
+        document.getElementById('activeLine').textContent = '当前线路：' + (s.activeBaseUrl || '未连接');
+        document.getElementById('manualUrl').value = s.manualBaseUrl || '';
+        document.getElementById('decoderMode').value = s.decoderMode || 'hardware';
+        document.getElementById('dvPolicy').value = s.dvPolicy || 'auto';
+        document.getElementById('colorToneMode').value = s.colorToneMode || 'bright';
+        document.getElementById('proxyThreads').value = s.proxyThreads || 12;
+        document.getElementById('subtitleScale').value = s.subtitleScale || 1.0;
+        document.getElementById('localLogToggle').checked = Boolean(s.localLogEnabled);
+        document.getElementById('logFilePath').textContent = '日志文件：' + (s.logFilePath || '未配置');
+        document.getElementById('versionInfo').textContent =
+          '当前版本：v' + s.versionName + ' (' + s.versionCode + ') · 诊断日志 ' + s.logCount + ' 条';
+        await refreshLogPreview();
+      } catch (e) {
+        document.getElementById('serverHint').textContent = '读取设置失败：' + e;
+      }
+    }
+
+    document.getElementById('localLogToggle').addEventListener('change', async (e) => {
+      const hint = document.getElementById('otaHint');
+      try {
+        await invoke('settings_set_local_log', { enabled: e.target.checked });
+        hint.className = 'hint ok';
+        hint.textContent = e.target.checked ? '已开启本地客户端日志落盘' : '已关闭本地客户端日志落盘';
+        await refreshLogPreview();
+      } catch (err) {
+        hint.className = 'hint err';
+        hint.textContent = '切换日志开关失败：' + err;
+      }
+    });
+
+    document.getElementById('probeBtn').addEventListener('click', async () => {
+      const url = document.getElementById('manualUrl').value.trim() ||
+        document.getElementById('activeLine').textContent.replace('当前线路：', '').trim();
+      const hint = document.getElementById('serverHint');
+      hint.className = 'hint';
+      hint.textContent = '正在异步测速...';
+      try {
+        const r = await invoke('desktop_probe_url', { baseUrl: url });
+        if (r.reachable) {
+          hint.className = 'hint ok';
+          hint.textContent = '连通正常：' + r.url + '（延迟 ' + r.latencyMs + 'ms）';
+        } else {
+          hint.className = 'hint err';
+          hint.textContent = '测速失败：' + (r.error || '不可达');
+        }
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '测速异常：' + e;
+      }
+    });
+
+    document.getElementById('saveServerBtn').addEventListener('click', async () => {
+      const url = document.getElementById('manualUrl').value.trim();
+      const hint = document.getElementById('serverHint');
+      try {
+        const r = await invoke('desktop_save_manual_url', { baseUrl: url });
+        if (r.ok) {
+          hint.className = 'hint ok';
+          hint.textContent = '已切换至：' + r.baseUrl;
+          await loadState();
+        } else {
+          hint.className = 'hint err';
+          hint.textContent = r.reason || '切换失败';
+        }
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = String(e);
+      }
+    });
+
+    document.getElementById('resetSubBtn').addEventListener('click', async () => {
+      const hint = document.getElementById('serverHint');
+      hint.className = 'hint';
+      hint.textContent = '正在重置为自动订阅并优选线路...';
+      try {
+        const r = await invoke('settings_reset_subscription');
+        if (r.ok) {
+          hint.className = 'hint ok';
+          hint.textContent = '已重置并连通：' + r.baseUrl;
+        } else {
+          hint.className = 'hint err';
+          hint.textContent = r.reason || '优选失败';
+        }
+        await loadState();
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = String(e);
+      }
+    });
+
+    document.getElementById('savePlayerBtn').addEventListener('click', async () => {
+      const hint = document.getElementById('playerHint');
+      try {
+        await invoke('settings_save_prefs', {
+          decoderMode: document.getElementById('decoderMode').value,
+          dvPolicy: document.getElementById('dvPolicy').value,
+          colorToneMode: document.getElementById('colorToneMode').value,
+          proxyThreads: Number(document.getElementById('proxyThreads').value || 12),
+          subtitleScale: Number(document.getElementById('subtitleScale').value || 1.0),
+        });
+        hint.className = 'hint ok';
+        hint.textContent = '播放器偏好已保存（色彩映射已实时生效，其他偏好下次起播生效）';
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '保存失败：' + e;
+      }
+    });
+
+    document.getElementById('checkUpdateBtn').addEventListener('click', async () => {
+      const hint = document.getElementById('otaHint');
+      const installBtn = document.getElementById('installUpdateBtn');
+      installBtn.style.display = 'none';
+      pendingRelease = null;
+      hint.className = 'hint';
+      hint.textContent = '正在检查在线更新...';
+      try {
+        const r = await invoke('settings_check_update');
+        if (r.status === 'available') {
+          pendingRelease = r.info;
+          hint.className = 'hint ok';
+          hint.textContent = '发现新版本 v' + r.info.versionName + '：' + (r.info.changelog || '');
+          installBtn.style.display = 'inline-block';
+        } else if (r.status === 'upToDate') {
+          hint.className = 'hint ok';
+          hint.textContent = r.note || '当前已是最新版本';
+        } else {
+          hint.className = 'hint err';
+          hint.textContent = r.reason || '检查更新失败';
+        }
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '检查更新异常：' + e;
+      }
+    });
+
+    function fmtBytes(n) {
+      const v = Number(n || 0);
+      if (v >= 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB';
+      if (v >= 1024) return Math.round(v / 1024) + ' KB';
+      return v + ' B';
+    }
+
+    function fmtSpeed(bps) {
+      const v = Number(bps || 0);
+      if (v <= 0) return '';
+      if (v >= 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB/s';
+      return Math.round(v / 1024) + ' KB/s';
+    }
+
+    window.__onOtaProgress = function(p) {
+      if (!p || typeof p !== 'object') return;
+      const wrap = document.getElementById('otaProgressWrap');
+      const bar = document.getElementById('otaProgressBar');
+      const left = document.getElementById('otaProgressLeft');
+      const right = document.getElementById('otaProgressRight');
+      const hint = document.getElementById('otaHint');
+      wrap.classList.add('show');
+      const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+      const srcTag = p.sourceLabel ? (p.sourceLabel + (p.sourceTotal > 1 ? ` (${p.sourceIndex}/${p.sourceTotal})` : '')) : '';
+      if (p.phase === 'verifying') {
+        bar.style.width = '100%';
+        left.textContent = (srcTag ? srcTag + ' · ' : '') + '正在校验 SHA-256 完整性...';
+        right.textContent = '校验中';
+        hint.className = 'hint';
+        hint.textContent = '安装包下载完成，正在校验完整性...';
+      } else if (p.phase === 'launching') {
+        bar.style.width = '100%';
+        left.textContent = '校验通过，正在启动安装程序...';
+        right.textContent = '100%';
+      } else if (p.phase === 'done') {
+        bar.style.width = '100%';
+        left.textContent = '已完成下载并启动安装器';
+        right.textContent = '100%';
+      } else {
+        bar.style.width = pct.toFixed(1) + '%';
+        const spd = fmtSpeed(p.speedBps);
+        const sizeText = p.total > 0 ? (fmtBytes(p.downloaded) + ' / ' + fmtBytes(p.total)) : fmtBytes(p.downloaded);
+        left.textContent = [srcTag, sizeText, spd].filter(Boolean).join(' · ');
+        right.textContent = pct.toFixed(0) + '%';
+      }
+    };
+
+    document.getElementById('installUpdateBtn').addEventListener('click', async () => {
+      if (!pendingRelease) return;
+      const hint = document.getElementById('otaHint');
+      const installBtn = document.getElementById('installUpdateBtn');
+      const checkBtn = document.getElementById('checkUpdateBtn');
+      const wrap = document.getElementById('otaProgressWrap');
+      const bar = document.getElementById('otaProgressBar');
+      const left = document.getElementById('otaProgressLeft');
+      const right = document.getElementById('otaProgressRight');
+
+      installBtn.disabled = true;
+      checkBtn.disabled = true;
+      wrap.classList.add('show');
+      bar.style.width = '0%';
+      left.textContent = '正在连接下载节点...';
+      right.textContent = '0%';
+      hint.className = 'hint';
+      hint.textContent = '正在下载更新包（支持自动切换备用源）...';
+      try {
+        const path = await invoke('settings_install_update', { info: pendingRelease });
+        hint.className = 'hint ok';
+        const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+        hint.textContent = isMac
+          ? '已校验并打开 DMG 安装包（' + path + '），请将「月映」拖入 Applications 覆盖安装。'
+          : '已校验并启动安装程序（' + path + '），请按向导完成覆盖安装。';
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '更新失败：' + e;
+        wrap.classList.remove('show');
+      } finally {
+        installBtn.disabled = false;
+        checkBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('copyLogsBtn').addEventListener('click', async () => {
+      const hint = document.getElementById('otaHint');
+      try {
+        const txt = await invoke('settings_get_logs');
+        await invoke('native_write_clipboard', { text: txt || '(暂无日志)' });
+        hint.className = 'hint ok';
+        hint.textContent = '脱敏诊断日志已复制到剪贴板';
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '复制失败：' + e;
+      }
+    });
+
+    document.getElementById('clearLogsBtn').addEventListener('click', async () => {
+      const hint = document.getElementById('otaHint');
+      try {
+        await invoke('settings_clear_logs');
+        hint.className = 'hint ok';
+        hint.textContent = '已清空本地诊断日志';
+        await loadState();
+      } catch (e) {
+        hint.className = 'hint err';
+        hint.textContent = '清空失败：' + e;
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', loadState);
+  </script>
+</body>
+</html>

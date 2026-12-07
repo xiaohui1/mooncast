@@ -1,0 +1,42 @@
+# Dependencies & build caches
+web/node_modules/
+web/dist/
+internal/server/dist/*
+!internal/server/dist/.gitkeep
+*.exe
+*.tar.gz
+*.zip
+*.fpk
+*.apk
+/dist-apk/
+bin/
+
+# Runtime data, credentials, DB & logs (NEVER commit!)
+/data/
+/logs/
+/run/
+*.db
+*.db-shm
+*.db-wal
+init_credentials.txt
+seed_config.json
+.env
+.DS_Store
+
+# Local third-party reference code (NEVER commit!)
+docs/clients/reference/
+
+# Desktop client build caches & mpv sidecar binaries (NEVER commit!)
+# Keep lockfiles tracked for deterministic npm ci / cargo --release caching
+!desktop/package-lock.json
+!desktop/src-tauri/Cargo.lock
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/binaries/mpv-*
+desktop/binaries/*.exe
+desktop/binaries/*.dll
+desktop/binaries/*.dylib
+*.dmg
+*.msi
+
+

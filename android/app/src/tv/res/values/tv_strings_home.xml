@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 首页 / 影库大屏 UI 新增文案（不改现有 strings.xml） -->
+    <string name="tv_hero_fallback_title">热门精选</string>
+</resources>

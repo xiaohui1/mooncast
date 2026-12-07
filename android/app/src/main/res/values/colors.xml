@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cinema_bg">#0B1120</color>
+    <color name="cinema_card">#131C31</color>
+    <color name="cinema_surface">#111827</color>
+    <color name="moon_blue">#38BDF8</color>
+    <color name="moon_blue_deep">#2563EB</color>
+    <color name="cinema_yellow">#FACC15</color>
+    <color name="cinema_text">#F8FAFC</color>
+    <color name="cinema_muted">#94A3B8</color>
+    <color name="cinema_stroke">#334155</color>
+    <color name="black">#000000</color>
+    <color name="white">#FFFFFF</color>
+</resources>

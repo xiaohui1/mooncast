@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 获焦叠层：高对比白色粗描边为主 + 淡蓝外发光，不再整片蓝底，远看一眼即可辨认焦点 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 淡蓝外发光（最外层，略大一圈） -->
+    <item android:left="-3dp" android:top="-3dp" android:right="-3dp" android:bottom="-3dp">
+        <shape android:shape="rectangle">
+            <stroke android:width="6dp" android:color="#5538BDF8" />
+            <corners android:radius="@dimen/tv_card_radius_large" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+    <!-- 白色粗主描边：焦点框本体 -->
+    <item>
+        <shape android:shape="rectangle">
+            <stroke android:width="3dp" android:color="@color/tv_white" />
+            <corners android:radius="@dimen/tv_card_radius_large" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</layer-list>

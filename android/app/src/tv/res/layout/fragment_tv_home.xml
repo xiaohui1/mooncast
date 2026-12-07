@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical">
+
+    <!-- 继续观看横向卡片行 -->
+    <TextView
+        android:id="@+id/home_continue_title"
+        style="@style/Tv.SectionTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:includeFontPadding="false"
+        android:text="@string/tv_continue_watching"
+        android:visibility="gone" />
+
+    <androidx.leanback.widget.HorizontalGridView
+        android:id="@+id/home_continue_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:nextFocusUp="@id/tab_home"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone" />
+
+    <!-- 豆瓣热门发现海报墙 -->
+    <TextView
+        android:id="@+id/home_douban_title"
+        style="@style/Tv.SectionTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:includeFontPadding="false"
+        android:text="@string/tv_douban_wall" />
+
+    <TextView
+        android:id="@+id/home_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:focusable="true"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <androidx.leanback.widget.HorizontalGridView
+        android:id="@+id/home_poster_grid"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/tv_home_poster_row_height"
+        android:layout_marginTop="8dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:nextFocusUp="@id/tab_home"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp" />
+</LinearLayout>
+
+
+

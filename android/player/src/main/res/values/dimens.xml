@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="player_control_icon">48dp</dimen>
+    <dimen name="player_center_play">56dp</dimen>
+    <dimen name="player_center_skip">40dp</dimen>
+    <dimen name="player_action_padding">8dp</dimen>
+    <dimen name="player_sheet_radius">16dp</dimen>
+    <dimen name="player_subtitle_stroke">2dp</dimen>
+    <dimen name="player_tv_focus_stroke">2dp</dimen>
+</resources>

@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tv 根样式：作为所有 Tv.* 嵌套样式的父样式，供 AAPT 解析 @style/Tv.Xxx -->
+    <style name="Tv" parent="Widget.AppCompat.Button.Borderless">
+    </style>
+
+    <!-- 旧顶栏 Tab（保留兼容，新 Dock 用 Tv.DockTab） -->
+    <style name="Tv.Tab" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minWidth">120dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/tv_tab_text</item>
+        <item name="android:background">@drawable/bg_tv_tab</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">20dp</item>
+        <item name="android:paddingRight">20dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Tv.Action" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:background">@drawable/bg_tv_button</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">22dp</item>
+        <item name="android:paddingRight">22dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Tv.Chip" parent="Tv.Action">
+        <item name="android:minHeight">40dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/tv_chip_text</item>
+        <item name="android:background">@drawable/bg_tv_chip</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+
+    <!-- 悬浮 Dock 导航项 -->
+    <style name="Tv.DockTab" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/tv_dock_tab_text</item>
+        <item name="android:background">@drawable/bg_tv_dock_tab</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">@dimen/tv_dock_item_padding_h</item>
+        <item name="android:paddingRight">@dimen/tv_dock_item_padding_h</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- 主操作按钮（登录 / 播放） -->
+    <style name="Tv.PrimaryButton" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minHeight">54dp</item>
+        <item name="android:minWidth">180dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/tv_on_primary</item>
+        <item name="android:background">@drawable/bg_tv_primary_btn</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">32dp</item>
+        <item name="android:paddingRight">32dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- 次操作按钮（返回 / 取消） -->
+    <style name="Tv.SecondaryButton" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minHeight">54dp</item>
+        <item name="android:minWidth">160dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:background">@drawable/bg_tv_secondary_btn</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">28dp</item>
+        <item name="android:paddingRight">28dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- 区块标题（继续观看 / 豆瓣海报墙 / 选集） -->
+    <style name="Tv.SectionTitle" parent="android:Widget.TextView">
+        <item name="android:textSize">@dimen/tv_section_title_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:singleLine">true</item>
+    </style>
+
+    <!-- Hero 标题 / 副信息 -->
+    <style name="Tv.HeroTitle" parent="android:Widget.TextView">
+        <item name="android:textSize">@dimen/tv_hero_title_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/tv_white</item>
+        <item name="android:shadowColor">#80000000</item>
+        <item name="android:shadowDx">0</item>
+        <item name="android:shadowDy">2</item>
+        <item name="android:shadowRadius">8</item>
+    </style>
+
+    <style name="Tv.HeroMeta" parent="android:Widget.TextView">
+        <item name="android:textSize">@dimen/tv_hero_meta_size</item>
+        <item name="android:textColor">@color/tv_text_secondary</item>
+    </style>
+
+    <!-- 设置行卡片 -->
+    <style name="Tv.SettingRow" parent="Widget.AppCompat.Button.Borderless">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:minHeight">@dimen/tv_setting_row_min</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:background">@drawable/bg_tv_setting_row</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:paddingLeft">24dp</item>
+        <item name="android:paddingRight">24dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- 表单输入框 -->
+    <style name="Tv.LoginField">
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:minHeight">@dimen/tv_field_height</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:textColorHint">@color/tv_text_hint</item>
+        <item name="android:background">@drawable/bg_tv_input</item>
+        <item name="android:paddingLeft">18dp</item>
+        <item name="android:paddingRight">18dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+    </style>
+
+    <!-- 表单标签 -->
+    <style name="Tv.FieldLabel">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/tv_text_secondary</item>
+    </style>
+</resources>
+
+
+

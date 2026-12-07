@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主色按键（搜索）：获焦白底时文字转深色 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_cinema_deep" />
+    <item android:color="@color/tv_white" />
+</selector>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- TV 手填登录主入口（本 flavor 新增，不改现有 strings.xml） -->
+    <string name="tv_login_title">登录月映</string>
+    <string name="tv_login_subtitle">填写服务器地址与账号密码直接登录</string>
+    <string name="tv_login_server_label">服务器地址</string>
+    <string name="tv_login_server_hint">例如 http://192.168.1.8:5220</string>
+    <string name="tv_login_username_label">用户名</string>
+    <string name="tv_login_username_hint">请输入用户名</string>
+    <string name="tv_login_password_label">密码</string>
+    <string name="tv_login_password_hint">请输入密码</string>
+    <string name="tv_login_action">登录</string>
+    <string name="tv_login_loading">正在登录…</string>
+    <string name="tv_login_probing">正在检测服务器…</string>
+    <string name="tv_login_status_default">填写下方信息直接登录，或展开备选扫码方式</string>
+    <string name="tv_login_err_server_empty">请输入服务器地址</string>
+    <string name="tv_login_err_username_empty">请输入用户名</string>
+    <string name="tv_login_err_password_empty">请输入密码</string>
+    <string name="tv_login_err_probe">服务器连接失败：%1$s</string>
+    <string name="tv_login_err_login">登录失败：%1$s</string>
+    <string name="tv_login_toggle_lan">备选：手机扫码推送账号</string>
+    <string name="tv_login_toggle_lan_collapse">收起局域网扫码推送</string>
+    <string name="tv_login_toggle_tvqr">备选：手机扫码确认登录</string>
+    <string name="tv_login_toggle_tvqr_collapse">收起扫码确认登录</string>
+    <string name="tv_login_refresh_qr">刷新二维码</string>
+    <string name="tv_login_tvqr_short">手机扫码登录</string>
+    <string name="tv_dialog_tvqr_title">手机扫码确认登录</string>
+    <string name="tv_dialog_close">关闭</string>
+    <string name="tv_lan_push_title">手机扫码登录</string>
+    <string name="tv_lan_push_desc">手机扫码后填账号密码，点确认登录即可</string>
+</resources>

@@ -1,0 +1,2 @@
+-keep class dev.jdtech.mpv.** { *; }
+-keep class org.jellyfin.media3.** { *; }

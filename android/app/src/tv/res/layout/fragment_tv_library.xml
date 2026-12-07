@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical">
+
+    <!-- 类型筛选胶囊：选中态由 bg_tv_chip 的 state_selected 高亮 -->
+    <LinearLayout
+        android:id="@+id/library_filters"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/filter_all"
+            style="@style/Tv.Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:nextFocusDown="@id/library_grid"
+            android:nextFocusLeft="@id/filter_tv"
+            android:nextFocusRight="@id/filter_movie"
+            android:text="@string/tv_filter_all" />
+
+        <Button
+            android:id="@+id/filter_movie"
+            style="@style/Tv.Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:nextFocusDown="@id/library_grid"
+            android:nextFocusLeft="@id/filter_all"
+            android:nextFocusRight="@id/filter_tv"
+            android:text="@string/tv_filter_movie" />
+
+        <Button
+            android:id="@+id/filter_tv"
+            style="@style/Tv.Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:nextFocusDown="@id/library_grid"
+            android:nextFocusLeft="@id/filter_movie"
+            android:nextFocusRight="@id/filter_all"
+            android:text="@string/tv_filter_tv" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/library_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:focusable="true"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <androidx.leanback.widget.VerticalGridView
+        android:id="@+id/library_grid"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:nextFocusUp="@id/filter_all"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="16dp" />
+</LinearLayout>

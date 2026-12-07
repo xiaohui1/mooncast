@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "mooncast.main": {
+      "title": "月映 · MoonCast",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "url": "/",
+      "port": "${wizard_port}",
+      "protocol": "http",
+      "allUsers": true
+    }
+  }
+}

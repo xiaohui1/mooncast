@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hero 无横版剧照时的氛围渐变占位 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="@color/tv_backdrop_a"
+        android:endColor="@color/tv_backdrop_b" />
+</shape>

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>月映 · 影院控制面板</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-canvas: #eef2fa;
+      --bg-gradient:
+        radial-gradient(circle at 15% 15%, rgba(186, 214, 255, 0.52) 0%, transparent 45%),
+        radial-gradient(circle at 85% 20%, rgba(216, 206, 255, 0.38) 0%, transparent 48%),
+        linear-gradient(135deg, #e7effc 0%, #eef2fa 48%, #ececf8 100%);
+      --card: rgba(255, 255, 255, 0.84);
+      --border: rgba(255, 255, 255, 0.95);
+      --border-subtle: rgba(15, 23, 42, 0.09);
+      --item-bg: rgba(15, 23, 42, 0.04);
+      --input-bg: rgba(255, 255, 255, 0.92);
+      --text: #182032;
+      --muted: #5b677d;
+      --accent: #2563eb;
+      --btn-bg: rgba(15, 23, 42, 0.055);
+      --shadow: 0 10px 32px -10px rgba(31, 56, 112, 0.1), 0 1px 3px rgba(31, 56, 112, 0.04);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-canvas: #0b0d14;
+        --bg-gradient:
+          radial-gradient(ellipse 80% 48% at 50% -12%, rgba(56, 139, 255, 0.14), transparent 68%),
+          linear-gradient(145deg, #090b10 0%, #0d1018 50%, #090b11 100%);
+        --card: rgba(24, 28, 40, 0.78);
+        --border: rgba(255, 255, 255, 0.12);
+        --border-subtle: rgba(255, 255, 255, 0.1);
+        --item-bg: rgba(15, 23, 42, 0.55);
+        --input-bg: rgba(15, 23, 42, 0.85);
+        --text: #f5f7fb;
+        --muted: #9aa4b8;
+        --accent: #0a84ff;
+        --btn-bg: rgba(255, 255, 255, 0.08);
+        --shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.55);
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-canvas);
+      background-image: var(--bg-gradient);
+      background-attachment: fixed;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      padding: 16px;
+      font-size: 13px;
+    }
+    .header {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 12px;
+      backdrop-filter: blur(28px) saturate(170%);
+      box-shadow: var(--shadow);
+    }
+    .title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+    .meta { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+    .progress-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+    .progress-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .controls { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    button {
+      padding: 7px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.danger { background: rgba(220, 38, 38, 0.12); border-color: rgba(220, 38, 38, 0.35); color: #dc2626; }
+    select, input[type="text"] {
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--input-bg);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tab { flex: 1; text-align: center; }
+    .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      min-height: 290px;
+      max-height: 340px;
+      overflow-y: auto;
+      backdrop-filter: blur(28px) saturate(170%);
+      box-shadow: var(--shadow);
+    }
+    .list-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border-subtle);
+      cursor: pointer; margin-bottom: 6px; background: var(--item-bg); gap: 8px;
+    }
+    .list-item:hover { border-color: rgba(37, 99, 235, 0.45); }
+    .list-item.active { border-color: var(--accent); background: rgba(37, 99, 235, 0.14); }
+    .sub-search-row { display: flex; gap: 6px; margin-bottom: 10px; }
+    .sub-search-row input { flex: 1; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div id="title" class="title">暂无正在播放的影片</div>
+    <div class="meta">
+      <span id="episode">请从月映主窗口点击任意影片起播</span>
+      <span id="statusBadge">--</span>
+    </div>
+    <div class="progress-row">
+      <span id="curTime">00:00</span>
+      <input id="seekBar" type="range" min="0" max="100" value="0" />
+      <span id="durTime">00:00</span>
+    </div>
+    <div class="controls">
+      <button id="playPauseBtn" class="primary">暂停 / 播放</button>
+      <button id="backBtn">-15s</button>
+      <button id="fwdBtn">+15s</button>
+      <select id="speedSel" title="倍速">
+        <option value="0.5">0.5x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2.0x</option>
+      </select>
+      <button id="closePlayerBtn" class="danger">退出播放</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="episodes">选集</button>
+    <button class="tab" data-tab="qualities">画质</button>
+    <button class="tab" data-tab="tracks">音轨与字幕</button>
+    <button class="tab" data-tab="onlineSubs">在线字幕</button>
+  </div>
+
+  <div id="panel" class="panel"></div>
+  <div id="hint" class="hint"></div>
+
+  <script>
+    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+    let currentTab = 'episodes';
+    let lastState = null;
+    let seeking = false;
+
+    function fmtTime(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
+    function fmtSpeed(bps) {
+      if (!bps) return '0 KB/s';
+      if (bps >= 1024 * 1024) return (bps / (1024 * 1024)).toFixed(1) + ' MB/s';
+      return Math.round(bps / 1024) + ' KB/s';
+    }
+
+    let lastEpSignature = '';
+
+    function renderPanel() {
+      const panel = document.getElementById('panel');
+      if (!lastState || !lastState.active) {
+        lastEpSignature = '';
+        panel.innerHTML = '<div class="hint">当前未开启 mpv 播放会话</div>';
+        return;
+      }
+      if (currentTab === 'episodes') {
+        const eps = lastState.episodes || [];
+        if (eps.length === 0) {
+          lastEpSignature = '';
+          panel.innerHTML = '<div class="hint">本片为单集影片</div>';
+          return;
+        }
+        const sig = `${eps.length}:${lastState.currentIndex}:${eps.map((e) => e.name || '').join('|')}`;
+        if (sig === lastEpSignature && panel.querySelector('[data-ep]')) {
+          return;
+        }
+        lastEpSignature = sig;
+        panel.innerHTML = eps.map((ep, idx) => {
+          const active = idx === lastState.currentIndex ? 'active' : '';
+          return `<div class="list-item ${active}" data-ep="${idx}"><span>${ep.name || ('第' + (idx + 1) + '集')}</span><span>${active ? '播放中' : '播放'}</span></div>`;
+        }).join('');
+        panel.querySelectorAll('[data-ep]').forEach((el) => {
+          el.addEventListener('click', () => invoke('hud_switch_episode', { index: Number(el.dataset.ep) }).then(refresh));
+        });
+        requestAnimationFrame(() => {
+          const activeEl = panel.querySelector('.list-item.active');
+          if (activeEl) {
+            panel.scrollTop = Math.max(0, activeEl.offsetTop - panel.clientHeight / 2 + activeEl.clientHeight / 2);
+          }
+        });
+      } else if (currentTab === 'qualities') {
+        const qs = lastState.qualities || [];
+        panel.innerHTML = qs.map((q) => {
+          const active = q.id === lastState.activeQuality ? 'active' : '';
+          return `<div class="list-item ${active}" data-qid="${q.id}" data-qurl="${encodeURIComponent(q.url)}"><span>${q.label}</span><span>${active ? '当前' : '切换'}</span></div>`;
+        }).join('') || '<div class="hint">暂无可用清晰度</div>';
+        panel.querySelectorAll('[data-qid]').forEach((el) => {
+          el.addEventListener('click', () => {
+            invoke('hud_switch_quality', {
+              qualityId: el.dataset.qid,
+              qualityUrl: decodeURIComponent(el.dataset.qurl),
+            }).then(refresh);
+          });
+        });
+      } else if (currentTab === 'tracks') {
+        const audio = (lastState.audioTracks || []).map((t) => {
+          const active = t.selected ? 'active' : '';
+          return `<div class="list-item ${active}" data-aid="${t.id}"><span>[音轨] ${t.title || t.lang || ('轨道 ' + t.id)} (${t.codec || ''})</span><span>${t.selected ? '当前' : '选择'}</span></div>`;
+        }).join('');
+        const subs = (lastState.subtitleTracks || []).map((t) => {
+          const active = t.selected ? 'active' : '';
+          return `<div class="list-item ${active}" data-sid="${t.id}"><span>[字幕] ${t.title || t.lang || ('字幕 ' + t.id)}</span><span>${t.selected ? '当前' : '选择'}</span></div>`;
+        }).join('');
+        panel.innerHTML = (audio + subs) || '<div class="hint">正在等待 mpv 上报音轨与字幕信息...</div>';
+        panel.querySelectorAll('[data-aid]').forEach((el) => {
+          el.addEventListener('click', () => invoke('hud_select_audio', { id: Number(el.dataset.aid) }).then(refresh));
+        });
+        panel.querySelectorAll('[data-sid]').forEach((el) => {
+          el.addEventListener('click', () => invoke('hud_select_subtitle', { id: Number(el.dataset.sid) }).then(refresh));
+        });
+      } else if (currentTab === 'onlineSubs') {
+        panel.innerHTML =
+          '<div class="sub-search-row">' +
+          '<input id="subKw" type="text" placeholder="输入片名搜索在线字幕..." />' +
+          '<button id="subSearchBtn" class="primary">搜索</button>' +
+          '</div><div id="subResults"><div class="hint">点击搜索拉取服务端在线字幕</div></div>';
+        document.getElementById('subSearchBtn').addEventListener('click', async () => {
+          const kw = document.getElementById('subKw').value.trim();
+          const resEl = document.getElementById('subResults');
+          resEl.innerHTML = '<div class="hint">正在搜索...</div>';
+          try {
+            const list = await invoke('hud_search_subtitles', { kw });
+            if (!Array.isArray(list) || list.length === 0) {
+              resEl.innerHTML = '<div class="hint">未找到匹配的在线字幕</div>';
+              return;
+            }
+            resEl.innerHTML = list.map((s) =>
+              `<div class="list-item" data-suburl="${encodeURIComponent(s.url)}"><span>${s.name} (${s.ext || 'srt'})</span><span>挂载</span></div>`
+            ).join('');
+            resEl.querySelectorAll('[data-suburl]').forEach((el) => {
+              el.addEventListener('click', () => {
+                invoke('hud_add_subtitle', { url: decodeURIComponent(el.dataset.suburl) })
+                  .then(() => { document.getElementById('hint').textContent = '已挂载外挂字幕'; });
+              });
+            });
+          } catch (e) {
+            resEl.innerHTML = '<div class="hint">搜索失败：' + e + '</div>';
+          }
+        });
+      }
+    }
+
+    async function refresh() {
+      try {
+        lastState = await invoke('hud_get_state');
+        if (!lastState.active) {
+          document.getElementById('title').textContent = '暂无正在播放的影片';
+          document.getElementById('episode').textContent = '请从月映主窗口点击任意影片起播';
+          document.getElementById('statusBadge').textContent = '--';
+        } else {
+          document.getElementById('title').textContent = lastState.title || '正在播放';
+          document.getElementById('episode').textContent = lastState.episodeName || '';
+          document.getElementById('statusBadge').textContent =
+            `${lastState.decoderMode || '硬解'} · ${fmtSpeed(lastState.proxySpeedBps)}`;
+          document.getElementById('curTime').textContent = fmtTime(lastState.positionSec);
+          document.getElementById('durTime').textContent = fmtTime(lastState.durationSec);
+          if (!seeking && lastState.durationSec > 0) {
+            const bar = document.getElementById('seekBar');
+            bar.max = Math.floor(lastState.durationSec);
+            bar.value = Math.floor(lastState.positionSec);
+          }
+          document.getElementById('playPauseBtn').textContent = lastState.paused ? '继续播放' : '暂停';
+        }
+        if (currentTab !== 'onlineSubs') renderPanel();
+      } catch (_) {}
+    }
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentTab = btn.dataset.tab;
+        renderPanel();
+      });
+    });
+
+    document.getElementById('playPauseBtn').addEventListener('click', () => invoke('hud_toggle_pause').then(refresh));
+    document.getElementById('backBtn').addEventListener('click', () => {
+      const pos = Math.max(0, (lastState?.positionSec || 0) - 15);
+      invoke('hud_seek', { sec: pos }).then(refresh);
+    });
+    document.getElementById('fwdBtn').addEventListener('click', () => {
+      const pos = (lastState?.positionSec || 0) + 15;
+      invoke('hud_seek', { sec: pos }).then(refresh);
+    });
+    document.getElementById('speedSel').addEventListener('change', (e) => {
+      invoke('hud_set_speed', { speed: Number(e.target.value) }).then(refresh);
+    });
+    document.getElementById('closePlayerBtn').addEventListener('click', () => invoke('hud_close_player').then(refresh));
+    const seekBar = document.getElementById('seekBar');
+    seekBar.addEventListener('mousedown', () => { seeking = true; });
+    seekBar.addEventListener('change', (e) => {
+      seeking = false;
+      invoke('hud_seek', { sec: Number(e.target.value) }).then(refresh);
+    });
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

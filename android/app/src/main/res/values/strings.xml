@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">月映</string>
+    <string name="connect_server_title">连接月映服务器</string>
+    <string name="connect_server_hint">服务器地址（例如 http://192.168.x.x:5220）</string>
+    <string name="connect_action">连接</string>
+    <string name="passphrase_fold">订阅口令已变更？点此更新口令</string>
+    <string name="player_missing_fid">缺少有效的播放文件 ID</string>
+    <string name="player_mpv_fallback">当前设备缺少 libmpv，已回退 EXO</string>
+</resources>

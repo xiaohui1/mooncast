@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="@dimen/tv_continue_width"
+    android:layout_height="@dimen/tv_continue_row_height"
+    android:focusable="true"
+    android:focusableInTouchMode="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tv_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="10dp">
+
+        <FrameLayout
+            android:layout_width="114dp"
+            android:layout_height="@dimen/tv_continue_thumb_height"
+            android:clipToOutline="true"
+            android:background="@drawable/bg_tv_poster_placeholder">
+
+            <ImageView
+                android:id="@+id/continue_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_tv_poster_placeholder"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop" />
+
+            <ProgressBar
+                android:id="@+id/continue_progress"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_gravity="bottom"
+                android:max="1000"
+                android:progressDrawable="@drawable/bg_tv_progress" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/continue_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_text"
+                android:textSize="14sp"
+                tools:text="继续观看" />
+
+            <TextView
+                android:id="@+id/continue_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="12sp"
+                tools:text="第 3 集 · 已播 40 分钟" />
+        </LinearLayout>
+    </LinearLayout>
+</com.mooncast.app.tv.widget.TvFocusCard>

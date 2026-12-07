@@ -1,0 +1,889 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Bell,
+  BellOff,
+  Check,
+  Film,
+  FolderCheck,
+  Link2,
+  Loader2,
+  MoreHorizontal,
+  Play,
+  Search,
+  Sparkles,
+  Star,
+  Subtitles,
+  Trash2,
+  Tv,
+  Users,
+  X,
+} from 'lucide-react';
+import { api, isShareInvalidError } from '../api';
+import type { CloudSubtitle, MediaEpisode, MediaItem, TMDBSearchHit, WatchHistoryItem } from '../types';
+import type { TheaterInput } from './PreviewTheater';
+import { MacButton, MacSegmented } from './MacControls';
+import { ReplaceSourceModal } from './ReplaceSourceModal';
+import { useBackHandler } from '../utils/backHandler';
+
+interface LibraryViewProps {
+  refreshTrigger: number;
+  onPlayLibrary: (input: TheaterInput) => void;
+  onOpenRoom: (roomId: string) => void;
+  onOpenSubscriptions?: () => void;
+  onNotify: (msg: string, tone?: 'info' | 'error') => void;
+}
+
+export const LibraryView: React.FC<LibraryViewProps> = ({
+  refreshTrigger,
+  onPlayLibrary,
+  onOpenRoom,
+  onOpenSubscriptions,
+  onNotify,
+}) => {
+  const [items, setItems] = useState<MediaItem[]>([]);
+  const [filterType, setFilterType] = useState<'all' | 'movie' | 'tv'>('all');
+  const [searchQ, setSearchQ] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const markImageBroken = (src?: string) => {
+    if (!src) return;
+    setBrokenImages((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
+  };
+
+  const [detail, setDetail] = useState<MediaItem | null>(null);
+  const [detailSubs, setDetailSubs] = useState<CloudSubtitle[]>([]);
+  const [detailHistory, setDetailHistory] = useState<WatchHistoryItem | null>(null);
+  const detailEpScrollRef = useRef<HTMLDivElement | null>(null);
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const [overviewCanExpand, setOverviewCanExpand] = useState(false);
+  const overviewRef = useRef<HTMLParagraphElement | null>(null);
+  const [playingId, setPlayingId] = useState<number | null>(null);
+  const [playingEpId, setPlayingEpId] = useState<number | null>(null);
+  const [creatingRoomEpId, setCreatingRoomEpId] = useState<number | null>(null);
+  const [togglingTrack, setTogglingTrack] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [replaceSourceItem, setReplaceSourceItem] = useState<MediaItem | null>(null);
+
+  // LitePan-style Manual Metadata Match modal
+  const [matchModalItem, setMatchModalItem] = useState<MediaItem | null>(null);
+  const [matchType, setMatchType] = useState<'all' | 'movie' | 'tv'>('all');
+  const [matchQuery, setMatchQuery] = useState('');
+  const [matchHits, setMatchHits] = useState<TMDBSearchHit[]>([]);
+  const [searchingMatch, setSearchingMatch] = useState(false);
+  const [selectedHit, setSelectedHit] = useState<TMDBSearchHit | null>(null);
+  const [applyingMatch, setApplyingMatch] = useState(false);
+
+  useBackHandler(Boolean(detail), () => setDetail(null));
+  useBackHandler(Boolean(matchModalItem), () => setMatchModalItem(null));
+  useBackHandler(Boolean(replaceSourceItem), () => setReplaceSourceItem(null));
+
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const list = await api.listLibrary(filterType, searchQ);
+      setBrokenImages({});
+      setItems(list || []);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '加载影库失败', 'error');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load(refreshTrigger > 0 && items.length > 0);
+  }, [filterType, refreshTrigger]);
+
+  useEffect(() => {
+    setOverviewExpanded(false);
+    setOverviewCanExpand(false);
+  }, [detail?.id]);
+
+  useEffect(() => {
+    const el = overviewRef.current;
+    if (!el || !detail?.overview || overviewExpanded) return;
+    const measure = () => {
+      setOverviewCanExpand(el.scrollHeight > el.clientHeight + 1);
+    };
+    const raf = window.requestAnimationFrame(measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [detail?.id, detail?.overview, overviewExpanded]);
+
+  const openDetail = async (id: number) => {
+    try {
+      const [full, subs, hist] = await Promise.all([
+        api.getLibraryItem(id),
+        api.getLibrarySubtitles(id).catch(() => [] as CloudSubtitle[]),
+        api.getHistory(`lib:${id}`).catch(() => null),
+      ]);
+      setDetail(full);
+      setDetailSubs(subs || []);
+      setDetailHistory(hist);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '获取详情失败', 'error');
+    }
+  };
+
+  useEffect(() => {
+    const container = detailEpScrollRef.current;
+    if (!detail || !container) return;
+    const timer = window.requestAnimationFrame(() => {
+      const activeEl = container.querySelector<HTMLElement>('[data-active-ep="true"]');
+      if (!activeEl) return;
+      const targetTop = activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+      container.scrollTop = Math.max(0, targetTop);
+    });
+    return () => window.cancelAnimationFrame(timer);
+  }, [detail?.id, detailHistory?.id, detailHistory?.quark_fid, detail?.episodes?.length]);
+
+  // Click poster / "立即播放" -> directly jump to last watched episode & second (or ep 1)
+  const handleDirectPlay = async (item: MediaItem) => {
+    setPlayingId(item.id);
+    try {
+      const [full, hist, subs] = await Promise.all([
+        api.getLibraryItem(item.id),
+        api.getHistory(`lib:${item.id}`).catch(() => null),
+        api.getLibrarySubtitles(item.id).catch(() => []),
+      ]);
+      const eps = full.episodes || [];
+      if (eps.length === 0) {
+        setDetail(full);
+        onNotify('该收藏暂无可播放视频文件', 'error');
+        return;
+      }
+      let targetEp = eps[0];
+      let resumeSec = 0;
+      if (hist) {
+        const matched =
+          eps.find((e) => e.quark_fid === hist.quark_fid) ||
+          eps.find((e) => e.file_name === hist.episode_name || e.title === hist.episode_name);
+        if (matched) {
+          targetEp = matched;
+          resumeSec = hist.position_sec || 0;
+        }
+      }
+      const play = await api.resolvePlay(targetEp.quark_fid);
+      onPlayLibrary({
+        mode: 'library',
+        libraryItemId: full.id,
+        title: full.title,
+        mediaKey: `lib:${full.id}`,
+        posterPath: full.poster_path,
+        resumeSec,
+        play,
+        episodes: eps,
+        cloudSubtitles: subs || [],
+      });
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '播放解析失败', 'error');
+    } finally {
+      setPlayingId(null);
+    }
+  };
+
+  const playEpisode = async (ep: MediaEpisode) => {
+    if (!detail) return;
+    setPlayingEpId(ep.id);
+    try {
+      const [play, subs] = await Promise.all([
+        api.resolvePlay(ep.quark_fid),
+        api.getLibrarySubtitles(detail.id).catch(() => []),
+      ]);
+      onPlayLibrary({
+        mode: 'library',
+        libraryItemId: detail.id,
+        title: detail.title,
+        mediaKey: `lib:${detail.id}`,
+        posterPath: detail.poster_path,
+        play,
+        episodes: detail.episodes || [],
+        cloudSubtitles: subs || [],
+      });
+      setDetail(null);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '播放解析失败', 'error');
+    } finally {
+      setPlayingEpId(null);
+    }
+  };
+
+  const handleCreateRoom = async (item: MediaItem, ep?: MediaEpisode) => {
+    setCreatingRoomEpId(ep?.id ?? -1);
+    try {
+      const snap = await api.createRoom(item.id, ep?.id);
+      setDetail(null);
+      onNotify(`已创建一起看房间（${snap.room_id}），可点击右上角复制分享链接`);
+      onOpenRoom(snap.room_id);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '创建房间失败', 'error');
+    } finally {
+      setCreatingRoomEpId(null);
+    }
+  };
+
+  const handleToggleTrack = async () => {
+    if (!detail) return;
+    setTogglingTrack(true);
+    try {
+      const next = !detail.tracking_enabled;
+      const res = await api.toggleLibraryTrack(detail.id, next);
+      setDetail({ ...detail, tracking_enabled: res.tracking_enabled });
+      onNotify(res.tracking_enabled ? '已开启文件夹自动追更' : '已关闭追更');
+      load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '切换追更失败', 'error');
+    } finally {
+      setTogglingTrack(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    if (!detail) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await api.checkLibraryUpdate(detail.id);
+      if (res.item) setDetail(res.item);
+      onNotify(res.added_count > 0 ? `已增量同步最新 ${res.added_count} 集` : '已是最新集数，暂无更新');
+      load();
+    } catch (err: unknown) {
+      if (isShareInvalidError(err)) {
+        onNotify('当前绑定分享源已失效，请选择新源补集', 'error');
+        setReplaceSourceItem(detail);
+      } else {
+        onNotify(err instanceof Error ? err.message : '检查更新失败', 'error');
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      await api.deleteLibraryItem(id, true);
+      onNotify('已删除收藏并异步清理网盘文件夹');
+      setDetail(null);
+      load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '删除失败', 'error');
+    }
+  };
+
+  const openMatchModal = (item: MediaItem) => {
+    setMatchModalItem(item);
+    setMatchType(item.media_type === 'movie' ? 'movie' : item.media_type === 'tv' ? 'tv' : 'all');
+    setMatchQuery(item.title);
+    setMatchHits([]);
+    setSelectedHit(null);
+  };
+
+  const runMatchSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = matchQuery.trim();
+    if (!q) return;
+    setSearchingMatch(true);
+    setSelectedHit(null);
+    try {
+      const hits = await api.searchTMDB(q, matchType === 'all' ? 'auto' : matchType);
+      setMatchHits(hits || []);
+      if (!hits || hits.length === 0) {
+        onNotify('未搜索到匹配条目，可尝试精简片名或输入 TMDB ID', 'error');
+      }
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '搜索元数据失败', 'error');
+    } finally {
+      setSearchingMatch(false);
+    }
+  };
+
+  const handleApplyMatch = async () => {
+    if (!matchModalItem || !selectedHit) return;
+    setApplyingMatch(true);
+    try {
+      const updated = await api.rescrapeLibraryItem(matchModalItem.id, {
+        title: selectedHit.title,
+        tmdb_id: selectedHit.tmdb_id || undefined,
+        douban_id: selectedHit.douban_id || undefined,
+        poster_url: selectedHit.poster_url || undefined,
+        year: selectedHit.year || undefined,
+        media_type: (selectedHit.media_type === 'movie' || selectedHit.media_type === 'tv'
+          ? selectedHit.media_type
+          : matchModalItem.media_type) as 'movie' | 'tv',
+      });
+      onNotify(`已匹配《${updated.title}》海报与元数据`);
+      if (detail && detail.id === updated.id) {
+        setDetail(updated);
+      }
+      setMatchModalItem(null);
+      load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '应用匹配失败', 'error');
+    } finally {
+      setApplyingMatch(false);
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto pb-10 space-y-5">
+      {/* Header Toolbar */}
+      <div className="bento-card rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <MacSegmented
+            layoutId="lib-filter"
+            value={filterType}
+            onChange={setFilterType}
+            options={[
+              { id: 'all', label: '全部收藏' },
+              { id: 'movie', label: '电影' },
+              { id: 'tv', label: '剧集' },
+            ]}
+          />
+          {onOpenSubscriptions && (
+            <button
+              type="button"
+              onClick={onOpenSubscriptions}
+              className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-medium subtle-chip subtle-chip-hover text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Tv className="w-3.5 h-3.5 text-[#2563EB]" />
+              追更
+            </button>
+          )}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            load();
+          }}
+          className="flex items-center gap-2 subtle-chip rounded-full px-3.5 py-1.5"
+        >
+          <Search className="w-3.5 h-3.5 text-[var(--text-tertiary)]" />
+          <input
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            placeholder="筛选私人影库..."
+            className="bg-transparent text-[13px] outline-none w-36 sm:w-52 placeholder:text-[var(--text-tertiary)]"
+          />
+        </form>
+      </div>
+
+      {/* Poster Wall Grid */}
+      {loading ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={i} className="aspect-[2/3] rounded-2xl bento-card animate-pulse" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="bento-card rounded-3xl py-20 text-center space-y-2">
+          <Film className="w-10 h-10 text-[var(--text-tertiary)] mx-auto" />
+          <p className="text-[14px] text-[var(--text-secondary)]">个人影库暂无收藏内容</p>
+          <p className="text-[12px] text-[var(--text-tertiary)]">
+            去「搜片」展开文件夹点「收藏此文件夹」，或预览时点击「收藏入库」
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          {items.map((item, idx) => (
+            <motion.div
+              key={item.id}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30, delay: Math.min(idx * 0.02, 0.3) }}
+              whileHover={{ y: -4 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => handleDirectPlay(item)}
+              className="group cursor-pointer text-left"
+            >
+              <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bento-card">
+                {item.poster_path && !brokenImages[item.poster_path] ? (
+                  <img
+                    src={item.poster_path}
+                    alt={item.title}
+                    loading="lazy"
+                    onError={() => markImageBroken(item.poster_path)}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-br from-[#2563EB]/10 to-transparent">
+                    <Tv className="w-8 h-8 text-[var(--text-tertiary)] mb-2" />
+                    <span className="text-[12px] text-[var(--text-secondary)] font-medium line-clamp-2">
+                      {item.title}
+                    </span>
+                  </div>
+                )}
+
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25 opacity-0 group-hover:opacity-100 transition-opacity" />
+
+                <div className="absolute top-2 left-2 flex items-center gap-1">
+                  <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md text-[10px] text-white font-medium">
+                    {item.media_type === 'tv' ? `${item.episode_count || 1} 集` : '电影'}
+                  </span>
+                  {item.tracking_enabled && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#2563EB]/90 text-[9px] text-white font-semibold">
+                      追更
+                    </span>
+                  )}
+                </div>
+
+                {/* Top-right Details / Manage button (⋯) */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openDetail(item.id);
+                  }}
+                  title="详情、选集与管理"
+                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer z-10"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+
+                {item.rating > 0 && (
+                  <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-amber-300 font-semibold flex items-center gap-0.5 group-hover:opacity-0 transition-opacity">
+                    <Star className="w-2.5 h-2.5 fill-current" />
+                    {item.rating.toFixed(1)}
+                  </span>
+                )}
+
+                <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span className="px-2.5 py-1 rounded-full bg-white/92 text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1 shadow-md">
+                    {playingId === item.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Play className="w-3 h-3 fill-current" />
+                    )}
+                    立即续播
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDetail(item.id);
+                    }}
+                    className="px-2 py-1 rounded-full bg-black/65 text-white text-[11px] font-medium backdrop-blur-md hover:bg-black/85 cursor-pointer"
+                  >
+                    详情/选集
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2 px-0.5">
+                <div className="text-[13px] font-semibold truncate">{item.title}</div>
+                <div className="text-[11px] text-[var(--text-tertiary)] truncate">
+                  {item.year || (item.media_type === 'tv' ? '剧集' : '电影')}
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+
+      {/* 3-Section Library Detail & Episodes Modal (Single Scrollbar + Sticky Footer) */}
+      <AnimatePresence>
+        {detail && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xl flex items-center justify-center p-2 sm:p-4"
+            onClick={() => setDetail(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 14 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl max-h-[88dvh] rounded-3xl glass-sheet overflow-hidden flex flex-col"
+            >
+              {/* 1. Fixed Banner Header */}
+              <div className="relative h-44 sm:h-56 bg-slate-900 shrink-0">
+                {(detail.backdrop_path || detail.poster_path) &&
+                  !brokenImages[detail.backdrop_path || detail.poster_path] && (
+                    <img
+                      src={detail.backdrop_path || detail.poster_path}
+                      alt={detail.title}
+                      onError={() => markImageBroken(detail.backdrop_path || detail.poster_path)}
+                      className="w-full h-full object-cover opacity-55"
+                    />
+                  )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
+                <button
+                  type="button"
+                  onClick={() => setDetail(null)}
+                  className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-black/75 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <div className="absolute bottom-4 left-4 right-4 sm:left-6 sm:right-6 flex items-end gap-4">
+                  {detail.poster_path && !brokenImages[detail.poster_path] ? (
+                    <img
+                      src={detail.poster_path}
+                      alt={detail.title}
+                      onError={() => markImageBroken(detail.poster_path)}
+                      className="w-16 sm:w-22 aspect-[2/3] rounded-xl object-cover shadow-2xl border border-white/20 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 sm:w-22 aspect-[2/3] rounded-xl bg-white/10 border border-white/20 shrink-0 flex flex-col items-center justify-center p-1.5 text-center text-white/70">
+                      <Film className="w-5 h-5 mb-1 opacity-80" />
+                      <span className="text-[10px] leading-tight line-clamp-2">{detail.title}</span>
+                    </div>
+                  )}
+                  <div className="min-w-0 text-white">
+                    <h2 className="text-lg sm:text-2xl font-bold truncate">{detail.title}</h2>
+                    <div className="text-[12px] text-white/75 mt-1 flex flex-wrap items-center gap-2">
+                      {detail.year && <span>{detail.year}</span>}
+                      {detail.genres && <span>· {detail.genres}</span>}
+                      {detail.rating > 0 && <span>· ★ {detail.rating.toFixed(1)}</span>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Single Adaptive Scroll Area (No nested double scrollbar!) */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-4">
+                {detail.overview && (
+                  <div>
+                    <p
+                      ref={overviewRef}
+                      className={`text-[13px] text-[var(--text-secondary)] leading-relaxed ${
+                        overviewExpanded ? '' : 'line-clamp-3 sm:line-clamp-none'
+                      }`}
+                    >
+                      {detail.overview}
+                    </p>
+                    {(overviewCanExpand || overviewExpanded) && (
+                      <button
+                        type="button"
+                        onClick={() => setOverviewExpanded((v) => !v)}
+                        className="sm:hidden mt-1 inline-flex items-center gap-0.5 text-[12px] font-medium text-[#2563EB] hover:opacity-80 cursor-pointer"
+                      >
+                        {overviewExpanded ? '收起' : '展开'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {detail.share_sub_path && (
+                  <div className="text-[11px] text-[var(--text-tertiary)]">
+                    绑定夸克子目录：<span className="text-[var(--text-primary)] font-medium">{detail.share_sub_path}</span>
+                  </div>
+                )}
+
+                {detailSubs.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-medium">
+                        <Subtitles className="w-3.5 h-3.5 shrink-0" />
+                        已关联外挂字幕（{detailSubs.length}）
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {detailSubs.map((sub) => (
+                        <span
+                          key={sub.fid}
+                          title={sub.file_name}
+                          className="max-w-full px-2.5 py-1 rounded-xl subtle-chip text-[11px] sm:text-[12px] text-[var(--text-secondary)] inline-flex items-center gap-1.5"
+                        >
+                          <Subtitles className="w-3 h-3 text-emerald-500 shrink-0" />
+                          <span className="break-all sm:truncate">{sub.file_name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
+                    云端片源 ({detail.episodes?.length || 0})
+                  </div>
+                  <div
+                    ref={detailEpScrollRef}
+                    className={`space-y-1.5 relative ${
+                      (detail.episodes?.length || 0) > 6 ? 'max-h-[360px] overflow-y-auto pr-1' : ''
+                    }`}
+                  >
+                    {(detail.episodes || []).map((ep) => {
+                      const isLastWatched = Boolean(
+                        detailHistory &&
+                          ((detailHistory.quark_fid && ep.quark_fid === detailHistory.quark_fid) ||
+                            (detailHistory.episode_name &&
+                              (ep.file_name === detailHistory.episode_name ||
+                                ep.title === detailHistory.episode_name)))
+                      );
+                      return (
+                        <div
+                          key={ep.id}
+                          data-active-ep={isLastWatched ? 'true' : undefined}
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl transition-colors ${
+                            isLastWatched
+                              ? 'bg-[#2563EB]/12 border border-[#2563EB]/40'
+                              : 'subtle-chip'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium truncate flex items-center gap-1.5">
+                              <span className="truncate">{ep.title || ep.file_name}</span>
+                              {isLastWatched && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#2563EB] text-white text-[10px] font-semibold shrink-0">
+                                  上次看到
+                                </span>
+                              )}
+                            </div>
+                          <div className="text-[11px] text-[var(--text-tertiary)] truncate">
+                            {ep.file_name}
+                            {ep.file_size > 0
+                              ? ` · ${(ep.file_size / (1024 * 1024 * 1024)).toFixed(2)} GB`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <MacButton
+                            size="sm"
+                            onClick={() => detail && handleCreateRoom(detail, ep)}
+                            disabled={creatingRoomEpId === ep.id}
+                          >
+                            {creatingRoomEpId === ep.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Users className="w-3.5 h-3.5 text-[#2563EB]" />
+                            )}
+                            一起看
+                          </MacButton>
+                          <MacButton
+                            variant="primary"
+                            size="sm"
+                            onClick={() => playEpisode(ep)}
+                            disabled={playingEpId === ep.id}
+                          >
+                            {playingEpId === ep.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                            )}
+                            302 播放
+                          </MacButton>
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Sticky Fixed Bottom Footer */}
+              <div className="shrink-0 px-4 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-3 border-t border-[var(--border-hairline)] bg-[var(--surface-glass)] backdrop-blur-xl flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <MacButton
+                    size="sm"
+                    variant="primary"
+                    onClick={() => handleCreateRoom(detail)}
+                    disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    创建一起看房间
+                  </MacButton>
+                  <MacButton size="sm" onClick={() => openMatchModal(detail)}>
+                    <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                    手动匹配元数据
+                  </MacButton>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {detail.share_url && (
+                    <>
+                      <MacButton
+                        size="sm"
+                        variant={detail.tracking_enabled ? 'primary' : 'secondary'}
+                        onClick={handleToggleTrack}
+                        disabled={togglingTrack}
+                      >
+                        {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                        {detail.tracking_enabled ? '追更中' : '开启追更'}
+                      </MacButton>
+                      <MacButton size="sm" onClick={handleCheckUpdate} disabled={checkingUpdate}>
+                        <FolderCheck className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-pulse' : ''}`} />
+                        {checkingUpdate ? '同步中...' : '检查更新'}
+                      </MacButton>
+                    </>
+                  )}
+                  {(detail.share_url || detail.media_type === 'tv') && (
+                    <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
+                      <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                      换源补集
+                    </MacButton>
+                  )}
+                  <MacButton variant="danger" size="sm" onClick={() => handleDelete(detail.id)}>
+                    <Trash2 className="w-3.5 h-3.5" /> 删除收藏
+                  </MacButton>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* LitePan-style Manual Metadata Match Modal */}
+      <AnimatePresence>
+        {matchModalItem && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setMatchModalItem(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 8 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl rounded-3xl glass-sheet border border-[var(--border-hairline)] p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[16px] font-bold">重新匹配元数据</h3>
+                <button
+                  type="button"
+                  onClick={() => setMatchModalItem(null)}
+                  className="w-7 h-7 rounded-full subtle-chip flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl subtle-chip px-3.5 py-2.5 text-[12px]">
+                <div className="text-[var(--text-tertiary)] text-[11px]">当前作品</div>
+                <div className="font-semibold truncate mt-0.5">{matchModalItem.title}</div>
+              </div>
+
+              <form onSubmit={runMatchSearch} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <select
+                  value={matchType}
+                  onChange={(e) => setMatchType(e.target.value as 'all' | 'movie' | 'tv')}
+                  className="subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
+                >
+                  <option value="all">全部</option>
+                  <option value="movie">电影</option>
+                  <option value="tv">剧集</option>
+                </select>
+                <input
+                  value={matchQuery}
+                  onChange={(e) => setMatchQuery(e.target.value)}
+                  placeholder="输入片名或 TMDB ID..."
+                  className="flex-1 min-w-0 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
+                />
+                <MacButton type="submit" variant="primary" size="sm" disabled={searchingMatch}>
+                  {searchingMatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  搜索
+                </MacButton>
+              </form>
+
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                {searchingMatch ? (
+                  <div className="py-10 text-center text-[12px] text-[var(--text-tertiary)] flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
+                    正在检索 TMDB / 豆瓣元数据...
+                  </div>
+                ) : matchHits.length === 0 ? (
+                  <div className="py-10 text-center text-[12px] text-[var(--text-tertiary)]">
+                    填写片名或 TMDB ID 后点击「搜索」，可凭海报和类型选择匹配条目
+                  </div>
+                ) : (
+                  matchHits.map((h, i) => {
+                    const isSel =
+                      selectedHit &&
+                      ((selectedHit.tmdb_id > 0 && selectedHit.tmdb_id === h.tmdb_id) ||
+                        (!!selectedHit.douban_id && selectedHit.douban_id === h.douban_id));
+                    return (
+                      <button
+                        key={`${h.source || 'src'}-${h.tmdb_id || h.douban_id || i}`}
+                        type="button"
+                        onClick={() => setSelectedHit(h)}
+                        className={`w-full text-left rounded-2xl p-2.5 flex items-center gap-3 border transition-all cursor-pointer ${
+                          isSel
+                            ? 'bg-[#2563EB]/12 border-[#2563EB]/50 ring-1 ring-[#2563EB]/40'
+                            : 'subtle-chip border-[var(--border-hairline)] hover:border-[#2563EB]/30'
+                        }`}
+                      >
+                        <div className="w-12 h-16 rounded-lg overflow-hidden bg-black/10 shrink-0">
+                          {h.poster_url && !brokenImages[h.poster_url] ? (
+                            <img
+                              src={h.poster_url}
+                              alt={h.title}
+                              onError={() => markImageBroken(h.poster_url)}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
+                              <Film className="w-4 h-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-semibold truncate">{h.title}</span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/10 dark:bg-white/10 shrink-0">
+                              {h.source === 'douban' ? '豆瓣' : 'TMDB'} · {h.media_type === 'movie' ? '电影' : '剧集'}
+                            </span>
+                            {h.year && <span className="text-[11px] text-[var(--text-tertiary)]">{h.year}</span>}
+                            {h.rating > 0 && <span className="text-[11px] text-amber-500 font-semibold">★ {h.rating.toFixed(1)}</span>}
+                          </div>
+                          {h.overview && (
+                            <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">
+                              {h.overview}
+                            </p>
+                          )}
+                        </div>
+                        {isSel && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                <MacButton size="sm" onClick={() => setMatchModalItem(null)}>
+                  取消
+                </MacButton>
+                <MacButton
+                  variant="primary"
+                  size="sm"
+                  disabled={!selectedHit || applyingMatch}
+                  onClick={handleApplyMatch}
+                >
+                  {applyingMatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                  应用匹配
+                </MacButton>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <ReplaceSourceModal
+        open={Boolean(replaceSourceItem)}
+        targetType="library"
+        targetId={replaceSourceItem?.id || 0}
+        title={replaceSourceItem?.title || ''}
+        existingCount={replaceSourceItem?.episodes?.length ?? replaceSourceItem?.episode_count}
+        onClose={() => setReplaceSourceItem(null)}
+        onReplaced={() => {
+          load();
+          if (replaceSourceItem && detail && detail.id === replaceSourceItem.id) {
+            openDetail(replaceSourceItem.id);
+          }
+        }}
+        onNotify={onNotify}
+      />
+    </div>
+  );
+};

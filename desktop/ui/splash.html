@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>月映 · MoonCast</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-canvas: #eef2fa;
+      --bg-gradient:
+        radial-gradient(circle at 15% 15%, rgba(186, 214, 255, 0.55) 0%, transparent 45%),
+        radial-gradient(circle at 85% 20%, rgba(216, 206, 255, 0.42) 0%, transparent 48%),
+        linear-gradient(135deg, #e7effc 0%, #eef2fa 48%, #ececf8 100%);
+      --card: rgba(255, 255, 255, 0.84);
+      --border: rgba(255, 255, 255, 0.95);
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --text: #182032;
+      --muted: #5b677d;
+      --accent: #2563eb;
+      --shadow: 0 18px 46px -14px rgba(31, 56, 112, 0.16), 0 1px 3px rgba(31, 56, 112, 0.05);
+      --btn-bg: rgba(15, 23, 42, 0.055);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-canvas: #0b0d14;
+        --bg-gradient:
+          radial-gradient(ellipse 80% 48% at 50% -12%, rgba(56, 139, 255, 0.14), transparent 68%),
+          linear-gradient(145deg, #090b10 0%, #0d1018 50%, #090b11 100%);
+        --card: rgba(24, 28, 40, 0.78);
+        --border: rgba(255, 255, 255, 0.12);
+        --border-subtle: rgba(255, 255, 255, 0.09);
+        --text: #f5f7fb;
+        --muted: #9aa4b8;
+        --accent: #0a84ff;
+        --shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        --btn-bg: rgba(255, 255, 255, 0.08);
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--bg-canvas);
+      background-image: var(--bg-gradient);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+    }
+    .titlebar {
+      position: fixed; top: 0; left: 0; right: 0; height: 32px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 6px 0 12px; z-index: 9999;
+    }
+    .titlebar-drag {
+      flex: 1; height: 100%; display: flex; align-items: center; gap: 8px;
+      font-size: 12px; font-weight: 500; color: var(--muted);
+    }
+    .win-btns { display: flex; gap: 2px; }
+    .win-btn {
+      width: 34px; height: 24px; padding: 0; border: none; border-radius: 6px;
+      background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .win-btn:hover { background: rgba(148, 163, 184, 0.18); color: var(--text); }
+    .win-btn.close:hover { background: #ef4444; color: #fff; }
+    .card {
+      width: 390px;
+      padding: 36px 28px;
+      border-radius: 22px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(28px) saturate(175%);
+      -webkit-backdrop-filter: blur(28px) saturate(175%);
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 18px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 12px 28px -6px rgba(37, 99, 235, 0.42);
+    }
+    .logo svg { width: 40px; height: 40px; }
+    h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 8px; }
+    .status { font-size: 13px; color: var(--muted); line-height: 1.6; min-height: 42px; margin-bottom: 18px; }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      margin: 0 auto;
+      border: 3px solid rgba(37, 99, 235, 0.18);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .actions { display: none; gap: 10px; justify-content: center; margin-top: 16px; }
+    .actions.visible { display: flex; }
+    .btn {
+      padding: 9px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn:hover { filter: brightness(1.06); }
+  </style>
+</head>
+<body>
+  <div class="titlebar">
+    <div id="dragRegion" class="titlebar-drag">月映 · MoonCast</div>
+    <div class="win-btns">
+      <button id="minBtn" class="win-btn" title="最小化">&#x2014;</button>
+      <button id="maxBtn" class="win-btn" title="最大化">&#x25A1;</button>
+      <button id="closeBtn" class="win-btn close" title="关闭">&#x2715;</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="logo">
+      <svg viewBox="0 0 64 64" fill="none">
+        <path d="M36.8 16.5a16.5 16.5 0 1 0 13.7 25.6 13.5 13.5 0 0 1-13.7-25.6z" fill="#FFFFFF"/>
+        <circle cx="44" cy="21" r="2.6" fill="#DBEAFE"/>
+      </svg>
+    </div>
+    <h1>月映 · MoonCast</h1>
+    <p id="status" class="status">正在拉取线路订阅并测速优选...</p>
+    <div id="spinner" class="spinner"></div>
+    <div id="actions" class="actions">
+      <button id="retryBtn" class="btn primary">重试连接</button>
+      <button id="manualBtn" class="btn">手动填地址</button>
+    </div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const spinnerEl = document.getElementById('spinner');
+    const actionsEl = document.getElementById('actions');
+
+    function invoke(cmd, args = {}) {
+      if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+        return window.__TAURI_INTERNALS__.invoke(cmd, args);
+      }
+      return Promise.reject(new Error('Tauri IPC unavailable'));
+    }
+
+    async function bootstrap() {
+      statusEl.textContent = '正在拉取线路订阅并测速优选...';
+      spinnerEl.style.display = 'block';
+      actionsEl.classList.remove('visible');
+      try {
+        const res = await invoke('desktop_bootstrap_resolve');
+        if (res && res.ok) {
+          statusEl.textContent = '已连通：' + (res.baseUrl || '') + '，正在进入月映...';
+          return;
+        }
+        const reason = (res && res.reason) ? res.reason : '全部线路暂时无法连通';
+        sessionStorage.setItem('mooncast_fallback_state', JSON.stringify(res || { reason }));
+        window.location.replace('fallback.html');
+      } catch (err) {
+        spinnerEl.style.display = 'none';
+        actionsEl.classList.add('visible');
+        statusEl.textContent = '启动初始化异常：' + (err && err.message ? err.message : String(err));
+      }
+    }
+
+    document.getElementById('retryBtn').addEventListener('click', bootstrap);
+    document.getElementById('manualBtn').addEventListener('click', () => {
+      window.location.replace('fallback.html');
+    });
+    document.getElementById('dragRegion').addEventListener('mousedown', (e) => {
+      if (e.button === 0 && e.detail === 1) invoke('desktop_window_drag').catch(() => {});
+    });
+    document.getElementById('dragRegion').addEventListener('dblclick', () => {
+      invoke('desktop_window_toggle_maximize').catch(() => {});
+    });
+    document.getElementById('minBtn').addEventListener('click', () => invoke('desktop_window_minimize').catch(() => {}));
+    document.getElementById('maxBtn').addEventListener('click', () => invoke('desktop_window_toggle_maximize').catch(() => {}));
+    document.getElementById('closeBtn').addEventListener('click', () => invoke('desktop_window_close').catch(() => {}));
+
+    window.addEventListener('DOMContentLoaded', bootstrap);
+  </script>
+</body>
+</html>

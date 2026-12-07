@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="mobile_page_pad">16dp</dimen>
+    <dimen name="mobile_card_radius">14dp</dimen>
+    <dimen name="mobile_poster_radius">10dp</dimen>
+    <dimen name="mobile_grid_gap">8dp</dimen>
+    <dimen name="mobile_banner_height">188dp</dimen>
+    <dimen name="mobile_continue_height">96dp</dimen>
+    <dimen name="mobile_header_height">56dp</dimen>
+</resources>

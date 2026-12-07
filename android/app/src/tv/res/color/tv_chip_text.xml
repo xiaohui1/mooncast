@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 筛选胶囊文字：获焦时胶囊是白底，文字必须转深色才看得见 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_cinema_deep" />
+    <item android:state_selected="true" android:color="@color/tv_text" />
+    <item android:color="@color/tv_text_secondary" />
+</selector>

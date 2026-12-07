@@ -1,0 +1,12 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "mooncast",
+        "permission": {
+          "rw": ["mooncast"]
+        }
+      }
+    ]
+  }
+}

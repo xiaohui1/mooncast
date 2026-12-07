@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2024 FongMi
+  SPDX-License-Identifier: GPL-3.0-only
+  Adapted from FongMi/TV view_control_vod_action.xml (mobile).
+  Dropped danmaku / parse / disc / chapter. Modifications © MoonCast.
+-->
+<HorizontalScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/action_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:fillViewport="true"
+    android:paddingStart="24dp"
+    android:paddingEnd="24dp"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btn_kernel"
+            style="@style/ControlActionText"
+            android:text="@string/player_kernel_exo"
+            tools:text="EXO" />
+
+        <TextView
+            android:id="@+id/btn_decode"
+            style="@style/ControlActionText"
+            android:text="@string/player_decode_hw"
+            tools:text="硬解" />
+
+        <TextView
+            android:id="@+id/btn_speed"
+            style="@style/ControlActionText"
+            android:fontFeatureSettings="tnum"
+            android:text="@string/player_speed_default"
+            tools:text="1.00" />
+
+        <TextView
+            android:id="@+id/btn_aspect"
+            style="@style/ControlActionText"
+            android:text="@string/player_aspect_original"
+            tools:text="原始" />
+
+        <TextView
+            android:id="@+id/btn_refresh"
+            style="@style/ControlActionText"
+            android:text="@string/player_refresh" />
+
+        <TextView
+            android:id="@+id/btn_loop"
+            style="@style/ControlActionText"
+            android:text="@string/player_loop" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btn_quality"
+            style="@style/ControlActionText"
+            android:text="@string/player_quality" />
+
+        <TextView
+            android:id="@+id/btn_subtitle"
+            style="@style/ControlActionText"
+            android:text="@string/player_subtitle" />
+
+        <TextView
+            android:id="@+id/btn_audio"
+            style="@style/ControlActionText"
+            android:text="@string/player_audio" />
+
+        <TextView
+            android:id="@+id/btn_video"
+            style="@style/ControlActionText"
+            android:text="@string/player_video" />
+
+        <TextView
+            android:id="@+id/btn_episode"
+            style="@style/ControlActionText"
+            android:text="@string/player_episodes" />
+    </LinearLayout>
+</HorizontalScrollView>
