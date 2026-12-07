@@ -12,38 +12,59 @@ MoonCast 服务端定位为**轻量级个人云影院控制面（Control Plane�
 - **控制面与数据面分离**：服务端只负责搜索聚合、临时转存调度、元数据刮削、用户权限与签发播放地址；**大体积 4K 视频字节流由客户端直连网盘 CDN**（302 重定向或客户端本地 Range 并发代理），不经 NAS 上传带宽中继。
 - **安全与风控隔离**：通过独立的 `httpx` 传输层隔离代理配置与直连请求，配合令牌桶限流与 HMAC 流签名保障多用户与公网穿透场景的安全。
 
-```text
-                        ┌───────────────────────────────────────────┐
-                        │         Web / Android / TV / Desktop      │
-                        └─────────────────────┬─────────────────────┘
-                                              │ HTTPS / REST / WebSocket
-                                              ▼
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│                          MoonCast Go Server (cmd/mooncast)                        │
-│                                                                                   │
-│  ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌────────────────────┐  │
-│  │ HTTP Router  │   │  Auth / RBAC │   │  IP Limiter  │   │ Embedded SPA Dist  │  │
-│  │ (Chi + CORS) │   │ (JWT + HMAC) │   │ (分档令牌桶) │   │ (//go:embed dist)  │  │
-│  └──────┬───────┘   └──────┬───────┘   └──────────────┘   └────────────────────┘  │
-│         │                  │                                                      │
-│         ▼                  ▼                                                      │
-│  ┌─────────────┐   ┌───────────────┐   ┌──────────────┐   ┌────────────────────┐  │
-│  │ Search      │   │ Preview       │   │ Library &    │   │ Watch Room (WS)    │  │
-│  │ Facade      │   │ Lifecycle     │   │ Auto Tracker │   │ 多端同步放映室     │  │
-│  └──────┬──────┘   └───────┬───────┘   └──────┬───────┘   └────────────────────┘  │
-│         │                  │                  │                                   │
-│         ▼                  ▼                  ▼                                   │
-│  ┌─────────────┐   ┌──────────────────────────────────┐   ┌────────────────────┐  │
-│  │ PanSou Core │   │          internal/quark          │   │ Scraper & Douban   │  │
-│  │ (113 插件)  │   │  PC Cookie 客户端 + TV OAuth 引擎 │   │ (TMDB/豆瓣双源刮削)│  │
-│  └─────────────┘   └──────────────────────────────────┘   └────────────────────┘  │
-│                                              │                                    │
-│                                              ▼                                    │
-│                        ┌──────────────────────────────────┐                       │
-│                        │   SQLite WAL (internal/database) │                       │
-│                        └──────────────────────────────────┘                       │
-└───────────────────────────────────────────────────────────────────────────────────┘
+### 系统架构总览
+
+月映采用 **「Go 单二进制一体后端 + React 19 双视图前端 + 多端原生客户端（Android 手机/TV & Win x64 / macOS ARM64 桌面端）+ SQLite WAL 单目录存储 + 夸克 302 原画直连」** 的极简高性能架构，全部核心搜索排序、画质评估、放映室同步与字幕转码均由 **100% 本地确定性算法**驱动，零外部数据库与 AI 依赖。
+
+```mermaid
+flowchart TB
+    subgraph Client["前端与多端客户端层"]
+        PC["Web PC 桌面影院视图<br/>macOS 悬浮毛玻璃 / 多列检索 / 快捷键"]
+        MOB["Web 移动端视图 (iPhone/Android 竖横屏)<br/>底部悬浮导航 / 全屏抽屉 / LIFO 返回栈"]
+        AND_M["Android 手机端 (android/ :app mobile)<br/>安全区 WebView + MoonCastNative + Media3/libmpv"]
+        AND_TV["Android TV 端 (android/ :app tv)<br/>Leanback 遥控器 / 扫码配对 / HDMI 直通"]
+        DESK["桌面端客户端 (desktop/ Win x64 & macOS ARM64)<br/>Tauri v2 + mpv 4K 硬解 + 12 线程代理"]
+        SYNC["一起看放映室同步引擎<br/>30s NTP RTT 校准 + 三段式防抖追赶"]
+        SUB_FE["外挂字幕前端引擎<br/>6 阶段编码探测 + ASS 绘图过滤 + 5 级关联"]
+    end
+
+    subgraph Server["核心服务层 · Go 单二进制 (//go:embed 托管静态资源)"]
+        API["Chi HTTP / WebSocket 路由<br/>JWT & Visitor 隔离 + 防伪造真实 IP 分档限流"]
+        SEARCH["聚合搜片与本地排序引擎<br/>Singleflight + L1/L2 降噪 + 8 线程分页验活 + 9 级排序"]
+        LIFE["生命周期与异步清理引擎<br/>临时预览缓存池 + 0ms 异步回收 + 收藏入库"]
+        TRACK["自动追更与原子整体换源引擎<br/>4 档画质优选 + 杜比避坑 + 新仓转存/异步清旧"]
+        PLAY["302 直连与媒体辅助引擎<br/>QuarkTV 4K 签名 302 + 本地多线程直连 + HLS/字幕代理"]
+        ROOM["共享放映室 Hub<br/>权威版本号定序 + 显式指令单向广播 + 3m 空房回收"]
+        SCRAPE["双源海报刮削与榜单缓存<br/>TMDB + 豆瓣直连兜底 + 30m 内存/磁盘缓存"]
+    end
+
+    subgraph Storage["数据与外部接口层"]
+        DB["SQLite WAL (/data/mooncast.db)<br/>用户 / 影库 / 剧集 / 追更 / 历史 / 搜索云同步 / 字幕绑定"]
+        QUARK["夸克网盘 & QuarkTV 接口<br/>原画 302 直连播放（零 NAS 代理流量）"]
+        TG["多源资源插件与频道聚合"]
+    end
+
+    PC & MOB --> API
+    AND_M & DESK --> MOB & PLAY
+    AND_TV --> API & PLAY
+    SYNC <-->|"WebSocket"| ROOM
+    SUB_FE --> PLAY
+    API --> SEARCH & LIFE & TRACK & PLAY & SCRAPE
+    SEARCH --> TG
+    SEARCH & LIFE & TRACK & PLAY --> QUARK
+    LIFE & TRACK & SCRAPE & ROOM --> DB
 ```
+
+### 核心架构简介
+
+| 架构支柱 | 核心设计 | 工程收益 |
+| :--- | :--- | :--- |
+| **单二进制单卷架构** | Go 后端通过 `//go:embed` 内嵌 Vite 前端产物，全部运行状态（SQLite WAL、海报缓存、日志、搜索缓存）收敛在单一 `/data` 目录 | Docker / 飞牛 `.fpk` / 独立二进制开箱即用，零外部数据库依赖，迁移只需拷贝 `/data` |
+| **302 极速直连零流量** | Web 端与原生客户端均直接获取 QuarkTV 302 / `dl-pc-zb` 直连流（客户端内置 12 线程本地 Range 代理直连 CDN） | 4K 杜比视界/原盘直接从夸克 CDN 下发至播放器，**0 MB NAS 代理带宽开销** |
+| **100% 本地确定性算法** | 搜片 9 级多维排序、目录 4 档 8 级画质评分、放映室 NTP RTT + 三段式防抖同步、字幕 6 阶段编码探测（详见 [核心算法说明](ALGORITHMS.md)） | 零外部 AI 依赖、毫秒级响应、全链路单元测试可回归验证 |
+| **共享内核 + 多端协同** | Web PC/Mobile 双视图复用业务内核；Android 手机端通过 `MoonCastNative` 桥接原生双内核与 LIFO 返回栈；TV 端采用 Leanback 原生遥控器 UI；桌面端采用 Tauri v2 + mpv；搜索/观看历史跨端云同步 | 各端兼具原生解码能力（杜比视界/多音轨/ASS）与统一片源检索体验 |
+| **全链路异步与原子换仓** | 预览关闭、收藏清理、一键清扫及追更整体换源清旧仓全面异步化；换源采用「先验新源 → 建新仓转存 → 切换 DB → 后台删旧仓」 | 关窗 0ms 秒响无卡顿，换源彻底清理旧云盘文件且绝不丢片 |
+| **AGPL-3.0 开源四端独立发布** | 公开仓通过 4 条独立工作流（`release-server` / `release-android` / `release-windows` / `release-macos`，均支持 `dry_run` 演练）按 `release-v*` 标签自动构建服务端双架构二进制、飞牛 `.fpk`、多架构 Docker 镜像、Android 手机/TV `.apk` 及桌面端安装包 | 源码与工程文档完全透明开放，四端独立并行构建、按需发版、一键升级 |
 
 ---
 
