@@ -64,6 +64,10 @@ case "${1:-}" in
       fi
       rm -f "$PIDFILE"
     fi
+    # 兜底还原飞牛影视官方 socket（防止异常强杀后残留暂存文件）
+    if [ -S "/var/run/trim_media_mooncast_upstream.sock" ] && [ ! -S "/var/run/trim_media.sock" ]; then
+      mv -f "/var/run/trim_media_mooncast_upstream.sock" "/var/run/trim_media.sock" 2>/dev/null || true
+    fi
     ;;
   status)
     if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then

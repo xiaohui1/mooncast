@@ -200,6 +200,19 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Post("/admin/logs/cleanup", h.adminCleanupLogs)
 			adm.Get("/admin/cache-stats", h.adminCacheStats)
 			adm.Post("/admin/cache-clear", h.adminCacheClear)
+
+			// 飞牛影视可选接管（独立包 internal/fnmedia）
+			adm.Get("/admin/fnmedia/status", h.adminFnMediaStatus)
+			adm.Post("/admin/fnmedia/enable", h.adminFnMediaEnable)
+			adm.Post("/admin/fnmedia/disable", h.adminFnMediaDisable)
+			adm.Post("/admin/fnmedia/rebind", h.adminFnMediaRebind)
+			adm.Post("/admin/fnmedia/self-check", h.adminFnMediaSelfCheck)
+			adm.Get("/admin/fnmedia/logs", h.adminFnMediaLogs)
+			adm.Post("/admin/fnmedia/logs/clear", h.adminFnMediaClearLogs)
+			adm.Get("/admin/fnmedia/config", h.adminFnMediaGetConfig)
+			adm.Put("/admin/fnmedia/config", h.adminFnMediaUpdateConfig)
+			adm.Post("/admin/fnmedia/charts/refresh", h.adminFnMediaRefreshCharts)
+			adm.Post("/admin/fnmedia/cache/clear", h.adminFnMediaClearCache)
 		})
 	})
 

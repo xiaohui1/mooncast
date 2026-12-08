@@ -7,6 +7,12 @@ import type {
   CloudSubtitle,
   DoubanCategoryResponse,
   DoubanHomeResponse,
+  FnMediaCacheStats,
+  FnMediaConfig,
+  FnMediaConfigResponse,
+  FnMediaLogsResponse,
+  FnMediaSelfCheckResult,
+  FnMediaStatus,
   InspectResult,
   LogDaySummary,
   LogLevel,
@@ -531,6 +537,43 @@ export const api = {
     request<{ confirmed: boolean }>('/api/v1/auth/tv-qr/confirm', {
       method: 'POST',
       body: JSON.stringify({ code }),
+    }),
+
+  adminFnMediaStatus: () => request<FnMediaStatus>('/api/v1/admin/fnmedia/status'),
+  adminFnMediaEnable: () =>
+    request<FnMediaStatus>('/api/v1/admin/fnmedia/enable', { method: 'POST' }),
+  adminFnMediaDisable: () =>
+    request<FnMediaStatus>('/api/v1/admin/fnmedia/disable', { method: 'POST' }),
+  adminFnMediaRebind: () =>
+    request<FnMediaStatus>('/api/v1/admin/fnmedia/rebind', { method: 'POST' }),
+  adminFnMediaSelfCheck: (keyword = '庆余年') =>
+    request<FnMediaSelfCheckResult>('/api/v1/admin/fnmedia/self-check', {
+      method: 'POST',
+      body: JSON.stringify({ keyword }),
+    }),
+  adminFnMediaLogs: (level: 'all' | 'error' | 'warn' | 'info' = 'all', limit = 100) =>
+    request<FnMediaLogsResponse>(
+      `/api/v1/admin/fnmedia/logs?level=${encodeURIComponent(level)}&limit=${limit}`
+    ),
+  adminFnMediaClearLogs: () =>
+    request<{ cleared: boolean }>('/api/v1/admin/fnmedia/logs/clear', { method: 'POST' }),
+  adminFnMediaGetConfig: () => request<FnMediaConfigResponse>('/api/v1/admin/fnmedia/config'),
+  adminFnMediaUpdateConfig: (config: FnMediaConfig) =>
+    request<{ config: FnMediaConfig; status: FnMediaStatus; cache_stats: FnMediaCacheStats }>(
+      '/api/v1/admin/fnmedia/config',
+      {
+        method: 'PUT',
+        body: JSON.stringify(config),
+      }
+    ),
+  adminFnMediaRefreshCharts: () =>
+    request<{ count: number; cache_stats: FnMediaCacheStats }>('/api/v1/admin/fnmedia/charts/refresh', {
+      method: 'POST',
+    }),
+  adminFnMediaClearCache: (scope: 'all' | 'hls' | 'charts' = 'all') =>
+    request<{ scope: string; cache_stats: FnMediaCacheStats }>('/api/v1/admin/fnmedia/cache/clear', {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
     }),
 };
 

@@ -32,6 +32,7 @@ import (
 	"mooncast/internal/room"
 	"mooncast/internal/scraper"
 	"mooncast/internal/subtitle"
+	"mooncast/internal/fnmedia"
 	"mooncast/internal/tracker"
 	"mooncast/internal/updater"
 )
@@ -57,6 +58,7 @@ type Handler struct {
 	tracker   *tracker.Scheduler
 	subtitle  *subtitle.Service
 	roomHub      *room.Hub
+	fnmedia      *fnmedia.Manager
 	logMgr       *logger.Manager
 	log          *slog.Logger
 	loginLimiter           *loginRateLimiter

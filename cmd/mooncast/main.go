@@ -14,6 +14,7 @@ import (
 
 	"mooncast/internal/database"
 	"mooncast/internal/douban"
+	"mooncast/internal/fnmedia"
 	"mooncast/internal/lifecycle"
 	"mooncast/internal/logger"
 	"mooncast/internal/migrate"
@@ -122,6 +123,18 @@ func main() {
 	roomHub := room.NewHub(logOut)
 	subSvc := subtitle.NewService(db, dataDir, logOut)
 	handler := server.NewHandler(db, dataDir, auth, qClient, tvSvc, playSvc, psFacade, doubanSvc, scraperSvc, lcSvc, trSvc, subSvc, roomHub, logMgr, logOut)
+	fnAdapter := fnmedia.NewMoonCastAdapter(psFacade, lcSvc, doubanSvc)
+	fnMediaMgr := fnmedia.NewManager(fnmedia.Deps{
+		DataDir:   dataDir,
+		Settings:  db,
+		Search:    fnAdapter,
+		Inspector: fnAdapter,
+		Resolver:  fnAdapter,
+		Chart:     fnAdapter,
+		Logger:    logOut,
+	})
+	handler.SetFnMedia(fnMediaMgr)
+	fnMediaMgr.AutoRestore(ctx)
 	router := server.NewRouter(handler)
 
 	srv := &http.Server{
@@ -143,5 +156,6 @@ func main() {
 	roomHub.CloseAll()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
+	fnMediaMgr.Shutdown(shutCtx)
 	_ = srv.Shutdown(shutCtx)
 }

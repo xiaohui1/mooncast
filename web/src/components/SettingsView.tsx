@@ -6,6 +6,7 @@ import type { AdminCacheStats, AdminUser, CacheClearScope, LogDaySummary, LogLev
 import { copyToClipboard } from '../utils/clipboard';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
 import { AdminResetPasswordModal } from './PasswordModals';
+import { FnMediaPanel } from './FnMediaPanel';
 
 interface SettingsViewProps {
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
@@ -38,7 +39,7 @@ const CACHE_SCOPE_LABELS: Record<CacheClearScope, string> = {
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
-  const [subTab, setSubTab] = useState<'system' | 'users' | 'logs'>('system');
+  const [subTab, setSubTab] = useState<'system' | 'users' | 'fnmedia' | 'logs'>('system');
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [profile, setProfile] = useState<QuarkProfile | null>(null);
   const [cookieInput, setCookieInput] = useState('');
@@ -576,6 +577,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
               options={[
                 { id: 'system', label: '系统配置' },
                 { id: 'users', label: `用户管理 (${users.length})`, icon: <Users className="w-3.5 h-3.5" /> },
+                { id: 'fnmedia', label: '飞牛影视', icon: <Tv className="w-3.5 h-3.5" /> },
                 { id: 'logs', label: '运行日志', icon: <FileText className="w-3.5 h-3.5" /> },
               ]}
             />
@@ -1236,6 +1238,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
             </section>
 
           </motion.div>
+        ) : subTab === 'fnmedia' ? (
+          <FnMediaPanel onNotify={onNotify} />
         ) : subTab === 'logs' ? (
           <motion.section
             key="admin-logs"

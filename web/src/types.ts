@@ -506,3 +506,97 @@ export interface RoomWSMessage {
   code?: string;
   message?: string;
 }
+
+export interface FnMediaCheckItem {
+  key: string;
+  label: string;
+  status: 'ok' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface FnMediaStatus {
+  enabled: boolean;
+  active: boolean;
+  supported: boolean;
+  can_enable: boolean;
+  status_text: string;
+  reason?: string;
+  owner: 'official' | 'mooncast' | 'third_party' | 'third_party_coexist' | 'none';
+  enabled_at?: string;
+  enabled_at_unix?: number;
+  main_sock_path: string;
+  upstream_sock_path: string;
+  injected_count: number;
+  quality_strategy: string;
+  last_resolve_ms: number;
+  checks: FnMediaCheckItem[];
+  stats: Record<string, number>;
+  diagnostics_text: string;
+}
+
+export interface FnMediaSelfCheckResult {
+  ok: boolean;
+  keyword: string;
+  elapsed_ms: number;
+  total_count: number;
+  online_count: number;
+  samples: string[];
+  message: string;
+}
+
+export interface FnMediaLogEntry {
+  id: number;
+  time: string;
+  unix: number;
+  level: 'info' | 'warn' | 'error';
+  stage: string;
+  client: string;
+  method?: string;
+  path?: string;
+  status: number;
+  elapsed_ms: number;
+  message: string;
+}
+
+export interface FnMediaLogsResponse {
+  items: FnMediaLogEntry[];
+}
+
+export interface FnMediaDoubanChartDef {
+  id: string;
+  guid: string;
+  title: string;
+  category: 'TV' | 'Movie' | 'Mix' | string;
+  default_on: boolean;
+}
+
+export interface FnMediaConfig {
+  coexist_upstream: boolean;
+  enabled_chart_libs: string[];
+  chart_refresh_hours: number;
+  enable_native_filter: boolean;
+  source_select_mode: 'inline' | 'folder';
+  prefer_direct_original: boolean;
+  enable_hls_prefetch: boolean;
+  auto_fallback_on_error: boolean;
+  short_wait_sec: number;
+  search_inject_enabled: boolean;
+  search_aggregate_by_movie: boolean;
+  search_online_first: boolean;
+  max_sources_per_title: number;
+  custom_noise_keywords: string[];
+}
+
+export interface FnMediaCacheStats {
+  titles_count?: number;
+  charts_count?: number;
+  favorites_count?: number;
+  history_count?: number;
+  seg_cache_bytes?: number;
+}
+
+export interface FnMediaConfigResponse {
+  config: FnMediaConfig;
+  chart_defs: FnMediaDoubanChartDef[];
+  cache_stats: FnMediaCacheStats;
+}
