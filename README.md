@@ -182,40 +182,47 @@
 
 ## 快速部署、环境变量与新手上手指南
 
-> [!IMPORTANT]
-> **首次启动默认账号密码在哪里看？**  
-> 为防止弱口令暴露风险，月映**没有固定默认密码**（不是 `admin/123456`）。首次启动时系统会自动生成随机高强度密码，默认用户名为 **`admin`**，并将凭据写入数据目录下的 **`init_credentials.txt`**（同时打印在首次启动日志中）。  
-> 如果找不到该文件或忘记密码，可在数据目录所在机器上执行：
-> ```bash
-> # 方式一：命令行重置（推荐，执行完自动退出）
-> MOONCAST_DATA=/你的/data目录 ./mooncast -reset-admin-password 你的新密码
-> # 方式二：Docker 容器内重置
-> docker exec -it mooncast /app/mooncast -reset-admin-password 你的新密码
-> ```
+> **🔑 首次启动默认账号密码在哪里看？**  
+> 为防止弱口令暴露风险，月映**没有固定默认密码**（不是 `admin/123456`）。首次启动时系统会自动生成随机高强度密码，默认用户名为 **`admin`**，并将凭据写入数据目录下的 **`init_credentials.txt`**（同时打印在首次启动日志中）。如果找不到该文件或忘记密码，可在数据目录所在机器上通过下方命令重置：
+
+```bash
+# 方式一：命令行重置（推荐，执行完自动退出）
+MOONCAST_DATA=/你的/data目录 ./mooncast -reset-admin-password 你的新密码
+
+# 方式二：Docker 容器内重置
+docker exec -it mooncast /app/mooncast -reset-admin-password 你的新密码
+```
 
 ---
 
 ### 1. 三种服务端部署方式
 
 #### 方式一：Docker Compose 一键部署（推荐通用 NAS / Linux 服务器）
-1. 在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast-v<版本号>-docker-kit.zip` 并解压：
-   ```bash
-   mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
-   cd mooncast && chmod +x auto-update.sh && docker compose up -d
-   ```
-2. **数据持久化位置**：所有数据库（`mooncast.db`）、海报缓存与日志均保存在解压目录同级的 **`./data`** 文件夹中（对应容器内 `/data`）。
-3. **查看初始账号密码**：
-   ```bash
-   cat ./data/init_credentials.txt
-   ```
-4. **常用环境变量修改**（编辑 `docker-compose.yml` 中的 `environment` 或 `ports` 后执行 `docker compose up -d` 生效）：
-   - `MOONCAST_DATA=/data`：容器内数据目录（一般保持默认即可，通过 `volumes: ./data:/data` 映射到宿主机）
-   - `MOONCAST_LISTEN=:5220`：服务监听端口（如需改对外端口，直接改 `ports: "新端口:5220"` 更简单）
-   - `TZ=Asia/Shanghai`：时区设置（影响自动追更定时与日志时间）
+
+**1) 下载并启动**：在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast-v<版本号>-docker-kit.zip` 并解压启动：
+
+```bash
+mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
+cd mooncast && chmod +x auto-update.sh && docker compose up -d
+```
+
+**2) 数据持久化位置**：所有数据库（`mooncast.db`）、海报缓存与日志均保存在解压目录同级的 **`./data`** 文件夹中（对应容器内 `/data`）。
+
+**3) 查看初始账号密码**：
+
+```bash
+cat ./data/init_credentials.txt
+```
+
+**4) 常用环境变量修改**（编辑 `docker-compose.yml` 中的 `environment` 或 `ports` 后执行 `docker compose up -d` 生效）：
+- `MOONCAST_DATA=/data`：容器内数据目录（一般保持默认即可，通过 `volumes: ./data:/data` 映射到宿主机）
+- `MOONCAST_LISTEN=:5220`：服务监听端口（如需改对外端口，直接改 `ports: "新端口:5220"` 更简单）
+- `TZ=Asia/Shanghai`：时区设置（影响自动追更定时与日志时间）
 
 ---
 
 #### 方式二：飞牛 fnOS 原生安装包（`.fpk`）部署
+
 1. 在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应设备架构的安装包：
    - Intel / AMD x86 NAS：选择 `mooncast_<版本号>_x86.fpk`
    - ARM64 设备：选择 `mooncast_<版本号>_arm.fpk`
@@ -230,46 +237,53 @@
 ---
 
 #### 方式三：Linux 独立二进制部署（裸机 / Systemd）
-1. 在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应架构压缩包并解压：
-   ```bash
-   tar -xzf mooncast-v<版本号>-linux-amd64.tar.gz   # ARM64 请选 linux-arm64
-   chmod +x mooncast
-   ```
-2. **配置环境变量并启动**：
-   ```bash
-   export MOONCAST_DATA=/opt/mooncast/data   # 强烈建议设为绝对路径；不设则默认为当前目录 ./data
-   export MOONCAST_LISTEN=:5220              # 监听端口，默认 :5220
-   export TZ=Asia/Shanghai                   # 时区（可选）
-   ./mooncast
-   ```
-   > **环境变量一览**：
-   > | 变量名 | 默认值 | 说明 |
-   > | :--- | :--- | :--- |
-   > | `MOONCAST_DATA` | `./data` | 数据持久化根目录（存放 `mooncast.db`、海报缓存、搜索缓存、`init_credentials.txt`） |
-   > | `MOONCAST_LISTEN` | `:5220` | HTTP 服务监听地址与端口（如 `:5220` 或 `127.0.0.1:5220`） |
-   > | `MOONCAST_LOGS` | `${MOONCAST_DATA}/logs` | 日志文件目录（可单独指定） |
-   > | `MOONCAST_RESET_ADMIN_PASSWORD` | 空 | 临时设为新密码（至少 4 位）重启一次即可重置管理员密码（重置后请移除该变量） |
-   > | `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 仅在需要代理访问 TMDB 刮削时配置（也可直接在网页后台设置） |
 
-3. **后台常驻运行（Systemd 示例）**：
-   ```ini
-   # /etc/systemd/system/mooncast.service
-   [Unit]
-   Description=MoonCast Server
-   After=network.target
+**1) 下载并解压**：在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载对应架构压缩包并赋予执行权限：
 
-   [Service]
-   Type=simple
-   Environment="MOONCAST_DATA=/opt/mooncast/data"
-   Environment="MOONCAST_LISTEN=:5220"
-   Environment="TZ=Asia/Shanghai"
-   ExecStart=/opt/mooncast/mooncast
-   Restart=on-failure
+```bash
+tar -xzf mooncast-v<版本号>-linux-amd64.tar.gz   # ARM64 请选 linux-arm64
+chmod +x mooncast
+```
 
-   [Install]
-   WantedBy=multi-user.target
-   ```
-   执行 `systemctl daemon-reload && systemctl enable --now mooncast` 即可开机自启，初始密码在 `/opt/mooncast/data/init_credentials.txt` 查看。
+**2) 配置环境变量并启动**：
+
+```bash
+export MOONCAST_DATA=/opt/mooncast/data   # 强烈建议设为绝对路径；不设则默认为当前目录 ./data
+export MOONCAST_LISTEN=:5220              # 监听端口，默认 :5220
+export TZ=Asia/Shanghai                   # 时区（可选）
+./mooncast
+```
+
+**环境变量一览**：
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `MOONCAST_DATA` | `./data` | 数据持久化根目录（存放 `mooncast.db`、海报缓存、搜索缓存、`init_credentials.txt`） |
+| `MOONCAST_LISTEN` | `:5220` | HTTP 服务监听地址与端口（如 `:5220` 或 `127.0.0.1:5220`） |
+| `MOONCAST_LOGS` | `${MOONCAST_DATA}/logs` | 日志文件目录（可单独指定） |
+| `MOONCAST_RESET_ADMIN_PASSWORD` | 空 | 临时设为新密码（至少 4 位）重启一次即可重置管理员密码（重置后请移除该变量） |
+| `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 仅在需要代理访问 TMDB 刮削时配置（也可直接在网页后台设置） |
+
+**3) 后台常驻运行（Systemd 示例）**：创建 `/etc/systemd/system/mooncast.service`：
+
+```ini
+[Unit]
+Description=MoonCast Server
+After=network.target
+
+[Service]
+Type=simple
+Environment="MOONCAST_DATA=/opt/mooncast/data"
+Environment="MOONCAST_LISTEN=:5220"
+Environment="TZ=Asia/Shanghai"
+ExecStart=/opt/mooncast/mooncast
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+执行 `systemctl daemon-reload && systemctl enable --now mooncast` 即可开机自启，初始密码在 `/opt/mooncast/data/init_credentials.txt` 查看。
 
 ---
 
@@ -279,12 +293,14 @@
 3. **绑定夸克网盘（需配合 88VIP / 夸克会员）**：在设置页面完成夸克账号绑定（**PC 码**负责搜片临时转存与影库入库；**TV 码**负责 4K 原画/杜比视界直连播放，详见上方原理解析）。
 4. **开始观影与连接多端客户端**：
    - 网页端直接搜片点击即可播放或收藏追更；
-   - **连接手机（Android）/ 电视（Android TV）/ 电脑（Windows / macOS）客户端（重要）**：
-     > **⚠️ 关于客户端内置默认订阅地址的说明**：Releases 预编译客户端中可能默认内置了作者的自用/演示订阅路线，**首次连接自建服务端时，请务必先清空默认订阅地址，再填写你自己的服务器地址与端口**（如 `http://你的设备IP:5220`），否则客户端仍会尝试连接默认地址导致无法登录自己的影库。
-     - **手机端（Android）**：点击 **「我的」→「服务器路线」**，清空订阅地址，将下方的服务器地址改为你的 NAS / 服务器地址与端口；
-     - **电脑端（Windows / macOS）**：点击 **「客户端设置」→「服务器路线」**，去掉默认订阅地址，将下方的服务器地址改为你的服务端地址与端口；
-     - **电视端（Android TV）**：在服务端/线路设置中清空默认订阅并填写你的服务端地址；
-     - **注意区分内外网地址**：在家中同一局域网内请填写局域网地址（如 `http://192.168.x.x:5220`），在外远程观影请填写你自行配置的公网 IP / 域名 / 穿透地址。
+   - **手机（Android）/ 电视（Android TV）/ 电脑（Windows / macOS）** 下载对应客户端后，**务必先清空默认订阅地址，再填自己的服务器地址与端口**（见下方提醒）。
+
+> **⚠️ 重要提醒：关于客户端内置默认订阅地址（必看）**  
+> Releases 预编译客户端中可能默认内置了作者的自用/演示订阅路线。**首次连接自建服务端时，请务必先清空默认订阅地址，再填写你自己的服务器地址与端口**（如 `http://你的设备IP:5220`），否则客户端仍会尝试连接默认地址导致无法登录自己的影库：
+> - **手机端（Android）**：点击 **「我的」→「服务器路线」**，清空订阅地址，将下方的服务器地址改为你的 NAS / 服务器地址与端口；
+> - **电脑端（Windows / macOS）**：点击 **「客户端设置」→「服务器路线」**，去掉默认订阅地址，将下方的服务器地址改为你的服务端地址与端口；
+> - **电视端（Android TV）**：在服务端/线路设置中清空默认订阅并填写你的服务端地址；
+> - **注意区分内外网地址**：同一局域网 / Wi-Fi 下填写内网地址（如 `http://192.168.x.x:5220`），外网远程观影请填写你自行配置的公网 IP / 域名 / 穿透地址。
 
 ---
 
