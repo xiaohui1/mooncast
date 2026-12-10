@@ -14,7 +14,7 @@ use crate::network::{
     save_subtitle_to_temp, CachedSubtitleRec, HistoryReportRequest, MoonCastApiClient,
     OnlineSubtitleItem, PlayInfoResponse,
 };
-use crate::player::local_proxy::{LocalMultiThreadProxy, ProxyTarget};
+use crate::player::local_proxy::{LocalMultiThreadProxy, ProxyTarget, RefreshTargetFn};
 use crate::player::models::{
     PlaybackState, PlayerClosedPayload, PlayerEpisodeArg, PlayerLaunchArgs, QualityOption, TrackInfo,
 };
@@ -161,12 +161,48 @@ impl PlaybackSessionCoordinator {
 
         let snap = self.prefs.snapshot();
         let original_headers_arc = Arc::new(RwLock::new(extra_headers.clone()));
+        let (
+            direct_mpv_url,
+            proxy_target_url,
+            proxy_content_len,
+            proxy_headers,
+            chosen_quality_id,
+            chosen_is_original,
+        ) = select_preferred_stream_target(
+            &snap.default_quality,
+            stream_url,
+            resolved_len,
+            extra_headers,
+            &qualities,
+            &self.redirect_resolver,
+        )
+        .await;
+        let refresh_cb = if chosen_is_original {
+            Some(build_original_refresh_cb(
+                self.api.clone(),
+                self.redirect_resolver.clone(),
+                self.diag.clone(),
+                fid.clone(),
+                args.room_id.clone(),
+                episode_id,
+                args.server_origin.clone(),
+                args.auth_token.clone(),
+            ))
+        } else {
+            None
+        };
         let (stream_id, proxy_url) = self.local_proxy.register_stream(ProxyTarget {
-            target_url: stream_url,
-            content_length: resolved_len,
-            headers: extra_headers,
+            target_url: proxy_target_url,
+            content_length: proxy_content_len,
+            headers: proxy_headers,
             threads: snap.proxy_threads,
+            refresh_cb,
         });
+        let initial_mpv_url = if direct_mpv_url.is_empty() {
+            proxy_url
+        } else {
+            direct_mpv_url
+        };
 
         let ipc_path = MpvProcessManager::generate_ipc_path();
         let title = if episode_name.is_empty() || episode_name == args.title {
@@ -180,7 +216,7 @@ impl PlaybackSessionCoordinator {
 
         let mut proc_mgr = MpvProcessManager::spawn(&MpvLaunchOptions {
             ipc_path: ipc_path.clone(),
-            stream_url: proxy_url,
+            stream_url: initial_mpv_url,
             title,
             decoder_mode: snap.decoder_mode,
             dv_policy: snap.dv_policy,
@@ -250,7 +286,7 @@ impl PlaybackSessionCoordinator {
             volume: snap.volume,
             speed: 1.0,
             decoder_mode: decoder_label,
-            active_quality: "original".to_string(),
+            active_quality: chosen_quality_id,
             episodes: args.episodes.clone(),
             qualities,
             audio_tracks: Vec::new(),
@@ -528,12 +564,19 @@ impl PlaybackSessionCoordinator {
                 if !st.active {
                     break;
                 }
+                let is_original = st
+                    .qualities
+                    .iter()
+                    .find(|q| q.id == st.active_quality)
+                    .map(|q| q.is_original)
+                    .unwrap_or_else(|| st.active_quality.eq_ignore_ascii_case("original"));
                 let payload = serde_json::json!({
                     "title": st.title,
                     "episodeName": st.episode_name,
                     "currentIndex": st.current_index,
                     "decoderMode": st.decoder_mode,
                     "activeQuality": st.active_quality,
+                    "isOriginal": is_original,
                     "proxySpeedBps": proxy_osc.current_speed_bps(),
                     "episodes": st.episodes,
                     "qualities": st.qualities,
@@ -919,80 +962,16 @@ impl PlaybackSessionCoordinator {
         server_origin: &str,
         auth_token: Option<&str>,
     ) -> Result<(String, String, u64, HashMap<String, String>, Vec<QualityOption>, String), String> {
-        let info: PlayInfoResponse = self
-            .api
-            .get_play_info(fid, room_id, episode_id, Some(server_origin), auth_token)
-            .await?;
-
-        let mut qualities = Vec::new();
-        let orig = info
-            .original
-            .ok_or_else(|| "服务端未返回原画流信息".to_string())?;
-
-        let orig_entry_url = if !orig.stream_302_url.trim().is_empty() {
-            orig.stream_302_url.clone()
-        } else {
-            orig.direct_url.clone()
-        };
-        qualities.push(QualityOption {
-            id: "original".to_string(),
-            label: "4K 原画".to_string(),
-            url: orig_entry_url,
-            is_original: true,
-        });
-
-        for tc in &info.transcodes {
-            let url = pick_transcode_quality_url(&tc.stream_302_url, &tc.m3u8_url);
-            if url.is_empty() {
-                continue;
-            }
-            let label = if !tc.label.trim().is_empty() {
-                tc.label.clone()
-            } else if !tc.resolution.trim().is_empty() {
-                tc.resolution.clone()
-            } else {
-                "转码".to_string()
-            };
-            qualities.push(QualityOption {
-                id: tc.resolution.clone(),
-                label,
-                url,
-                is_original: false,
-            });
-        }
-
-        // Strictly prefer direct_url or stream_302_url; NEVER fall back to NAS /api/v1/stream/original
-        if !orig.direct_url.trim().is_empty() {
-            return Ok((
-                orig.direct_url,
-                orig.stream_302_url,
-                info.file_size.max(0) as u64,
-                orig.direct_headers,
-                qualities,
-                info.file_name,
-            ));
-        }
-        if !orig.stream_302_url.trim().is_empty() {
-            let resolved = self
-                .redirect_resolver
-                .resolve(&orig.stream_302_url, &orig.direct_headers)
-                .await?;
-            let len = if resolved.content_length > 0 {
-                resolved.content_length
-            } else {
-                info.file_size.max(0) as u64
-            };
-            return Ok((
-                resolved.final_url,
-                orig.stream_302_url,
-                len,
-                orig.direct_headers,
-                qualities,
-                info.file_name,
-            ));
-        }
-
-        Err("服务端未返回原画 302 直链（已禁止回退飞牛 NAS 转发）".to_string())
+        resolve_original_play_target_with(
+            &self.api,
+            &self.redirect_resolver,
+            fid,
+            room_id,
+            episode_id,
+            server_origin,
+            auth_token,
+        )
+        .await
     }
 
     pub async fn switch_episode(&self, index: usize) -> Result<(), String> {
@@ -1728,21 +1707,58 @@ async fn perform_episode_switch(
         }
     }
 
-    let threads = ctx.prefs.snapshot().proxy_threads;
+    let snap = ctx.prefs.snapshot();
+    let threads = snap.proxy_threads;
     let headers_for_orig = headers.clone();
-    let (new_stream_id, proxy_url) = ctx.local_proxy.register_stream(ProxyTarget {
-        target_url: stream_url,
-        content_length: resolved_len,
+    let (
+        direct_mpv_url,
+        proxy_target_url,
+        proxy_content_len,
+        proxy_headers,
+        chosen_quality_id,
+        chosen_is_original,
+    ) = select_preferred_stream_target(
+        &snap.default_quality,
+        stream_url,
+        resolved_len,
         headers,
+        &qualities,
+        &ctx.redirect_resolver,
+    )
+    .await;
+    let refresh_cb = if chosen_is_original && !final_fid.is_empty() {
+        Some(build_original_refresh_cb(
+            ctx.api.clone(),
+            ctx.redirect_resolver.clone(),
+            ctx.diag.clone(),
+            final_fid.clone(),
+            ctx.args.room_id.clone(),
+            ep.episode_id.or(ep.id),
+            ctx.args.server_origin.clone(),
+            ctx.args.auth_token.clone(),
+        ))
+    } else {
+        None
+    };
+    let (new_stream_id, proxy_url) = ctx.local_proxy.register_stream(ProxyTarget {
+        target_url: proxy_target_url,
+        content_length: proxy_content_len,
+        headers: proxy_headers,
         threads,
+        refresh_cb,
     });
+    let target_mpv_url = if direct_mpv_url.is_empty() {
+        proxy_url
+    } else {
+        direct_mpv_url
+    };
 
     if ctx.switch_gen.load(Ordering::Acquire) != gen {
         ctx.local_proxy.unregister_stream(&new_stream_id);
         return Ok(());
     }
 
-    if let Err(err) = ctx.ipc.load_file(&proxy_url, None).await {
+    if let Err(err) = ctx.ipc.load_file(&target_mpv_url, None).await {
         ctx.local_proxy.unregister_stream(&new_stream_id);
         return Err(err);
     }
@@ -1789,7 +1805,7 @@ async fn perform_episode_switch(
             st.file_name = file_name;
         }
         st.position_sec = 0.0;
-        st.active_quality = "original".to_string();
+        st.active_quality = chosen_quality_id.clone();
         st.qualities = qualities.clone();
         st.episodes = updated_eps.clone();
         st.speed
@@ -1807,7 +1823,8 @@ async fn perform_episode_switch(
     let sync_payload = serde_json::json!({
         "episodeName": ep.name,
         "currentIndex": index,
-        "activeQuality": "original",
+        "activeQuality": chosen_quality_id,
+        "isOriginal": chosen_is_original,
         "episodes": updated_eps,
         "qualities": qualities,
         "onlineSubs": [],
@@ -1890,6 +1907,7 @@ async fn apply_quality_switch(
                 content_length: r.content_length,
                 headers: hdrs,
                 threads: prefs.snapshot().proxy_threads,
+                refresh_cb: None,
             },
         );
         let purl = format!("http://127.0.0.1:{}/stream/{cur_sid}", local_proxy.port());
@@ -1913,6 +1931,7 @@ async fn apply_quality_switch(
                         content_length: r.content_length,
                         headers: empty_hdrs,
                         threads: prefs.snapshot().proxy_threads,
+                        refresh_cb: None,
                     },
                 );
                 let purl = format!("http://127.0.0.1:{}/stream/{cur_sid}", local_proxy.port());
@@ -1922,7 +1941,11 @@ async fn apply_quality_switch(
     }
 
     state.write().await.active_quality = quality_id.to_string();
-    let payload = serde_json::json!({ "activeQuality": quality_id }).to_string();
+    let payload = serde_json::json!({
+        "activeQuality": quality_id,
+        "isOriginal": is_orig,
+    })
+    .to_string();
     let _ = ipc.send_script_message("mc-sync", &payload).await;
     diag.info("player", &format!("quality switched to {quality_id}"));
     Ok(())
@@ -1969,6 +1992,190 @@ fn parse_track_list(val: &Value) -> (Vec<TrackInfo>, Vec<TrackInfo>) {
         }
     }
     (audio, subs)
+}
+
+async fn resolve_original_play_target_with(
+    api: &MoonCastApiClient,
+    redirect_resolver: &StreamRedirectResolver,
+    fid: &str,
+    room_id: Option<&str>,
+    episode_id: Option<i64>,
+    server_origin: &str,
+    auth_token: Option<&str>,
+) -> Result<(String, String, u64, HashMap<String, String>, Vec<QualityOption>, String), String> {
+    let info: PlayInfoResponse = api
+        .get_play_info(fid, room_id, episode_id, Some(server_origin), auth_token)
+        .await?;
+
+    let mut qualities = Vec::new();
+    let orig = info
+        .original
+        .ok_or_else(|| "服务端未返回原画流信息".to_string())?;
+
+    let orig_entry_url = if !orig.stream_302_url.trim().is_empty() {
+        orig.stream_302_url.clone()
+    } else {
+        orig.direct_url.clone()
+    };
+    qualities.push(QualityOption {
+        id: "original".to_string(),
+        label: "4K 原画".to_string(),
+        url: orig_entry_url,
+        is_original: true,
+    });
+
+    for tc in &info.transcodes {
+        let url = pick_transcode_quality_url(&tc.stream_302_url, &tc.m3u8_url);
+        if url.is_empty() {
+            continue;
+        }
+        let label = if !tc.label.trim().is_empty() {
+            tc.label.clone()
+        } else if !tc.resolution.trim().is_empty() {
+            tc.resolution.clone()
+        } else {
+            "转码".to_string()
+        };
+        qualities.push(QualityOption {
+            id: tc.resolution.clone(),
+            label,
+            url,
+            is_original: false,
+        });
+    }
+
+    // Strictly prefer direct_url or stream_302_url; NEVER fall back to NAS /api/v1/stream/original
+    if !orig.direct_url.trim().is_empty() {
+        return Ok((
+            orig.direct_url,
+            orig.stream_302_url,
+            info.file_size.max(0) as u64,
+            orig.direct_headers,
+            qualities,
+            info.file_name,
+        ));
+    }
+    if !orig.stream_302_url.trim().is_empty() {
+        let resolved = redirect_resolver
+            .resolve(&orig.stream_302_url, &orig.direct_headers)
+            .await?;
+        let len = if resolved.content_length > 0 {
+            resolved.content_length
+        } else {
+            info.file_size.max(0) as u64
+        };
+        return Ok((
+            resolved.final_url,
+            orig.stream_302_url,
+            len,
+            orig.direct_headers,
+            qualities,
+            info.file_name,
+        ));
+    }
+
+    Err("服务端未返回原画 302 直链（已禁止回退飞牛 NAS 转发）".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_original_refresh_cb(
+    api: Arc<MoonCastApiClient>,
+    redirect_resolver: Arc<StreamRedirectResolver>,
+    diag: Arc<DiagnosticLog>,
+    fid: String,
+    room_id: Option<String>,
+    episode_id: Option<i64>,
+    server_origin: String,
+    auth_token: Option<String>,
+) -> RefreshTargetFn {
+    Arc::new(move || {
+        let api = api.clone();
+        let redirect_resolver = redirect_resolver.clone();
+        let diag = diag.clone();
+        let fid = fid.clone();
+        let room_id = room_id.clone();
+        let server_origin = server_origin.clone();
+        let auth_token = auth_token.clone();
+        Box::pin(async move {
+            diag.warn(
+                "proxy",
+                &format!("upstream 401/403 -> refreshing play target for fid={fid}"),
+            );
+            let (new_url, _s302, _len, new_headers, _qualities, _fname) =
+                resolve_original_play_target_with(
+                    &api,
+                    &redirect_resolver,
+                    &fid,
+                    room_id.as_deref(),
+                    episode_id,
+                    &server_origin,
+                    auth_token.as_deref(),
+                )
+                .await?;
+            Ok((new_url, new_headers))
+        })
+    })
+}
+
+async fn select_preferred_stream_target(
+    default_quality: &str,
+    orig_stream_url: String,
+    orig_len: u64,
+    orig_headers: HashMap<String, String>,
+    qualities: &[QualityOption],
+    redirect_resolver: &StreamRedirectResolver,
+) -> (String, String, u64, HashMap<String, String>, String, bool) {
+    let dq = default_quality.trim().to_ascii_lowercase();
+    if dq == "4k" || dq == "1080p" {
+        let needle = if dq == "4k" { "4k" } else { "1080" };
+        if let Some(q) = qualities.iter().find(|q| {
+            !q.is_original
+                && !q.url.trim().is_empty()
+                && (q.id.to_ascii_lowercase().contains(needle)
+                    || q.label.to_ascii_lowercase().contains(needle))
+        }) {
+            let qurl = q.url.trim();
+            if is_hls_url(qurl) {
+                return (
+                    qurl.to_string(),
+                    orig_stream_url,
+                    orig_len,
+                    orig_headers,
+                    q.id.clone(),
+                    false,
+                );
+            }
+            let empty_hdrs = HashMap::new();
+            if let Ok(r) = redirect_resolver.resolve(qurl, &empty_hdrs).await {
+                if is_hls_url(&r.final_url) || is_hls_content_type(&r.content_type) {
+                    return (
+                        r.final_url,
+                        orig_stream_url,
+                        orig_len,
+                        orig_headers,
+                        q.id.clone(),
+                        false,
+                    );
+                }
+                return (
+                    String::new(),
+                    r.final_url,
+                    r.content_length,
+                    empty_hdrs,
+                    q.id.clone(),
+                    false,
+                );
+            }
+        }
+    }
+    (
+        String::new(),
+        orig_stream_url,
+        orig_len,
+        orig_headers,
+        "original".to_string(),
+        true,
+    )
 }
 
 #[cfg(test)]

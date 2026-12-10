@@ -1372,23 +1372,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun attachRoomHudIfNeeded() {
-        if (launchArgs.mode != "room" || launchArgs.roomId.isBlank()) return
-        val tv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setBackgroundColor(Color.parseColor("#88000000"))
-            setPadding(24, 12, 24, 12)
-            text = "房间 ${launchArgs.roomId} · $roomMemberLabel"
-        }
-        roomHudView = tv
-        val lp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = 48
-            leftMargin = 24
-        }
-        hudContainer.addView(tv, lp)
+        // 房间常驻左上角浮层已移除，避免全屏播放时遮挡画面；roomSync 同步逻辑保持不变。
     }
 
     private fun currentRoomEpisodeId(): Long {
@@ -1398,9 +1382,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun updateRoomHud(count: Int, max: Int) {
         roomMemberLabel = "$count/$max"
-        val rs = roomSync
-        val permSuffix = if (rs != null && !rs.canControl()) " · 仅房主控制" else ""
-        roomHudView?.text = "房间 ${launchArgs.roomId} · $roomMemberLabel$permSuffix"
     }
 
     private fun startRoomSync() {

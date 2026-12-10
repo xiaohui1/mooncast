@@ -38,7 +38,7 @@ export function bufferedAheadSec(v: HTMLVideoElement | null): number {
     for (let i = 0; i < v.buffered.length; i++) {
       const start = v.buffered.start(i);
       const end = v.buffered.end(i);
-      if (t >= start - 0.5 && t <= end) {
+      if (t >= start - 0.5 && t <= end + 0.25) {
         return Math.max(0, end - t);
       }
     }

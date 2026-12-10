@@ -42,6 +42,7 @@ local state = {
     episodeName = "",
     currentIndex = 0,
     activeQuality = "original",
+    isOriginal = true,
     proxySpeedBps = 0,
     episodes = {},
     qualities = {},
@@ -805,19 +806,27 @@ function render()
             pill_right_edge = div_x - S(10)
         end
 
-        -- PC Web Telemetry Pill: ● 3840×1608  4K  |  37.9 MB/s  |  缓冲 81s
+        -- PC Web Telemetry Pill: ● 3840×1608  原画质 4K  |  37.9 MB/s  |  缓冲 81s
         local vw = mp.get_property_number("video-params/w", 0) or 0
         local vh = mp.get_property_number("video-params/h", 0) or 0
-        local res_str = (vw > 0 and vh > 0) and string.format("%d×%d", vw, vh) or "4K 直链"
+        local is_orig = state.isOriginal
+        if is_orig == nil then
+            is_orig = (state.activeQuality == "original")
+        end
+        local res_str = (vw > 0 and vh > 0) and string.format("%d×%d", vw, vh) or (is_orig and "原画直链" or "302 转码")
         local res_tag = (vh >= 2000 or vw >= 3800) and "4K" or ((vh >= 1000) and "1080P" or "")
+        if res_tag == "" then
+            local aq = string.lower(tostring(state.activeQuality or ""))
+            if aq:find("4k") then res_tag = "4K"
+            elseif aq:find("1080") then res_tag = "1080P" end
+        end
+        local quality_badge = (res_tag ~= "") and ((is_orig and "原画质 " or "302 ") .. res_tag) or (is_orig and "原画质" or "302 转码")
         local spd_str = fmt_speed(state.proxySpeedBps)
         if spd_str == "" then spd_str = "测速中" end
         local cache_dur = math.floor(mp.get_property_number("demuxer-cache-duration", 0) or 0)
-        local pill_txt = res_str
-        if res_tag ~= "" then pill_txt = pill_txt .. "  " .. res_tag end
-        pill_txt = pill_txt .. "  |  " .. spd_str .. string.format("  |  缓冲 %ds", cache_dur)
+        local pill_txt = res_str .. "  " .. quality_badge .. "  |  " .. spd_str .. string.format("  |  缓冲 %ds", cache_dur)
 
-        local pill_w = S(math.min(315, math.max(210, #pill_txt * 6.8 + 32)))
+        local pill_w = S(math.min(350, math.max(220, #pill_txt * 6.8 + 32)))
         local pill_x = pill_right_edge - pill_w
         local pill_h = S(28)
         local pill_y = top_inset + math.floor((top_h - pill_h) / 2)
@@ -844,7 +853,7 @@ function render()
 
         -- Telemetry Popover Card (when telemetryOpen)
         if state.telemetryOpen then
-            local tw, th = S(268), S(168)
+            local tw, th = S(268), S(192)
             local tx = clamp(pill_x + pill_w - tw, S(14), osd_w - tw - S(14))
             local ty = top_inset + top_h + S(6)
             draw_card(ass, tx, ty, tw, th, C.CARD_BG, "14", S(12), "D6")
@@ -854,6 +863,7 @@ function render()
             local acodec = string.upper(mp.get_property("audio-codec-name", "—") or "—")
             local dropped = mp.get_property_number("frame-drop-count", 0) or 0
             local rows = {
+                { "播放源", is_orig and "原画直连" or "云端 302 转码" },
                 { "分辨率", (vw > 0) and string.format("%d × %d", vw, vh) or "—" },
                 { "加载速率", spd_str },
                 { "前向缓冲", string.format("%ds", cache_dur) },
@@ -1050,7 +1060,13 @@ mp.register_script_message("mc-sync", function(payload)
     if data.title then state.title = data.title end
     if data.episodeName then state.episodeName = data.episodeName end
     if data.currentIndex ~= nil then state.currentIndex = data.currentIndex end
-    if data.activeQuality then state.activeQuality = data.activeQuality end
+    if data.activeQuality then
+        state.activeQuality = data.activeQuality
+        if data.isOriginal == nil then
+            state.isOriginal = (data.activeQuality == "original")
+        end
+    end
+    if data.isOriginal ~= nil then state.isOriginal = data.isOriginal and true or false end
     if data.proxySpeedBps ~= nil then state.proxySpeedBps = data.proxySpeedBps end
     if type(data.episodes) == "table" then state.episodes = data.episodes end
     if type(data.qualities) == "table" then state.qualities = data.qualities end

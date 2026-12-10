@@ -19,17 +19,44 @@ const FIRST_CHUNK_BYTES: u64 = 256 * 1024;
 const STEADY_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const SLICE_RETRIES: usize = 3;
 
-#[derive(Debug, Clone)]
+pub type RefreshTargetFn = Arc<
+    dyn Fn() -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<(String, HashMap<String, String>), String>>
+                    + Send,
+            >,
+        > + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
 pub struct ProxyTarget {
     pub target_url: String,
     pub content_length: u64,
     pub headers: HashMap<String, String>,
     pub threads: usize,
+    pub refresh_cb: Option<RefreshTargetFn>,
+}
+
+impl std::fmt::Debug for ProxyTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyTarget")
+            .field("target_url", &self.target_url)
+            .field("content_length", &self.content_length)
+            .field("threads", &self.threads)
+            .field("has_refresh_cb", &self.refresh_cb.is_some())
+            .finish()
+    }
+}
+
+struct StreamEntry {
+    target: std::sync::RwLock<ProxyTarget>,
+    refresh_lock: tokio::sync::Mutex<()>,
 }
 
 pub struct LocalMultiThreadProxy {
     listener_addr: SocketAddr,
-    sessions: Arc<DashMap<String, ProxyTarget>>,
+    sessions: Arc<DashMap<String, Arc<StreamEntry>>>,
     http_client: Client,
     speed_bps: Arc<AtomicU64>,
     diag: Arc<DiagnosticLog>,
@@ -102,12 +129,30 @@ impl LocalMultiThreadProxy {
     pub fn register_stream(&self, target: ProxyTarget) -> (String, String) {
         let id = Uuid::new_v4().simple().to_string();
         let url = format!("http://{}/stream/{id}", self.listener_addr);
-        self.sessions.insert(id.clone(), target);
+        self.sessions.insert(
+            id.clone(),
+            Arc::new(StreamEntry {
+                target: std::sync::RwLock::new(target),
+                refresh_lock: tokio::sync::Mutex::new(()),
+            }),
+        );
         (id, url)
     }
 
     pub fn update_stream(&self, stream_id: &str, target: ProxyTarget) {
-        self.sessions.insert(stream_id.to_string(), target);
+        if let Some(entry) = self.sessions.get(stream_id) {
+            if let Ok(mut guard) = entry.target.write() {
+                *guard = target;
+            }
+        } else {
+            self.sessions.insert(
+                stream_id.to_string(),
+                Arc::new(StreamEntry {
+                    target: std::sync::RwLock::new(target),
+                    refresh_lock: tokio::sync::Mutex::new(()),
+                }),
+            );
+        }
     }
 
     pub fn unregister_stream(&self, stream_id: &str) {
@@ -163,18 +208,24 @@ impl LocalMultiThreadProxy {
             .next()
             .unwrap_or("");
 
-        let Some(mut target) = self.sessions.get(stream_id).map(|e| e.clone()) else {
+        let Some(entry) = self.sessions.get(stream_id).map(|e| e.clone()) else {
             let _ = writer
                 .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .await;
             return Ok(());
         };
 
+        let mut target = entry
+            .target
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|p| p.into_inner().clone());
+
         if target.content_length == 0 {
             if let Some(probed) = self.probe_total_size(&target).await {
                 target.content_length = probed;
-                if let Some(mut entry) = self.sessions.get_mut(stream_id) {
-                    entry.content_length = probed;
+                if let Ok(mut guard) = entry.target.write() {
+                    guard.content_length = probed;
                 }
             }
         }
@@ -203,7 +254,7 @@ impl LocalMultiThreadProxy {
             return Ok(());
         }
 
-        self.stream_range_concurrent(&target, from, to_incl, &mut writer)
+        self.stream_range_concurrent(&entry, target.threads, from, to_incl, &mut writer)
             .await
     }
 
@@ -230,13 +281,14 @@ impl LocalMultiThreadProxy {
 
     async fn stream_range_concurrent(
         &self,
-        target: &ProxyTarget,
+        entry: &Arc<StreamEntry>,
+        threads: usize,
         from: u64,
         to_incl: u64,
         writer: &mut tokio::net::tcp::OwnedWriteHalf,
     ) -> Result<(), String> {
         let slices = plan_slices(from, to_incl);
-        let concurrency = target.threads.clamp(4, 16);
+        let concurrency = threads.clamp(4, 16);
         let max_prefetch_window = (concurrency + 4).clamp(8, 24);
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let (tx, mut rx) = tokio::sync::mpsc::channel::<(usize, Result<Bytes, String>)>(max_prefetch_window);
@@ -252,7 +304,7 @@ impl LocalMultiThreadProxy {
                           slice: (u64, u64),
                           sem: Arc<Semaphore>,
                           client: Client,
-                          target: ProxyTarget,
+                          entry: Arc<StreamEntry>,
                           tx: tokio::sync::mpsc::Sender<(usize, Result<Bytes, String>)>| {
             tokio::spawn(async move {
                 let _permit = match sem.acquire_owned().await {
@@ -262,7 +314,7 @@ impl LocalMultiThreadProxy {
                         return;
                     }
                 };
-                let res = fetch_slice_with_retry(&client, &target, slice.0, slice.1).await;
+                let res = fetch_slice_with_retry(&client, &entry, slice.0, slice.1).await;
                 let _ = tx.send((idx, res)).await;
             })
         };
@@ -273,7 +325,7 @@ impl LocalMultiThreadProxy {
                 slices[submit_idx],
                 semaphore.clone(),
                 self.http_client.clone(),
-                target.clone(),
+                entry.clone(),
                 tx.clone(),
             );
             in_flight.insert(submit_idx, handle);
@@ -304,7 +356,7 @@ impl LocalMultiThreadProxy {
                         slices[submit_idx],
                         semaphore.clone(),
                         self.http_client.clone(),
-                        target.clone(),
+                        entry.clone(),
                         tx.clone(),
                     );
                     in_flight.insert(submit_idx, handle);
@@ -339,13 +391,18 @@ impl LocalMultiThreadProxy {
 
 async fn fetch_slice_with_retry(
     client: &Client,
-    target: &ProxyTarget,
+    entry: &Arc<StreamEntry>,
     start: u64,
     end_incl: u64,
 ) -> Result<Bytes, String> {
     let mut backoff_ms = 120u64;
     let mut last_err = String::from("slice fetch failed");
     for _attempt in 0..SLICE_RETRIES {
+        let target = entry
+            .target
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|p| p.into_inner().clone());
         let mut req = client
             .get(&target.target_url)
             .header("Range", format!("bytes={start}-{end_incl}"));
@@ -369,7 +426,27 @@ async fn fetch_slice_with_retry(
                 Err(e) => last_err = e.to_string(),
             },
             Ok(resp) => {
-                last_err = format!("upstream HTTP {}", resp.status().as_u16());
+                let code = resp.status().as_u16();
+                last_err = format!("upstream HTTP {code}");
+                if (code == 401 || code == 403) && target.refresh_cb.is_some() {
+                    if let Some(cb) = target.refresh_cb.as_ref() {
+                        let _guard = entry.refresh_lock.lock().await;
+                        let current_url = entry
+                            .target
+                            .read()
+                            .map(|g| g.target_url.clone())
+                            .unwrap_or_default();
+                        if current_url == target.target_url {
+                            if let Ok((new_url, new_headers)) = cb().await {
+                                if let Ok(mut guard) = entry.target.write() {
+                                    guard.target_url = new_url;
+                                    guard.headers = new_headers;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
             }
             Err(e) => {
                 last_err = e.to_string();
@@ -494,6 +571,7 @@ mod tests {
             content_length: payload.len() as u64,
             headers: HashMap::new(),
             threads: 12,
+            refresh_cb: None,
         });
 
         let client = Client::new();

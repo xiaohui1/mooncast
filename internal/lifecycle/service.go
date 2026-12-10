@@ -849,21 +849,39 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		return nil, err
 	}
 
-	topItems, err := s.quark.ListFiles(ctx, sess.QuarkTmpDirFID)
-	if err != nil {
-		return nil, err
+	if existingSelf, _ := s.db.GetUserMediaItemByQuarkDir(ctx, userID, targetDirFID); existingSelf != nil && existingSelf.EpisodeCount > 0 {
+		_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
+		s.permanentDeleteAsync([]string{sess.QuarkTmpDirFID}, "重复收藏复用后清理临时预览")
+		return &CollectResult{MediaItem: existingSelf}, nil
 	}
-	var moveIDs []string
-	for _, it := range topItems {
-		moveIDs = append(moveIDs, it.ID)
-	}
-	if len(moveIDs) > 0 {
-		if err := s.quark.MoveFiles(ctx, moveIDs, targetDirFID, sess.QuarkTmpDirFID); err != nil {
-			return nil, err
+
+	// 若夸克目标目录已有其他用户转存过的完整视频文件，则直接复用（网盘只存一份），跳过重复移动/转存。
+	reusedExistingCloud := false
+	if existingFiles, _ := s.collectSavedFiles(ctx, targetDirFID, 0); len(existingFiles) > 0 {
+		for _, ef := range existingFiles {
+			if ef.IsVideo {
+				reusedExistingCloud = true
+				break
+			}
 		}
 	}
 
-	if strings.TrimSpace(sess.ShareURL) != "" {
+	if !reusedExistingCloud {
+		topItems, err := s.quark.ListFiles(ctx, sess.QuarkTmpDirFID)
+		if err != nil {
+			return nil, err
+		}
+		var moveIDs []string
+		for _, it := range topItems {
+			moveIDs = append(moveIDs, it.ID)
+		}
+		if len(moveIDs) > 0 {
+			if err := s.quark.MoveFiles(ctx, moveIDs, targetDirFID, sess.QuarkTmpDirFID); err != nil {
+				return nil, err
+			}
+		}
+
+		if strings.TrimSpace(sess.ShareURL) != "" {
 		if _, pwdID, stoken, items, ierr := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd); ierr == nil {
 			existingNames := map[string]bool{}
 			for _, f := range sess.Files {
@@ -914,6 +932,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 				_, _ = s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, extras)
 			}
 		}
+	}
 	}
 
 	_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
@@ -1264,13 +1283,28 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		return nil, err
 	}
 
-	if _, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, chosen); err != nil {
-		return nil, err
+	if existingSelf, _ := s.db.GetUserMediaItemByQuarkDir(ctx, userID, targetDirFID); existingSelf != nil && existingSelf.EpisodeCount > 0 {
+		return &CollectResult{MediaItem: existingSelf}, nil
 	}
 
+	reusedExistingCloud := false
 	savedAfter, err := s.collectSavedFiles(ctx, targetDirFID, 0)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		for _, ef := range savedAfter {
+			if ef.IsVideo {
+				reusedExistingCloud = true
+				break
+			}
+		}
+	}
+	if !reusedExistingCloud {
+		if _, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, chosen); err != nil {
+			return nil, err
+		}
+		savedAfter, err = s.collectSavedFiles(ctx, targetDirFID, 0)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	item := &database.MediaItem{
