@@ -69,7 +69,7 @@ import {
   type SubtitleStylePrefs,
 } from './SubtitleToolsPanel';
 import { MacButton, MacSegmented } from './MacControls';
-import { isNativePlayerAvailable, openNativePlayer } from '../utils/nativeBridge';
+import { isNativePlayerAvailable, openNativePlayer, subscribeNativeCallbacks } from '../utils/nativeBridge';
 
 interface RoomViewProps {
   roomId: string;
@@ -137,7 +137,16 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const [confirmDissolve, setConfirmDissolve] = useState(false);
   const [dissolving, setDissolving] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [nativePlayerActive, setNativePlayerActive] = useState(false);
   const [syncTip, setSyncTip] = useState('');
+
+  useEffect(() => {
+    return subscribeNativeCallbacks({
+      onPlayerClosed: () => {
+        setNativePlayerActive(false);
+      },
+    });
+  }, []);
   const [driftText, setDriftText] = useState('已同步');
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -411,7 +420,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
     computeExpectedPos,
   } = useRoomSync({
     roomId,
-    enabled: Boolean(snapshot && !fatalError),
+    enabled: Boolean(snapshot && !fatalError && !nativePlayerActive),
     onStateSync: handleStateSync,
     onDissolved: handleDissolved,
     onErrorMsg: (m) => onNotify(m, 'error'),
@@ -1247,7 +1256,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
       episodeId: ep.id,
       id: ep.id,
     }));
-    openNativePlayer({
+    const launched = openNativePlayer({
       mode: 'room',
       title: snapshot.media.title,
       fid,
@@ -1265,6 +1274,14 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
       subtitles: cloudSubs.map((s) => ({ fid: s.fid, fileName: s.file_name, url: s.url })),
       serverOrigin: window.location.origin,
     });
+    if (launched) {
+      try {
+        videoRef.current?.pause();
+      } catch {}
+      setIsPlaying(false);
+      setAutoplayBlocked(false);
+      setNativePlayerActive(true);
+    }
   }, [snapshot, playData, roomState, currentEpIdx, cloudSubs, roomId, role, allowMemberControl, user.id, onNotify]);
 
   const [drawerEpPage, setDrawerEpPage] = useState(0);
@@ -1477,7 +1494,28 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               </div>
             )}
 
-            {autoplayBlocked && (
+            {nativePlayerActive && (
+              <div
+                {...playerUiStopProps}
+                className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/80 px-4 text-center"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Monitor className="w-9 h-9 text-[#3B82F6]" />
+                <div className="text-sm font-semibold text-white">正在原生硬解播放器中同步观看</div>
+                <div className="text-xs text-white/65 max-w-sm">
+                  已自动让出当前网页房间连接，防止同账号互踢；关闭原生播放器后将自动恢复同步。
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNativePlayerActive(false)}
+                  className="mt-1 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer"
+                >
+                  恢复网页同步
+                </button>
+              </div>
+            )}
+
+            {autoplayBlocked && !nativePlayerActive && (
               <div
                 {...playerUiStopProps}
                 className="absolute inset-0 z-30 flex items-center justify-center bg-black/65"
@@ -1486,8 +1524,34 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                 <button
                   type="button"
                   onClick={() => {
+                    const v = videoRef.current;
+                    if (!v) return;
                     const st = latestRoomStateRef.current;
-                    if (st) applyRemotePlayback(st, computeExpectedPosRef.current(st), false);
+                    if (st) {
+                      const expected = computeExpectedPosRef.current(st);
+                      try {
+                        if (v.readyState >= 1 && Math.abs(expected - v.currentTime) >= 0.35) {
+                          v.currentTime = Math.max(0, expected);
+                        }
+                      } catch {}
+                    }
+                    v.play()
+                      .then(() => {
+                        setAutoplayBlocked(false);
+                        setIsPlaying(true);
+                      })
+                      .catch((err: unknown) => {
+                        const name = err instanceof Error ? err.name : '';
+                        if (name !== 'NotAllowedError') {
+                          setAutoplayBlocked(false);
+                          onNotify(
+                            isNativePlayerAvailable()
+                              ? '网页端暂无法解码此 4K 流，请切换 1080P 画质或点右上角「原生硬解播放」'
+                              : '当前浏览器无法解码该 4K 视频流，请尝试左下角切换 1080P/720P 画质',
+                            'error'
+                          );
+                        }
+                      });
                   }}
                   className="px-5 py-3 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 shadow-2xl cursor-pointer"
                 >
