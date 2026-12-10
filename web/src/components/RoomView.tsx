@@ -136,6 +136,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
   const [dissolving, setDissolving] = useState(false);
+  const hasNativePlayer = isNativePlayerAvailable();
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [nativePlayerActive, setNativePlayerActive] = useState(false);
   const [syncTip, setSyncTip] = useState('');
@@ -549,8 +550,9 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
     format: activeStream?.format,
   };
 
-  // Attach HLS / MP4 stream to <video>
+  // Attach HLS / MP4 stream to <video> (web browser only; native shell uses hardware player directly)
   useEffect(() => {
+    if (hasNativePlayer) return;
     const v = videoRef.current;
     if (!v || !activeStreamUrl) return;
     if (hlsRef.current) {
@@ -1426,9 +1428,103 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
         </header>
         )}
 
-        {/* Body: Left Video Stage + Right Unified Sidebar */}
+        {/* Body: Left Video Stage (or Native Room Console) + Right Unified Sidebar */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* Left Stage */}
+          {hasNativePlayer ? (
+            <div className="relative w-full min-w-0 flex-none lg:flex-1 px-4 py-6 sm:p-8 flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-white overflow-hidden">
+              {snapshot.media.poster_path && (
+                <img
+                  src={snapshot.media.poster_path}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover opacity-20 blur-2xl scale-110 pointer-events-none"
+                />
+              )}
+              <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-white/10 backdrop-blur-2xl shadow-2xl p-5 sm:p-7 flex flex-col items-center text-center gap-4">
+                {snapshot.media.poster_path ? (
+                  <img
+                    src={snapshot.media.poster_path}
+                    alt={snapshot.media.title}
+                    className="w-24 h-36 sm:w-28 sm:h-40 rounded-2xl object-cover shadow-xl border border-white/15"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-2xl bg-[#2563EB]/25 text-[#60A5FA] flex items-center justify-center">
+                    <Monitor className="w-9 h-9" />
+                  </div>
+                )}
+
+                <div className="space-y-1.5 min-w-0 w-full">
+                  <div className="text-lg sm:text-xl font-bold tracking-tight truncate">
+                    {snapshot.media.title}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-white/75">
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 font-medium">
+                      {roomState?.episode_name || '准备就绪'}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          nativePlayerActive
+                            ? 'bg-blue-400'
+                            : connected
+                            ? 'bg-emerald-400'
+                            : 'bg-amber-400 animate-pulse'
+                        }`}
+                      />
+                      {nativePlayerActive
+                        ? '硬解播放器同步中'
+                        : connected
+                        ? `已同步${rttMs !== null ? ` · ${rttMs}ms` : ''}`
+                        : '正在连接同步...'}
+                    </span>
+                  </div>
+                </div>
+
+                {!canControl && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/35 text-[11px] text-amber-200">
+                    <Lock className="w-3 h-3" /> 房主已锁定进度控制
+                  </div>
+                )}
+
+                {nativePlayerActive ? (
+                  <div className="w-full space-y-2.5 pt-1">
+                    <div className="text-xs text-white/70 leading-relaxed">
+                      已自动让出当前网页连接，防止同账号互踢；关闭原生播放器窗口后将自动恢复同步。
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNativePlayerActive(false)}
+                      className="w-full py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer transition-colors"
+                    >
+                      恢复房间连接
+                    </button>
+                  </div>
+                ) : (
+                  <div className="w-full space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={loadingStream || !playData}
+                      onClick={launchNativeRoomPlayer}
+                      className="w-full py-3 px-5 rounded-2xl bg-gradient-to-b from-[#3B82F6] to-[#2563EB] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-blue-500/30 flex items-center justify-center gap-2 cursor-pointer transition-all"
+                    >
+                      {loadingStream ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" /> 正在准备 4K 播放流...
+                        </>
+                      ) : (
+                        <>
+                          <Monitor className="w-4 h-4" /> 进入原生硬解同步播放
+                        </>
+                      )}
+                    </button>
+                    <div className="text-[11px] text-white/55">
+                      客户端使用原生硬解内核直连播放，并实时同步进度、暂停与切集
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+          /* Left Stage (Web Browser Video Player) */
           <div
             ref={stageRef}
             onMouseMove={wakeCursorOnly}
@@ -2710,6 +2806,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               )}
             </AnimatePresence>
           </div>
+          )}
 
           {/* Right Unified Sidebar (选集 / 成员 / 控台) */}
           {sidebarOpen && !isImmersiveLandscape && (
