@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 遥控键盘字母键：深底浅字，获焦整键翻白 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#F0F2F7" />
+            <corners android:radius="@dimen/tv_search_key_radius" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#2B3140" />
+            <corners android:radius="@dimen/tv_search_key_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_key" />
+            <corners android:radius="@dimen/tv_search_key_radius" />
+        </shape>
+    </item>
+</selector>

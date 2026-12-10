@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 分段项「键盘」：未选中时完全透明，只留文字，跟设计稿一致 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_white" />
+            <corners android:radius="@dimen/tv_search_segment_radius" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_segment_on" />
+            <corners android:radius="@dimen/tv_search_segment_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="@dimen/tv_search_segment_radius" />
+        </shape>
+    </item>
+</selector>

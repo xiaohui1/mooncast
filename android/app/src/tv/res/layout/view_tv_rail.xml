@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顶部导航（仿 MarcoMovie TV）：左侧品牌标识 + 居中悬浮胶囊 dock，透明叠在 Hero 大图上 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tv_rail"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="top"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:paddingStart="@dimen/tv_content_padding_start"
+    android:paddingTop="@dimen/tv_topbar_padding_v"
+    android:paddingEnd="@dimen/tv_content_padding_end"
+    android:paddingBottom="@dimen/tv_topbar_padding_v">
+
+    <TextView
+        android:id="@+id/tv_rail_logo"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|center_vertical"
+        android:shadowColor="#66000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="6"
+        android:text="MoonCast"
+        android:textColor="@color/tv_white"
+        android:textSize="@dimen/tv_topbar_logo_size"
+        android:textStyle="bold" />
+
+    <!-- 导航区：透明叠在整屏大图上（选中项用白描边胶囊，获焦项用实心白胶囊） -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:clipChildren="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <!-- 发现 -->
+        <LinearLayout
+            android:id="@+id/rail_home"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/tv_topbar_item_height"
+            android:background="@drawable/bg_tv_rail_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/tv_topbar_item_padding_h"
+            android:paddingEnd="@dimen/tv_topbar_item_padding_h">
+
+            <ImageView
+                android:duplicateParentState="true"
+                android:layout_width="@dimen/tv_topbar_icon_size"
+                android:layout_height="@dimen/tv_topbar_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_tv_home"
+                android:tint="@color/tv_rail_item_tint" />
+
+            <TextView
+                android:duplicateParentState="true"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/tv_topbar_icon_gap"
+                android:text="@string/tv_tab_home"
+                android:textColor="@color/tv_rail_item_tint"
+                android:textSize="@dimen/tv_topbar_text_size" />
+        </LinearLayout>
+
+        <!-- 影库 -->
+        <LinearLayout
+            android:id="@+id/rail_library"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/tv_topbar_item_height"
+            android:layout_marginStart="@dimen/tv_topbar_item_gap"
+            android:background="@drawable/bg_tv_rail_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/tv_topbar_item_padding_h"
+            android:paddingEnd="@dimen/tv_topbar_item_padding_h">
+
+            <ImageView
+                android:duplicateParentState="true"
+                android:layout_width="@dimen/tv_topbar_icon_size"
+                android:layout_height="@dimen/tv_topbar_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_tv_library"
+                android:tint="@color/tv_rail_item_tint" />
+
+            <TextView
+                android:duplicateParentState="true"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/tv_topbar_icon_gap"
+                android:text="@string/tv_tab_library"
+                android:textColor="@color/tv_rail_item_tint"
+                android:textSize="@dimen/tv_topbar_text_size" />
+        </LinearLayout>
+
+        <!-- 搜索 -->
+        <LinearLayout
+            android:id="@+id/rail_search"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/tv_topbar_item_height"
+            android:layout_marginStart="@dimen/tv_topbar_item_gap"
+            android:background="@drawable/bg_tv_rail_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/tv_topbar_item_padding_h"
+            android:paddingEnd="@dimen/tv_topbar_item_padding_h">
+
+            <ImageView
+                android:duplicateParentState="true"
+                android:layout_width="@dimen/tv_topbar_icon_size"
+                android:layout_height="@dimen/tv_topbar_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_tv_search"
+                android:tint="@color/tv_rail_item_tint" />
+
+            <TextView
+                android:duplicateParentState="true"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/tv_topbar_icon_gap"
+                android:text="@string/tv_tab_search"
+                android:textColor="@color/tv_rail_item_tint"
+                android:textSize="@dimen/tv_topbar_text_size" />
+        </LinearLayout>
+
+        <!-- 设置 -->
+        <LinearLayout
+            android:id="@+id/rail_settings"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/tv_topbar_item_height"
+            android:layout_marginStart="@dimen/tv_topbar_item_gap"
+            android:background="@drawable/bg_tv_rail_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/tv_topbar_item_padding_h"
+            android:paddingEnd="@dimen/tv_topbar_item_padding_h">
+
+            <ImageView
+                android:duplicateParentState="true"
+                android:layout_width="@dimen/tv_topbar_icon_size"
+                android:layout_height="@dimen/tv_topbar_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_tv_settings"
+                android:tint="@color/tv_rail_item_tint" />
+
+            <TextView
+                android:duplicateParentState="true"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/tv_topbar_icon_gap"
+                android:text="@string/tv_tab_settings"
+                android:textColor="@color/tv_rail_item_tint"
+                android:textSize="@dimen/tv_topbar_text_size" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

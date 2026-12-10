@@ -4,6 +4,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.mooncast.app.R
 import com.mooncast.app.api.SearchItem
@@ -13,17 +15,19 @@ class TvSearchAdapter(
     private val onClick: (SearchItem) -> Unit,
     /** 结果卡片按「上」时该跳回哪个控件（热门/历史胶囊行） */
     private val focusUpIdProvider: () -> Int = { View.NO_ID }
-) : RecyclerView.Adapter<TvSearchAdapter.Holder>() {
+) : ListAdapter<SearchItem, TvSearchAdapter.Holder>(Diff) {
 
-    private val items = mutableListOf<SearchItem>()
+    private object Diff : DiffUtil.ItemCallback<SearchItem>() {
+        override fun areItemsTheSame(oldItem: SearchItem, newItem: SearchItem): Boolean =
+            oldItem.url == newItem.url && oldItem.password == newItem.password
 
-    fun submit(list: List<SearchItem>) {
-        items.clear()
-        items.addAll(list)
-        notifyDataSetChanged()
+        override fun areContentsTheSame(oldItem: SearchItem, newItem: SearchItem): Boolean =
+            oldItem == newItem
     }
 
-    override fun getItemCount(): Int = items.size
+    fun submit(list: List<SearchItem>) {
+        submitList(list)
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_search, parent, false)
@@ -36,14 +40,17 @@ class TvSearchAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = items[position]
+        val item = getItem(position)
         holder.title.text = item.title
         holder.meta.text = buildString {
             append(if (item.verified) "已验活" else "片源")
             if (item.source.isNotBlank()) append(" · ${item.source}")
             if (item.tags.isNotEmpty()) append(" · ${item.tags.joinToString("/")}")
         }
-        holder.itemView.setOnClickListener { onClick(item) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+        }
         holder.itemView.nextFocusUpId = focusUpIdProvider()
     }
 

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页一个分区：标题 + 右侧提示 + 可左右横滑的海报行（MarcoMovie 的「近期热剧 / 热门电影」） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end">
+
+        <TextView
+            android:id="@+id/row_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/tv_text"
+            android:textSize="@dimen/tv_home_row_title_size"
+            android:textStyle="bold"
+            tools:text="热播剧集" />
+
+        <TextView
+            android:id="@+id/row_hint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/tv_medium_gap"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/tv_home_section_hint"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="@dimen/tv_home_row_hint_size" />
+    </LinearLayout>
+
+    <!-- 横滑行：内容裁剪交给 ClipFrameLayout（网格自己开 clipToPadding 会被 Leanback 判成不溢出而滚不动） -->
+    <com.mooncast.app.tv.widget.ClipFrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/tv_home_row_height"
+        android:layout_marginTop="@dimen/tv_home_row_grid_gap"
+        android:paddingStart="@dimen/tv_content_padding_start">
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/row_grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:focusable="true" />
+    </com.mooncast.app.tv.widget.ClipFrameLayout>
+</LinearLayout>

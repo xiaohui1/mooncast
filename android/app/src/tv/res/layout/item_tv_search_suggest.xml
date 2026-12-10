@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 搜索联想条目：整行可获焦，确认即用片名搜索 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/tv_search_suggest_item_height"
+    android:background="@drawable/bg_tv_suggest_item"
+    android:clickable="true"
+    android:focusable="true"
+    android:focusableInTouchMode="false"
+    android:gravity="center_vertical"
+    android:paddingStart="@dimen/tv_search_suggest_padding_h"
+    android:paddingEnd="@dimen/tv_search_suggest_padding_h">
+
+    <ImageView
+        android:layout_width="@dimen/tv_search_suggest_icon_size"
+        android:layout_height="@dimen/tv_search_suggest_icon_size"
+        android:contentDescription="@null"
+        android:duplicateParentState="true"
+        android:src="@drawable/ic_tv_search"
+        android:tint="@color/tv_suggest_icon" />
+
+    <TextView
+        android:id="@+id/suggest_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/tv_medium_gap"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:singleLine="true"
+        android:textColor="@color/tv_suggest_text"
+        android:textSize="@dimen/tv_search_suggest_text_size"
+        tools:text="两京十五日" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:duplicateParentState="true"
+        android:text="@string/tv_search_action"
+        android:textColor="@color/tv_suggest_meta"
+        android:textSize="@dimen/tv_search_hint_size" />
+</LinearLayout>

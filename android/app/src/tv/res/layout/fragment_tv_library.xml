@@ -4,22 +4,53 @@
     android:layout_height="match_parent"
     android:clipChildren="false"
     android:clipToPadding="false"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:paddingTop="@dimen/tv_content_padding_top">
+
+    <!-- 页面标题：Marco 风的左对齐大标题 + 说明 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="bottom"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tv_page_library_title"
+            android:textColor="@color/tv_text"
+            android:textSize="@dimen/tv_page_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/tv_medium_gap"
+            android:layout_marginBottom="@dimen/tv_card_inner_gap"
+            android:text="@string/tv_page_library_sub"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="@dimen/tv_hero_big_meta_size" />
+    </LinearLayout>
 
     <!-- 类型筛选胶囊：选中态由 bg_tv_chip 的 state_selected 高亮 -->
     <LinearLayout
         android:id="@+id/library_filters"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/tv_medium_gap"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end">
 
         <Button
             android:id="@+id/filter_all"
             style="@style/Tv.Chip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="@dimen/tv_card_spacing"
             android:nextFocusDown="@id/library_grid"
             android:nextFocusLeft="@id/filter_tv"
             android:nextFocusRight="@id/filter_movie"
@@ -30,7 +61,7 @@
             style="@style/Tv.Chip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="@dimen/tv_card_spacing"
             android:nextFocusDown="@id/library_grid"
             android:nextFocusLeft="@id/filter_all"
             android:nextFocusRight="@id/filter_tv"
@@ -51,23 +82,24 @@
         android:id="@+id/library_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="@dimen/tv_medium_gap"
         android:focusable="true"
+        android:paddingStart="@dimen/tv_content_padding_start"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="14sp"
+        android:textSize="@dimen/tv_status_text_size"
         android:visibility="gone" />
 
     <androidx.leanback.widget.VerticalGridView
         android:id="@+id/library_grid"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="@dimen/tv_page_padding_bottom"
         android:layout_weight="1"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:focusable="true"
         android:nextFocusUp="@id/filter_all"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="16dp" />
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end"
+        android:paddingBottom="@dimen/tv_page_padding_bottom" />
 </LinearLayout>

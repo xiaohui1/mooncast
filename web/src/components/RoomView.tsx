@@ -832,15 +832,34 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
     }
   };
 
+  const isPseudoLocalOrigin =
+    window.location.hostname === 'tauri.localhost' ||
+    window.location.protocol === 'tauri:' ||
+    window.location.protocol === 'file:';
+
   const handleCopyShare = async () => {
     const shareUrl = `${window.location.origin}/#/room/${roomId}`;
-    const ok = await copyToClipboard(shareUrl);
+    const copyText = isPseudoLocalOrigin ? roomId : shareUrl;
+    const ok = await copyToClipboard(copyText);
     if (ok) {
       setCopiedLink(true);
-      onNotify('已复制房间分享链接，好友登录后自动跳入房间');
+      onNotify(
+        isPseudoLocalOrigin
+          ? `已复制房间号 ${roomId}，好友在客户端点「加入一起看」输入即可`
+          : `已复制房间链接（房间号 ${roomId}），好友登录后自动跳入`
+      );
       window.setTimeout(() => setCopiedLink(false), 2000);
     } else {
-      window.prompt('当前浏览器限制自动复制，请手动复制房间链接：', shareUrl);
+      window.prompt('请手动复制房间号或链接：', copyText);
+    }
+  };
+
+  const handleCopyRoomId = async () => {
+    const ok = await copyToClipboard(roomId);
+    if (ok) {
+      onNotify(`已复制房间号：${roomId}`);
+    } else {
+      window.prompt('请手动复制房间号：', roomId);
     }
   };
 
@@ -1235,6 +1254,10 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
       mediaKey: `lib:${snapshot.media.id}`,
       mediaId: snapshot.media.id,
       roomId,
+      episodeId: roomState?.episode_id || eps[idx]?.id,
+      isHost: role === 'host',
+      allowMemberControl,
+      currentUserId: user.id,
       posterPath: snapshot.media.poster_path,
       resumeSec: roomState?.position_sec || 0,
       currentIndex: idx,
@@ -1242,7 +1265,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
       subtitles: cloudSubs.map((s) => ({ fid: s.fid, fileName: s.file_name, url: s.url })),
       serverOrigin: window.location.origin,
     });
-  }, [snapshot, playData, roomState, currentEpIdx, cloudSubs, roomId, onNotify]);
+  }, [snapshot, playData, roomState, currentEpIdx, cloudSubs, roomId, role, allowMemberControl, user.id, onNotify]);
 
   const [drawerEpPage, setDrawerEpPage] = useState(0);
   const roomEpisodes = useMemo(() => snapshot?.episodes || [], [snapshot?.episodes]);
@@ -1328,9 +1351,13 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               {members.length || snapshot.member_count} / {maxMembers}
             </MacButton>
 
+            <MacButton size="sm" onClick={handleCopyRoomId} title="点击复制房间号">
+              房号 {roomId}
+            </MacButton>
+
             <MacButton size="sm" variant="primary" onClick={handleCopyShare}>
               {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedLink ? '已复制链接' : '分享链接'}
+              {copiedLink ? '已复制' : isPseudoLocalOrigin ? '复制房号' : '分享链接'}
             </MacButton>
 
             {isNativePlayerAvailable() && playData && (

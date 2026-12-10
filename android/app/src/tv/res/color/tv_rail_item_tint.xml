@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图标与文字着色：获焦为深墨字（近白底），常态/选中为白 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="#0E1219" />
+    <item android:state_selected="true" android:color="#FFFFFFFF" />
+    <item android:color="#D9FFFFFF" />
+</selector>

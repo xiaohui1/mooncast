@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 联想候选胶囊：默认比卡片略亮，获焦翻白 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_white" />
+            <corners android:radius="@dimen/tv_search_candidate_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_pill" />
+            <corners android:radius="@dimen/tv_search_candidate_radius" />
+        </shape>
+    </item>
+</selector>

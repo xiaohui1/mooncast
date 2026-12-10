@@ -14,6 +14,8 @@ import com.mooncast.app.R
 import com.mooncast.app.api.CloudSubtitle
 import com.mooncast.app.api.MediaItem
 import com.mooncast.app.tv.adapter.TvEpisodeAdapter
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** 大屏详情：海报、评分简介、播放/续播、选集网格。播放走 MoonCastPlayerActivity。 */
@@ -41,6 +43,7 @@ class TvDetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
+        fadeInContent()
         applyTvInsets(findViewById(R.id.detail_root))
 
         poster = findViewById(R.id.detail_poster)
@@ -59,9 +62,9 @@ class TvDetailActivity : AppCompatActivity() {
 
         TvFocus.setupLeanbackGridFit(
             episodeGrid,
-            itemWidthPx = (170 * resources.displayMetrics.density).toInt(),
-            spacingPx = (16 * resources.displayMetrics.density).toInt(),
-            maxColumns = EPISODE_COLUMNS
+            itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_detail_episode_width),
+            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_page_padding_bottom),
+            maxColumns = resources.getInteger(R.integer.tv_episode_columns)
         )
         episodeGrid.adapter = episodeAdapter
 
@@ -75,16 +78,28 @@ class TvDetailActivity : AppCompatActivity() {
         playBtn.requestFocus()
     }
 
+    /** 重试或重复进入时，只认最后一次加载结果。 */
+    private var loadGeneration = 0
+
     private fun load(id: Long) {
+        val generation = ++loadGeneration
         showStatus("正在加载详情…")
         lifecycleScope.launch {
             runCatching {
-                val full = services.api.getLibraryItem(id)
-                val subs = runCatching { services.api.getLibrarySubtitles(id) }.getOrNull().orEmpty()
-                val hist = runCatching { services.api.listHistory() }.getOrNull().orEmpty()
-                    .firstOrNull { it.mediaKey == "lib:$id" || it.mediaKey == "library:$id" }
-                Triple(full, subs, hist)
+                coroutineScope {
+                    // 详情 / 字幕 / 观看记录互不依赖，并发拉取
+                    val detailDeferred = async { services.api.getLibraryItem(id) }
+                    val subsDeferred = async {
+                        runCatching { services.api.getLibrarySubtitles(id) }.getOrNull().orEmpty()
+                    }
+                    val histDeferred = async {
+                        runCatching { services.api.listHistory() }.getOrNull().orEmpty()
+                            .firstOrNull { it.mediaKey == "lib:$id" || it.mediaKey == "library:$id" }
+                    }
+                    Triple(detailDeferred.await(), subsDeferred.await(), histDeferred.await())
+                }
             }.onSuccess { (full, subs, hist) ->
+                if (generation != loadGeneration) return@onSuccess
                 item = full
                 subtitles = subs
                 if (hist != null) {
@@ -95,6 +110,7 @@ class TvDetailActivity : AppCompatActivity() {
                 bind(full)
                 hideStatus()
             }.onFailure { err ->
+                if (generation != loadGeneration) return@onFailure
                 showStatus(err.message ?: getString(R.string.tv_retry))
                 status.setOnClickListener { load(id) }
                 status.requestFocus()
@@ -151,7 +167,6 @@ class TvDetailActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_ID = "media_id"
-        private const val EPISODE_COLUMNS = 5
 
         fun start(context: Context, mediaId: Long) {
             context.startActivity(

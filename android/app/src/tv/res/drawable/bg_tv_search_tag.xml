@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态条里的查询词小标签 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/tv_search_tag" />
+    <corners android:radius="@dimen/tv_search_tag_radius" />
+</shape>

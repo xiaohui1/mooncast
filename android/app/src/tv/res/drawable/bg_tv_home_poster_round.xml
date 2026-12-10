@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页分区横滑卡片封面圆角（比网格大卡略小，和参考图的小卡一致） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/tv_placeholder" />
+    <corners android:radius="@dimen/tv_home_poster_radius" />
+</shape>

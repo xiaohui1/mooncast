@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 搜索页整页底：左上微微泛蓝，右下压深，避免大片纯黑 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="@color/tv_search_bg_deep"
+                android:startColor="#101623"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

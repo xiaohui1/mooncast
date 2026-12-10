@@ -28,9 +28,17 @@ object WindowInsetsApplier {
         controller.isAppearanceLightStatusBars = lightBars
         controller.isAppearanceLightNavigationBars = lightBars
 
+        // 根布局在 XML 里通常已经有设计留白，inset 只能叠加，不能把原 padding 覆盖掉，
+        // 否则全屏设备（inset=0）上页面会直接贴到屏幕边缘。
+        val base = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            view.setPadding(
+                base[0] + bars.left,
+                base[1] + bars.top,
+                base[2] + bars.right,
+                base[3] + bars.bottom
+            )
             insets
         }
         ViewCompat.requestApplyInsets(root)

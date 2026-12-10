@@ -72,17 +72,19 @@ internal fun pickShareVideos(
 
 /** 搜片结果：preview/prepare 后秒进播放器，并把整套目录（分享里的所有视频）带过去。 */
 internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, item: SearchItem) {
+    // 先取目录判断剧集/电影，避免把多集剧集按 movie 建会话。
+    val inspected = runCatching { api.inspectShare(item.url, item.password, timeoutSeconds = 60L) }
+        .getOrNull().orEmpty()
+    val initialVideos = pickShareVideos(inspected)
     val prepared = api.preparePreview(
         shareUrl = item.url,
         sharePwd = item.password,
         titleHint = item.title,
-        mediaType = "movie"
+        mediaType = if (initialVideos.size > 1) "tv" else "movie",
+        timeoutSeconds = 90L
     )
     // 不靠播放器事后补目录：先取分享里的文件列表，起播就带着选集，HUD「选集」能直接展开
-    val videos = pickShareVideos(
-        runCatching { api.inspectShare(item.url, item.password) }.getOrNull().orEmpty(),
-        prepared.fileName
-    )
+    val videos = pickShareVideos(inspected, prepared.fileName)
     var currentIndex = 0
     var episodes: List<PlayerEpisodeArg> = emptyList()
     if (videos.size > 1) {
@@ -136,10 +138,12 @@ internal suspend fun playSearchFile(
         shareUrl = item.url,
         sharePwd = item.password,
         titleHint = item.title,
-        mediaType = "movie",
-        fileIds = listOf(chosen.fid)
+        mediaType = if (videos.size > 1) "tv" else "movie",
+        fileIds = listOf(chosen.fid),
+        timeoutSeconds = 90L
     )
-    val idx = videos.indexOfFirst { it.fileName == chosen.fileName }.coerceAtLeast(0)
+    // 同名文件可能是不同清晰度，必须按分享 FID 定位当前项，不能只按文件名。
+    val idx = videos.indexOfFirst { it.fid == chosen.fid }.coerceAtLeast(0)
     val episodes = videos.mapIndexed { index, sf ->
         PlayerEpisodeArg(
             fid = if (index == idx) prepared.primaryFid else "",

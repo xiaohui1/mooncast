@@ -3437,7 +3437,13 @@ func (h *Handler) resolveRoomPlay(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "episode_not_found", "剧集不存在")
 		return
 	}
-	res, err := h.play.ResolvePlayWithHint(r.Context(), ep.QuarkFID, "web", r.UserAgent(), ep.FileName, ep.FileSize)
+	clientType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("client")))
+	switch clientType {
+	case "apk", "desktop", "web":
+	default:
+		clientType = "web"
+	}
+	res, err := h.play.ResolvePlayWithHint(r.Context(), ep.QuarkFID, clientType, r.UserAgent(), ep.FileName, ep.FileSize)
 	if err != nil {
 		writeAppErr(w, err)
 		return

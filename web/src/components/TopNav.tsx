@@ -15,6 +15,7 @@ import {
   Settings,
   KeyRound,
   ChevronDown,
+  Users,
 } from 'lucide-react';
 import type { NavTab, UserMe } from '../types';
 
@@ -29,6 +30,7 @@ interface TopNavProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   onOpenChangePassword?: () => void;
+  onOpenJoinRoom?: () => void;
   onNativeSettings?: () => void;
   onNativeCheckUpdate?: () => void;
 }
@@ -61,6 +63,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenAuth,
   onLogout,
   onOpenChangePassword,
+  onOpenJoinRoom,
   onNativeSettings,
   onNativeCheckUpdate,
 }) => {
@@ -202,6 +205,18 @@ export const TopNav: React.FC<TopNavProps> = ({
             </kbd>
           </form>
 
+          {user.authenticated && onOpenJoinRoom && (
+            <button
+              type="button"
+              onClick={onOpenJoinRoom}
+              title="输入房间号或粘贴分享链接加入一起看"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
+            >
+              <Users className="w-3.5 h-3.5" />
+              加入房间
+            </button>
+          )}
+
           {nativeShell && (
             <button
               type="button"
@@ -222,6 +237,18 @@ export const TopNav: React.FC<TopNavProps> = ({
             {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#2563EB]" />}
           </button>
 
+          {user.authenticated && onOpenJoinRoom && (
+            <button
+              type="button"
+              onClick={onOpenJoinRoom}
+              title="输入房间号或粘贴分享链接加入一起看"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
+            >
+              <Users className="w-3.5 h-3.5" />
+              加入房间
+            </button>
+          )}
+
           {nativeShell && (
             <button
               type="button"
@@ -230,6 +257,18 @@ export const TopNav: React.FC<TopNavProps> = ({
               className="hidden sm:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
             >
               客户端设置
+            </button>
+          )}
+
+          {user.authenticated && onOpenJoinRoom && (
+            <button
+              type="button"
+              onClick={onOpenJoinRoom}
+              title="输入房间号或粘贴分享链接加入一起看"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
+            >
+              <Users className="w-3.5 h-3.5" />
+              加入房间
             </button>
           )}
 
@@ -290,6 +329,20 @@ export const TopNav: React.FC<TopNavProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {onOpenJoinRoom && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onOpenJoinRoom();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left"
+                    >
+                      <Users className="w-4 h-4 text-[#2563EB]" />
+                      加入一起看房间
+                    </button>
+                  )}
 
                   <button
                     type="button"

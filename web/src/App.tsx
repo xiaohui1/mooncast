@@ -42,6 +42,16 @@ function parseRoomIdFromHash(): string | null {
   return m ? m[1] : null;
 }
 
+function extractRoomIdFromInput(raw: string): string {
+  const s = raw.trim();
+  if (!s) return '';
+  const m = s.match(/#\/room\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  const m2 = s.match(/\/room\/([a-zA-Z0-9_-]+)/);
+  if (m2) return m2[1];
+  return s.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
 function parseTvPairCodeFromUrl(): string | null {
   try {
     const searchParams = new URLSearchParams(window.location.search);
@@ -200,6 +210,9 @@ export function App() {
   };
   const [dark, setDark] = useState(() => localStorage.getItem('mooncast.theme') === 'dark');
   const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [joinRoomOpen, setJoinRoomOpen] = useState(false);
+  const [joinRoomInput, setJoinRoomInput] = useState('');
+  const [joiningRoom, setJoiningRoom] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<WatchHistoryItem | null>(null);
   const [switchRecs, setSwitchRecs] = useState<SearchItem[]>([]);
   const [loadingRecs, setLoadingRecs] = useState(false);
@@ -554,6 +567,10 @@ export function App() {
           onQuickSearch={triggerSearchFromNavOrHome}
           onOpenAuth={() => openAuthModal()}
           onOpenChangePassword={() => setChangePwdOpen(true)}
+          onOpenJoinRoom={() => {
+            setJoinRoomInput('');
+            setJoinRoomOpen(true);
+          }}
           onLogout={handleLogout}
           nativeShell={nativeShell}
           onNativeSettings={() => openNativeServerSettings()}
@@ -1115,6 +1132,95 @@ export function App() {
           onClose={() => setChangePwdOpen(false)}
           onNotify={notify}
         />
+
+        <AnimatePresence>
+          {joinRoomOpen && user.authenticated && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => !joiningRoom && setJoinRoomOpen(false)}
+            >
+              <motion.form
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const rid = extractRoomIdFromInput(joinRoomInput);
+                  if (!rid) {
+                    notify('请输入有效的房间号或分享链接', 'error');
+                    return;
+                  }
+                  setJoiningRoom(true);
+                  try {
+                    const snap = await api.getRoom(rid);
+                    if (snap.is_full) {
+                      notify('该房间人数已满（最多 5 人）', 'error');
+                      return;
+                    }
+                    setJoinRoomOpen(false);
+                    setJoinRoomInput('');
+                    enterRoom(rid);
+                  } catch (err: unknown) {
+                    notify(err instanceof Error ? err.message : '未找到该一起看房间或已解散', 'error');
+                  } finally {
+                    setJoiningRoom(false);
+                  }
+                }}
+                className="w-full max-w-md rounded-3xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-2xl bg-[#2563EB]/15 text-[#2563EB] flex items-center justify-center">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-[15px] font-bold">加入一起看房间</h3>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">支持输入房间号，或粘贴好友发来的房间链接</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !joiningRoom && setJoinRoomOpen(false)}
+                    className="w-8 h-8 rounded-full subtle-chip flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  autoFocus
+                  value={joinRoomInput}
+                  onChange={(e) => setJoinRoomInput(e.target.value)}
+                  placeholder="输入房间号或粘贴 #/room/xxx 链接..."
+                  className="w-full px-3.5 py-2.5 rounded-2xl subtle-chip text-[13px] outline-none focus:ring-2 focus:ring-[#2563EB]/40"
+                />
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => !joiningRoom && setJoinRoomOpen(false)}
+                    className="px-4 py-2 rounded-full subtle-chip subtle-chip-hover text-[13px] font-medium cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={joiningRoom}
+                    className="px-4 py-2 rounded-full bg-gradient-to-b from-[#3B82F6] to-[#2563EB] text-white text-[13px] font-medium shadow-sm shadow-blue-500/25 hover:brightness-105 disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {joiningRoom && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    立即加入
+                  </button>
+                </div>
+              </motion.form>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

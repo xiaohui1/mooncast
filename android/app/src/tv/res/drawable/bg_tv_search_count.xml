@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 右侧「全源搜索 · 35 项 · 搜索中」计数胶囊 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#1B1F28" />
+    <corners android:radius="100dp" />
+</shape>

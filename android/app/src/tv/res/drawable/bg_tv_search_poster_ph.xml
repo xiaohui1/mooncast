@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 无海报时的占位：深蓝渐变，上面压片名首字 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:centerColor="#1B2436"
+        android:endColor="#101520"
+        android:startColor="#232E45" />
+    <corners android:radius="@dimen/tv_search_poster_radius" />
+</shape>

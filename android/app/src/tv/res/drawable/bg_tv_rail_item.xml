@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 导航项：选中蓝底 / 获焦亮底+白边 / 其余透明 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:drawable="@drawable/bg_tv_rail_item_focus" />
+    <item android:state_selected="true" android:drawable="@drawable/bg_tv_rail_item_active" />
+    <item android:drawable="@android:color/transparent" />
+</selector>

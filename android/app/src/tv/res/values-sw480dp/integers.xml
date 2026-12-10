@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="tv_episode_columns">4</integer>
+    <integer name="tv_library_columns">4</integer>
+    <integer name="tv_home_columns">5</integer>
+</resources>

@@ -12,9 +12,9 @@
     android:clipToPadding="false"
     android:fillViewport="true"
     android:paddingStart="@dimen/tv_page_padding"
-    android:paddingTop="24dp"
+    android:paddingTop="@dimen/tv_detail_info_padding"
     android:paddingEnd="@dimen/tv_page_padding"
-    android:paddingBottom="24dp">
+    android:paddingBottom="@dimen/tv_detail_info_padding">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -29,89 +29,89 @@
             android:layout_weight="1"
             android:background="@drawable/bg_tv_card"
             android:orientation="vertical"
-            android:padding="24dp">
+            android:padding="@dimen/tv_detail_info_padding">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tv_login_title"
                 android:textColor="@color/tv_text"
-                android:textSize="20sp"
+                android:textSize="@dimen/tv_search_dir_title_size"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pairing_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:minHeight="20dp"
+                android:layout_marginTop="@dimen/tv_section_margin_top"
+                android:minHeight="@dimen/tv_pairing_status_min_height"
                 android:textColor="@color/tv_accent"
-                android:textSize="14sp"
+                android:textSize="@dimen/tv_status_text_size"
                 tools:text="正在连接…" />
 
             <TextView
                 style="@style/Tv.FieldLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_medium_gap"
                 android:text="@string/tv_login_server_label" />
 
             <EditText
                 android:id="@+id/pairing_server_input"
                 style="@style/Tv.LoginField"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="@dimen/tv_field_height"
                 android:hint="@string/tv_login_server_hint"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
                 android:nextFocusDown="@+id/pairing_username_input"
                 android:nextFocusUp="@id/pairing_login"
-                android:textSize="16sp" />
+                android:textSize="@dimen/tv_field_text_size" />
 
             <TextView
                 style="@style/Tv.FieldLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="@dimen/tv_small_gap"
                 android:text="@string/tv_login_username_label" />
 
             <EditText
                 android:id="@+id/pairing_username_input"
                 style="@style/Tv.LoginField"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="@dimen/tv_field_height"
                 android:hint="@string/tv_login_username_hint"
                 android:importantForAutofill="no"
                 android:inputType="textPersonName"
                 android:nextFocusDown="@+id/pairing_password_input"
                 android:nextFocusUp="@id/pairing_server_input"
-                android:textSize="16sp" />
+                android:textSize="@dimen/tv_field_text_size" />
 
             <TextView
                 style="@style/Tv.FieldLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="@dimen/tv_small_gap"
                 android:text="@string/tv_login_password_label" />
 
             <EditText
                 android:id="@+id/pairing_password_input"
                 style="@style/Tv.LoginField"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="@dimen/tv_field_height"
                 android:hint="@string/tv_login_password_hint"
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
                 android:nextFocusDown="@+id/pairing_login"
                 android:nextFocusUp="@id/pairing_username_input"
-                android:textSize="16sp" />
+                android:textSize="@dimen/tv_field_text_size" />
 
             <Button
                 android:id="@+id/pairing_login"
                 style="@style/Tv.PrimaryButton"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="16dp"
+                android:layout_height="@dimen/tv_field_height"
+                android:layout_marginTop="@dimen/tv_connecting_margin_top"
                 android:nextFocusDown="@id/pairing_toggle_lan"
                 android:nextFocusRight="@+id/pairing_toggle_lan"
                 android:nextFocusUp="@id/pairing_password_input"
@@ -122,18 +122,18 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="20dp"
+            android:layout_marginStart="@dimen/tv_chip_padding_h"
             android:layout_weight="1"
             android:background="@drawable/bg_tv_card"
             android:orientation="vertical"
-            android:padding="24dp">
+            android:padding="@dimen/tv_detail_info_padding">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tv_lan_push"
                 android:textColor="@color/tv_text"
-                android:textSize="20sp"
+                android:textSize="@dimen/tv_search_dir_title_size"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -144,11 +144,11 @@
                 android:orientation="vertical">
 
                 <FrameLayout
-                    android:layout_width="188dp"
-                    android:layout_height="188dp"
-                    android:layout_marginTop="14dp"
+                    android:layout_width="@dimen/tv_pairing_qr_size"
+                    android:layout_height="@dimen/tv_pairing_qr_size"
+                    android:layout_marginTop="@dimen/tv_medium_gap"
                     android:background="@drawable/bg_tv_qr_frame"
-                    android:padding="10dp">
+                    android:padding="@dimen/tv_card_padding">
 
                     <ImageView
                         android:id="@+id/pairing_lan_image"
@@ -162,31 +162,31 @@
                     android:id="@+id/pairing_lan_url"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="@dimen/tv_small_gap"
                     android:gravity="center"
                     android:textColor="@color/tv_accent"
-                    android:textSize="13sp"
+                    android:textSize="@dimen/tv_search_hint_size"
                     tools:text="http://192.168.1.8:37211/" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="@dimen/tv_card_inner_gap"
                     android:gravity="center"
                     android:text="@string/tv_pairing_lan_hint"
                     android:textColor="@color/tv_text_hint"
-                    android:textSize="12sp" />
+                    android:textSize="@dimen/tv_card_meta_size" />
             </LinearLayout>
 
             <Button
                 android:id="@+id/pairing_toggle_lan"
                 style="@style/Tv.SecondaryButton"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:layout_marginTop="14dp"
+                android:layout_height="@dimen/tv_pairing_button_height"
+                android:layout_marginTop="@dimen/tv_medium_gap"
                 android:nextFocusUp="@id/pairing_login"
                 android:text="@string/tv_login_refresh_qr"
-                android:textSize="14sp" />
+                android:textSize="@dimen/tv_status_text_size" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

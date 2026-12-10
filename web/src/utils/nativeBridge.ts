@@ -33,6 +33,10 @@ export interface NativePlayerPayload {
   mediaId?: number;
   sessionId?: string;
   roomId?: string;
+  episodeId?: number;
+  isHost?: boolean;
+  allowMemberControl?: boolean;
+  currentUserId?: number;
   posterPath?: string;
   resumeSec?: number;
   currentIndex: number;

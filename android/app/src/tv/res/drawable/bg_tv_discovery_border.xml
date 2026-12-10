@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 整卡描边：透明填充，避免盖住内部模糊背景 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+    <corners android:radius="@dimen/tv_hero_panel_radius" />
+    <stroke
+        android:width="1dp"
+        android:color="#33FFFFFF" />
+</shape>

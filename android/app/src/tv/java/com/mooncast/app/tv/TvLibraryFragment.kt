@@ -27,6 +27,7 @@ class TvLibraryFragment : Fragment() {
 
     private var filterType = "all"
     private var lastLoadedType: String? = null
+    private var reloadGeneration = 0
 
     private val adapter = TvPosterAdapter { card ->
         val media = card.payload as? MediaItem ?: return@TvPosterAdapter
@@ -53,8 +54,10 @@ class TvLibraryFragment : Fragment() {
         TvFocus.setupLeanbackGridFit(
             grid,
             itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_poster_width),
-            spacingPx = (14 * resources.displayMetrics.density).toInt(),
-            maxColumns = POSTER_COLUMNS
+            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
+            maxColumns = resources.getInteger(R.integer.tv_library_columns),
+            // 卡片不再放大，裁剪到网格内即可，避免滚动时盖住上方的筛选栏
+            clipOverflow = true
         )
         grid.adapter = adapter
         highlightFilter()
@@ -63,11 +66,15 @@ class TvLibraryFragment : Fragment() {
     fun reload(force: Boolean = false) {
         if (!isAdded) return
         if (!force && lastLoadedType == filterType && adapter.itemCount > 0) return
+        val generation = ++reloadGeneration
+        val requestedType = filterType
         showStatus("正在加载影库…")
         viewLifecycleOwner.lifecycleScope.launch {
-            runCatching { host.services.api.listLibrary(type = filterType) }
+            runCatching { host.services.api.listLibrary(type = requestedType) }
                 .onSuccess { list ->
-                    lastLoadedType = filterType
+                    // 快速切换筛选时，丢弃先发出但后返回的旧请求
+                    if (!isAdded || generation != reloadGeneration) return@onSuccess
+                    lastLoadedType = requestedType
                     adapter.submit(list.map { it.toPoster() })
                     if (list.isEmpty()) {
                         showStatus(getString(R.string.tv_library_empty))
@@ -76,6 +83,7 @@ class TvLibraryFragment : Fragment() {
                     }
                 }
                 .onFailure { err ->
+                    if (!isAdded || generation != reloadGeneration) return@onFailure
                     adapter.submit(emptyList())
                     showStatus(err.message ?: getString(R.string.tv_retry))
                     status.setOnClickListener { reload(force = true) }
@@ -110,15 +118,11 @@ class TvLibraryFragment : Fragment() {
         id = id.toString(),
         title = title,
         imageUrl = posterPath,
-        subtitle = listOfNotNull(
-            year.takeIf { it.isNotBlank() },
-            if (episodeCount > 1) "${episodeCount} 集" else null
-        ).joinToString(" · "),
+        subtitle = year.takeIf { it.isNotBlank() }.orEmpty(),
         rating = rating,
+        // 集数移到封面右上角角标，和首页豆瓣卡保持一致
+        badge = if (episodeCount > 1) "全 $episodeCount 集" else "",
         payload = this
     )
 
-    companion object {
-        private const val POSTER_COLUMNS = 6
-    }
 }

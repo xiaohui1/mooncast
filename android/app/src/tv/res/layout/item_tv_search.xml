@@ -5,15 +5,15 @@
     android:layout_height="wrap_content"
     android:layout_marginBottom="@dimen/tv_row_gap"
     android:focusable="true"
-    android:focusableInTouchMode="true">
+    android:focusableInTouchMode="false">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_tv_card"
-        android:minHeight="88dp"
+        android:minHeight="@dimen/tv_search_result_min_height"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="@dimen/tv_search_result_padding">
 
         <TextView
             android:id="@+id/search_title"
@@ -22,7 +22,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="@color/tv_text"
-            android:textSize="18sp"
+            android:textSize="@dimen/tv_search_result_title_size"
             android:textStyle="bold"
             tools:text="影片标题 4K" />
 
@@ -30,11 +30,11 @@
             android:id="@+id/search_meta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/tv_section_margin_top"
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="13sp"
+            android:textSize="@dimen/tv_search_hint_size"
             tools:text="已验活 · 夸克 · 4K" />
     </LinearLayout>
 </com.mooncast.app.tv.widget.TvFocusCard>

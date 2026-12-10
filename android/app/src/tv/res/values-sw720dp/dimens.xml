@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 中等大屏（约 720dp 高）：由基准尺寸按档位缩放，保持遥控器焦点与信息密度一致 -->
+    <dimen name="tv_page_padding">24.6dp</dimen>
+    <dimen name="tv_tab_gap">10.6dp</dimen>
+    <dimen name="tv_section_gap">28.2dp</dimen>
+    <dimen name="tv_row_gap">17.6dp</dimen>
+    <dimen name="tv_poster_width">161.9dp</dimen>
+    <dimen name="tv_poster_height">242.9dp</dimen>
+    <dimen name="tv_continue_width">253.4dp</dimen>
+    <dimen name="tv_continue_height">130.2dp</dimen>
+    <dimen name="tv_continue_row_height">73.9dp</dimen>
+    <dimen name="tv_continue_thumb_height">56.3dp</dimen>
+    <dimen name="tv_card_radius">12.3dp</dimen>
+    <dimen name="tv_card_radius_large">15.8dp</dimen>
+    <dimen name="tv_focus_stroke">2.6dp</dimen>
+    <dimen name="tv_grid_gap">17.6dp</dimen>
+    <dimen name="tv_qr_size">211.2dp</dimen>
+    <dimen name="tv_dock_height">56.3dp</dimen>
+    <dimen name="tv_dock_padding">8.8dp</dimen>
+    <dimen name="tv_dock_item_padding_h">24.6dp</dimen>
+    <dimen name="tv_dock_margin_top">14.1dp</dimen>
+    <dimen name="tv_hero_height">49.3dp</dimen>
+    <dimen name="tv_home_poster_row_height">186.6dp</dimen>
+    <dimen name="tv_home_poster_width">180.4dp</dimen>
+    <dimen name="tv_home_poster_height">270.1dp</dimen>
+    <dimen name="tv_section_title_height">28.2dp</dimen>
+    <dimen name="tv_hero_title_size">22.8sp</dimen>
+    <dimen name="tv_hero_meta_size">11.4sp</dimen>
+    <dimen name="tv_section_title_size">15.2sp</dimen>
+    <dimen name="tv_login_card_width">492.8dp</dimen>
+    <dimen name="tv_field_height">51dp</dimen>
+    <dimen name="tv_setting_row_min">66.9dp</dimen>
+    <dimen name="tv_connecting_text_size">17.1sp</dimen>
+    <dimen name="tv_page_padding_top">14.1dp</dimen>
+    <dimen name="tv_page_padding_bottom">10.6dp</dimen>
+    <dimen name="tv_fragment_margin_top">17.6dp</dimen>
+    <dimen name="tv_brand_margin_end">24.6dp</dimen>
+    <dimen name="tv_brand_padding_start">10.6dp</dimen>
+    <dimen name="tv_brand_text_size">20.9sp</dimen>
+    <dimen name="tv_section_margin_top">7dp</dimen>
+    <dimen name="tv_status_text_size">13.3sp</dimen>
+    <dimen name="tv_small_gap">8.8dp</dimen>
+    <dimen name="tv_medium_gap">12.3dp</dimen>
+    <dimen name="tv_card_inner_gap">3.5dp</dimen>
+    <dimen name="tv_card_spacing">10.6dp</dimen>
+    <dimen name="tv_card_padding">8.8dp</dimen>
+    <dimen name="tv_card_title_size">14.2sp</dimen>
+    <dimen name="tv_card_meta_size">11.4sp</dimen>
+    <dimen name="tv_home_card_title_size">12.3sp</dimen>
+    <dimen name="tv_home_card_meta_size">10.4sp</dimen>
+    <dimen name="tv_progress_size">42.2dp</dimen>
+    <dimen name="tv_detail_top_padding">24.6dp</dimen>
+    <dimen name="tv_detail_bottom_padding">17.6dp</dimen>
+    <dimen name="tv_detail_hero_width">193.6dp</dimen>
+    <dimen name="tv_detail_hero_height">290.4dp</dimen>
+    <dimen name="tv_detail_info_margin_start">28.2dp</dimen>
+    <dimen name="tv_detail_info_padding">21.1dp</dimen>
+    <dimen name="tv_detail_overview_size">14.2sp</dimen>
+    <dimen name="tv_detail_episode_width">149.6dp</dimen>
+    <dimen name="tv_detail_episode_min_height">70.4dp</dimen>
+    <dimen name="tv_detail_episode_padding">12.3dp</dimen>
+    <dimen name="tv_detail_episode_title_size">14.2sp</dimen>
+    <dimen name="tv_detail_episode_file_size">10.4sp</dimen>
+    <dimen name="tv_search_top_padding">24.6dp</dimen>
+    <dimen name="tv_search_input_text_size">15.2sp</dimen>
+    <dimen name="tv_chip_height">54.6dp</dimen>
+    <dimen name="tv_chip_padding_h">26.4dp</dimen>
+    <dimen name="tv_search_hint_size">12.3sp</dimen>
+    <dimen name="tv_search_result_min_height">77.4dp</dimen>
+    <dimen name="tv_search_result_padding">15.8dp</dimen>
+    <dimen name="tv_search_dir_margin">52.8dp</dimen>
+    <dimen name="tv_search_dir_padding">22.9dp</dimen>
+    <dimen name="tv_search_dir_height">457.6dp</dimen>
+    <dimen name="tv_search_dir_title_size">19sp</dimen>
+    <dimen name="tv_search_keyboard_row_height">38.7dp</dimen>
+    <dimen name="tv_search_keyboard_row_gap">7dp</dimen>
+    <dimen name="tv_continue_thumb_width">100.3dp</dimen>
+    <dimen name="tv_progress_height">3.5dp</dimen>
+    <dimen name="tv_tab_text_size">15.2sp</dimen>
+    <dimen name="tv_tab_min_width">105.6dp</dimen>
+    <dimen name="tv_action_text_size">14.2sp</dimen>
+    <dimen name="tv_action_min_height">42.2dp</dimen>
+    <dimen name="tv_chip_text_size">16.2sp</dimen>
+    <dimen name="tv_chip_min_height">35.2dp</dimen>
+    <dimen name="tv_dock_tab_text_size">16.1sp</dimen>
+    <dimen name="tv_primary_text_size">16.1sp</dimen>
+    <dimen name="tv_primary_min_height">47.5dp</dimen>
+    <dimen name="tv_primary_min_width">158.4dp</dimen>
+    <dimen name="tv_secondary_text_size">15.2sp</dimen>
+    <dimen name="tv_secondary_min_width">140.8dp</dimen>
+    <dimen name="tv_setting_text_size">15.2sp</dimen>
+    <dimen name="tv_field_text_size">15.2sp</dimen>
+    <dimen name="tv_field_label_size">13.3sp</dimen>
+    <dimen name="tv_pairing_status_min_height">17.6dp</dimen>
+    <dimen name="tv_pairing_qr_size">165.4dp</dimen>
+    <dimen name="tv_pairing_button_height">40.5dp</dimen>
+
+    <!-- 首页三段式：豆瓣热门发现大卡 + 分类 chips -->
+    <dimen name="tv_hero_card_height">167.2dp</dimen>
+    <dimen name="tv_hero_card_padding">14.1dp</dimen>
+    <dimen name="tv_hero_poster_width">116.1dp</dimen>
+    <dimen name="tv_hero_info_margin">17.6dp</dimen>
+    <dimen name="tv_category_row_height">59.8dp</dimen>
+
+    <!-- Dock 胶囊 logo 与内边距 -->
+    <dimen name="tv_dock_logo_size">38.7dp</dimen>
+    <dimen name="tv_dock_pill_padding">3.5dp</dimen>
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+    <dimen name="tv_search_poster_letter_size">27.1sp</dimen>
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+
+    <!-- Marco 风格导航栏 / Hero / 角标（按档位缩放） -->
+    <dimen name="tv_rail_width">79.2dp</dimen>
+    <dimen name="tv_rail_margin_start">17.6dp</dimen>
+    <dimen name="tv_rail_padding">7dp</dimen>
+    <dimen name="tv_rail_item_height">68.6dp</dimen>
+    <dimen name="tv_rail_item_radius">17.6dp</dimen>
+    <dimen name="tv_rail_icon_size">26.4dp</dimen>
+    <dimen name="tv_rail_text_size">12.3sp</dimen>
+    <dimen name="tv_rail_gap">5.3dp</dimen>
+    <dimen name="tv_content_padding_start">35.2dp</dimen>
+    <dimen name="tv_content_padding_end">35.2dp</dimen>
+    <dimen name="tv_content_padding_top">84.5dp</dimen>
+    <dimen name="tv_topbar_padding_v">12.3dp</dimen>
+    <dimen name="tv_topbar_item_height">42.2dp</dimen>
+    <dimen name="tv_topbar_item_padding_h">15.8dp</dimen>
+    <dimen name="tv_topbar_item_gap">5.3dp</dimen>
+    <dimen name="tv_topbar_icon_size">19.4dp</dimen>
+    <dimen name="tv_topbar_icon_gap">7dp</dimen>
+    <dimen name="tv_topbar_logo_size">19.4dp</dimen>
+    <dimen name="tv_topbar_text_size">14.1dp</dimen>
+    <dimen name="tv_hero_big_title_size">40.5sp</dimen>
+    <dimen name="tv_hero_big_meta_size">14.1sp</dimen>
+    <dimen name="tv_hero_banner_padding">17.6dp</dimen>
+    <dimen name="tv_hero_side_poster_width">150.5dp</dimen>
+    <dimen name="tv_hero_side_poster_height">225.3dp</dimen>
+    <dimen name="tv_hero_banner_height">265.7dp</dimen>
+    <dimen name="tv_hero_panel_margin_top">0dp</dimen>
+    <dimen name="tv_hero_panel_height">362.5dp</dimen>
+    <dimen name="tv_hero_panel_padding">35.2dp</dimen>
+    <dimen name="tv_hero_panel_padding_bottom">12.3dp</dimen>
+    <dimen name="tv_hero_panel_radius">21.1dp</dimen>
+    <dimen name="tv_hero_indicator_bottom">26.4dp</dimen>
+    <dimen name="tv_hero_indicator_dot_size">6.2dp</dimen>
+    <dimen name="tv_hero_indicator_dot_active_width">21.1dp</dimen>
+    <dimen name="tv_hero_indicator_gap">6.2dp</dimen>
+    <dimen name="tv_home_hero_height">404.8dp</dimen>
+    <dimen name="tv_home_hero_padding_bottom">45.8dp</dimen>
+    <dimen name="tv_home_hero_label_size">15sp</dimen>
+    <dimen name="tv_home_hero_cast_size">15.8sp</dimen>
+    <dimen name="tv_home_hero_hint_size">14.1sp</dimen>
+    <dimen name="tv_home_year_pill_height">29dp</dimen>
+    <dimen name="tv_home_year_pill_padding_h">9.7dp</dimen>
+    <dimen name="tv_home_year_text_size">14.1sp</dimen>
+    <dimen name="tv_home_rating_pill_height">33.4dp</dimen>
+    <dimen name="tv_home_rating_text_size">15sp</dimen>
+    <dimen name="tv_home_row_title_size">24.6sp</dimen>
+    <dimen name="tv_home_row_hint_size">13.2sp</dimen>
+    <dimen name="tv_home_row_grid_gap">8.8dp</dimen>
+    <dimen name="tv_home_row_gap">29.9dp</dimen>
+    <dimen name="tv_home_row_height">315dp</dimen>
+    <dimen name="tv_home_row_item_gap">17.6dp</dimen>
+    <dimen name="tv_home_row_title_offset">10.6dp</dimen>
+    <dimen name="tv_home_poster_radius">11.4dp</dimen>
+    <dimen name="tv_home_poster_bottom_pad">6.2dp</dimen>
+    <dimen name="tv_home_poster_title_gap">8.8dp</dimen>
+    <dimen name="tv_home_poster_title_size">15sp</dimen>
+    <dimen name="tv_home_bg_blur_radius">33.4dp</dimen>
+    <dimen name="tv_home_top_scrim_height">103.8dp</dimen>
+    <dimen name="tv_home_grid_title_gap">7dp</dimen>
+    <dimen name="tv_home_grid_gap">3.5dp</dimen>
+    <dimen name="tv_row_title_size">17.6sp</dimen>
+    <dimen name="tv_page_title_size">26.4sp</dimen>
+    <dimen name="tv_badge_text_size">10.6sp</dimen>
+    <dimen name="tv_badge_padding_h">8.8dp</dimen>
+    <dimen name="tv_badge_padding_v">3.5dp</dimen>
+    <dimen name="tv_search_suggest_panel_padding">7dp</dimen>
+    <dimen name="tv_search_suggest_item_height">38.7dp</dimen>
+    <dimen name="tv_search_suggest_list_height">154.9dp</dimen>
+    <dimen name="tv_search_suggest_padding_h">15.8dp</dimen>
+    <dimen name="tv_search_suggest_icon_size">17.6dp</dimen>
+    <dimen name="tv_search_suggest_text_size">15sp</dimen>
+    <dimen name="tv_search_left_width">369.6dp</dimen>
+    <dimen name="tv_search_column_gap">21.1dp</dimen>
+    <dimen name="tv_hot_item_height">63.4dp</dimen>
+    <dimen name="tv_hot_item_gap">8.8dp</dimen>
+    <dimen name="tv_hot_item_radius">12.3dp</dimen>
+    <dimen name="tv_hot_item_padding_h">14.1dp</dimen>
+    <dimen name="tv_hot_rank_width">26.4dp</dimen>
+    <dimen name="tv_hot_rank_gap">8.8dp</dimen>
+    <dimen name="tv_hot_rank_size">19.4sp</dimen>
+    <dimen name="tv_hot_title_size">15sp</dimen>
+    <dimen name="tv_hot_meta_size">10.6sp</dimen>
+    <dimen name="tv_hot_chevron_size">21.1sp</dimen>
+    <dimen name="tv_search_page_padding_top">15.8dp</dimen>
+    <dimen name="tv_search_page_padding_bottom">14.1dp</dimen>
+    <dimen name="tv_search_header_gap">10.6dp</dimen>
+    <dimen name="tv_search_hint_key_height">21.1dp</dimen>
+    <dimen name="tv_search_hint_key_padding">7dp</dimen>
+    <dimen name="tv_search_hint_key_radius">5.3dp</dimen>
+    <dimen name="tv_search_key_hint_size">10.6sp</dimen>
+    <dimen name="tv_search_hint_gap">7dp</dimen>
+    <dimen name="tv_search_panel_padding">14.1dp</dimen>
+    <dimen name="tv_search_panel_radius">22.9dp</dimen>
+    <dimen name="tv_search_field_height">45.8dp</dimen>
+    <dimen name="tv_search_field_radius">12.3dp</dimen>
+    <dimen name="tv_search_field_padding">12.3dp</dimen>
+    <dimen name="tv_search_field_padding_inner">7dp</dimen>
+    <dimen name="tv_search_field_icon">15.8dp</dimen>
+    <dimen name="tv_search_field_icon_gap">8.8dp</dimen>
+    <dimen name="tv_search_field_text_size">14.1sp</dimen>
+    <dimen name="tv_search_field_button">26.4dp</dimen>
+    <dimen name="tv_search_field_button_padding">5.3dp</dimen>
+    <dimen name="tv_search_gap">8.8dp</dimen>
+    <dimen name="tv_search_candidate_height">29.9dp</dimen>
+    <dimen name="tv_search_candidate_radius">88dp</dimen>
+    <dimen name="tv_search_candidate_padding_h">14.1dp</dimen>
+    <dimen name="tv_search_candidate_text_size">13.2sp</dimen>
+    <dimen name="tv_search_bar_height">35.2dp</dimen>
+    <dimen name="tv_search_bar_radius">8.8dp</dimen>
+    <dimen name="tv_search_bar_padding">7dp</dimen>
+    <dimen name="tv_search_bar_text_size">10.6sp</dimen>
+    <dimen name="tv_search_tag_height">21.1dp</dimen>
+    <dimen name="tv_search_tag_radius">6.2dp</dimen>
+    <dimen name="tv_search_tag_padding_h">7dp</dimen>
+    <dimen name="tv_search_tag_max_width">105.6dp</dimen>
+    <dimen name="tv_search_segment_height">28.2dp</dimen>
+    <dimen name="tv_search_segment_radius">8.8dp</dimen>
+    <dimen name="tv_search_segment_gap">5.3dp</dimen>
+    <dimen name="tv_search_segment_text_size">11.4sp</dimen>
+    <dimen name="tv_search_result_title_size">19.4sp</dimen>
+    <dimen name="tv_search_count_height">24.6dp</dimen>
+    <dimen name="tv_search_count_padding_h">10.6dp</dimen>
+    <dimen name="tv_search_count_text_size">10.6sp</dimen>
+    <dimen name="tv_search_chip_row_height">35.2dp</dimen>
+    <dimen name="tv_search_chip_row_gap">8.8dp</dimen>
+    <dimen name="tv_search_filter_chip_height">28.2dp</dimen>
+    <dimen name="tv_search_filter_chip_radius">88dp</dimen>
+    <dimen name="tv_search_filter_chip_padding_h">12.3dp</dimen>
+    <dimen name="tv_search_chip_size">10.6sp</dimen>
+    <dimen name="tv_search_status_line_gap">7dp</dimen>
+    <dimen name="tv_search_muted_size">10.6sp</dimen>
+    <dimen name="tv_search_completion_gap">7dp</dimen>
+    <dimen name="tv_search_completion_max_width">193.6dp</dimen>
+    <dimen name="tv_search_grid_gap">12.3dp</dimen>
+    <dimen name="tv_search_grid_padding_top">8.8dp</dimen>
+    <dimen name="tv_search_grid_padding_bottom">10.6dp</dimen>
+    <dimen name="tv_search_poster_gap">14.1dp</dimen>
+    <dimen name="tv_search_poster_radius">8.8dp</dimen>
+    <dimen name="tv_search_poster_badge_height">15.8dp</dimen>
+    <dimen name="tv_search_poster_badge_margin">7dp</dimen>
+    <dimen name="tv_search_poster_badge_padding">4.4dp</dimen>
+    <dimen name="tv_search_poster_badge_radius">4.4dp</dimen>
+    <dimen name="tv_search_poster_badge_size">8.8sp</dimen>
+    <dimen name="tv_search_poster_title_gap">7dp</dimen>
+    <dimen name="tv_search_poster_title_size">12.3sp</dimen>
+    <dimen name="tv_search_poster_meta_gap">1.8dp</dimen>
+    <dimen name="tv_search_poster_meta_size">9.7sp</dimen>
+    <dimen name="tv_search_toast_height">31.7dp</dimen>
+    <dimen name="tv_search_toast_radius">12.3dp</dimen>
+    <dimen name="tv_search_toast_margin">12.3dp</dimen>
+    <dimen name="tv_search_toast_padding_h">14.1dp</dimen>
+    <dimen name="tv_search_toast_text_size">11.4sp</dimen>
+    <dimen name="tv_search_empty_text_size">13.2sp</dimen>
+    <dimen name="tv_search_key_radius">10.6dp</dimen>
+    <dimen name="tv_search_key_height">40.5dp</dimen>
+    <dimen name="tv_search_key_text_size">15.8sp</dimen>
+    <dimen name="tv_search_key_action_text_size">11.4sp</dimen>
+    <dimen name="tv_search_key_gap">7dp</dimen>
+</resources>

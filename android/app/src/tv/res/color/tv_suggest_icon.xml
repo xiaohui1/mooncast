@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 联想条目前置图标：获焦深色，其余亮蓝 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_cinema_deep" />
+    <item android:color="@color/tv_accent" />
+</selector>

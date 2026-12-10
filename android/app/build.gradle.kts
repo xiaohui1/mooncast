@@ -66,6 +66,8 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // TV 只需中英文资源，去掉依赖库的多余语言包，减小 APK 体积
+        resConfigs("zh", "en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -103,7 +105,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // proguard-rules.pro 已保留 app / player 全部类，R8 主要压缩依赖库代码与资源
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
