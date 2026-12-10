@@ -45,6 +45,7 @@ object MobileNativeSettingsSheet {
         val lineLatency = root.findViewById<TextView>(R.id.settings_line_latency)
         val kernelGroup = root.findViewById<MaterialButtonToggleGroup>(R.id.settings_kernel_group)
         val decodeGroup = root.findViewById<MaterialButtonToggleGroup>(R.id.settings_decode_group)
+        val qualityGroup = root.findViewById<MaterialButtonToggleGroup>(R.id.settings_quality_group)
         val kernelLabel = root.findViewById<TextView>(R.id.settings_kernel_label)
         val decodeLabel = root.findViewById<TextView>(R.id.settings_decode_label)
         val dvLabel = root.findViewById<TextView>(R.id.settings_dv_label)
@@ -76,6 +77,13 @@ object MobileNativeSettingsSheet {
             decodeGroup.check(
                 if (prefs.decodeMode == DecodeMode.SOFTWARE) R.id.settings_decode_sw else R.id.settings_decode_hw
             )
+            qualityGroup.check(
+                when (prefs.defaultQuality) {
+                    "4k" -> R.id.settings_quality_4k
+                    "1080p" -> R.id.settings_quality_1080p
+                    else -> R.id.settings_quality_original
+                }
+            )
         }
         bindPlayerPrefs()
 
@@ -88,6 +96,14 @@ object MobileNativeSettingsSheet {
             if (!isChecked) return@addOnButtonCheckedListener
             prefs.decodeMode =
                 if (checkedId == R.id.settings_decode_sw) DecodeMode.SOFTWARE else DecodeMode.HARDWARE
+        }
+        qualityGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            prefs.defaultQuality = when (checkedId) {
+                R.id.settings_quality_4k -> "4k"
+                R.id.settings_quality_1080p -> "1080p"
+                else -> "original"
+            }
         }
         dvLabel.setOnClickListener {
             prefs.dolbyVisionPolicy = prefs.dolbyVisionPolicy.next()
