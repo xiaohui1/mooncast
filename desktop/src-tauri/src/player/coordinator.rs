@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
-use tokio::sync::{oneshot, Mutex, RwLock};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::task::JoinHandle;
 
 use crate::config::{ColorToneMode, DecoderMode, DolbyVisionPolicy, PrefsStore};
@@ -21,7 +21,7 @@ use crate::player::models::{
 use crate::player::mpv_ipc::{MpvEvent, MpvIpcClient};
 use crate::player::mpv_process::{MpvLaunchOptions, MpvProcessManager};
 use crate::player::redirect_resolver::StreamRedirectResolver;
-use crate::room::RoomSyncManager;
+use crate::room::{RoomSyncManager, RoomSyncOptions};
 use crate::ui::{MainWindowController, SubtitleSearchWindow};
 
 const PREWARM_DELAY_SECS: u64 = 3;
@@ -67,6 +67,8 @@ struct EpisodeSwitchCtx {
     prewarm_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     prewarm_cache: Arc<Mutex<Option<PrewarmedEpisode>>>,
     settled_episode: Arc<Mutex<SettledEpisode>>,
+    room_sync: Arc<RwLock<Option<Arc<RoomSyncManager>>>>,
+    remote_switching: Arc<AtomicBool>,
 }
 
 struct ActiveSession {
@@ -225,10 +227,20 @@ impl PlaybackSessionCoordinator {
             DecoderMode::Software => "软件解码".to_string(),
         };
 
+        let initial_ep_id = args
+            .episode_id
+            .or_else(|| {
+                args.episodes
+                    .get(args.current_index)
+                    .and_then(|e| e.episode_id.or(e.id))
+            })
+            .unwrap_or(0);
+
         let pb_state = Arc::new(RwLock::new(PlaybackState {
             active: true,
             title: args.title.clone(),
             current_fid: fid.clone(),
+            episode_id: initial_ep_id,
             episode_name: episode_name.clone(),
             file_name: effective_file_name.clone(),
             current_index: args.current_index,
@@ -260,6 +272,9 @@ impl PlaybackSessionCoordinator {
             episode_name: episode_name.clone(),
             file_name: effective_file_name.clone(),
         }));
+        let room_sync_holder: Arc<RwLock<Option<Arc<RoomSyncManager>>>> =
+            Arc::new(RwLock::new(None));
+        let remote_switching = Arc::new(AtomicBool::new(false));
         let switch_ctx = EpisodeSwitchCtx {
             api: self.api.clone(),
             redirect_resolver: self.redirect_resolver.clone(),
@@ -278,6 +293,8 @@ impl PlaybackSessionCoordinator {
             prewarm_task,
             prewarm_cache,
             settled_episode,
+            room_sync: room_sync_holder.clone(),
+            remote_switching: remote_switching.clone(),
         };
 
         let closed_by_us = Arc::new(AtomicBool::new(false));
@@ -725,16 +742,46 @@ impl PlaybackSessionCoordinator {
         // 4. RoomSyncManager if mode == "room"
         let room_sync = if args.mode.eq_ignore_ascii_case("room") {
             if let Some(rid) = args.room_id.clone().filter(|r| !r.is_empty()) {
-                Some(
-                    RoomSyncManager::start(
-                        self.prefs.clone(),
-                        self.diag.clone(),
-                        rid,
-                        ipc.clone(),
-                        pb_state.clone(),
-                    )
-                    .await,
+                let (ep_tx, mut ep_rx) = mpsc::unbounded_channel::<i64>();
+                let mgr = RoomSyncManager::start(
+                    self.prefs.clone(),
+                    self.diag.clone(),
+                    RoomSyncOptions {
+                        room_id: rid,
+                        is_host: args.is_host.unwrap_or(false),
+                        allow_member_control: args.allow_member_control.unwrap_or(true),
+                        current_user_id: args.current_user_id.unwrap_or(0),
+                        switch_tx: Some(ep_tx),
+                    },
+                    ipc.clone(),
+                    pb_state.clone(),
                 )
+                .await;
+                *room_sync_holder.write().await = Some(mgr.clone());
+
+                let switch_ctx_remote = switch_ctx.clone();
+                let episodes_remote = episodes_arc.clone();
+                let remote_flag = remote_switching.clone();
+                bg_tasks.push(tokio::spawn(async move {
+                    while let Some(target_ep_id) = ep_rx.recv().await {
+                        let target_idx = {
+                            let eps = episodes_remote.read().await;
+                            eps.iter()
+                                .position(|e| e.episode_id.or(e.id) == Some(target_ep_id))
+                        };
+                        if let Some(idx) = target_idx {
+                            remote_flag.store(true, Ordering::Relaxed);
+                            let _ = request_episode_switch(switch_ctx_remote.clone(), idx).await;
+                            let flag_reset = remote_flag.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(1200)).await;
+                                flag_reset.store(false, Ordering::Relaxed);
+                            });
+                        }
+                    }
+                }));
+
+                Some(mgr)
             } else {
                 None
             }
@@ -1727,9 +1774,13 @@ async fn perform_episode_switch(
         episode_name: ep.name.clone(),
         file_name: effective_file_name.clone(),
     };
-    {
+    let switched_ep_id = ep.episode_id.or(ep.id).unwrap_or(0);
+    let current_speed_for_room = {
         let mut st = ctx.state.write().await;
         st.current_index = index;
+        if switched_ep_id > 0 {
+            st.episode_id = switched_ep_id;
+        }
         if !final_fid.is_empty() {
             st.current_fid = final_fid;
         }
@@ -1741,6 +1792,16 @@ async fn perform_episode_switch(
         st.active_quality = "original".to_string();
         st.qualities = qualities.clone();
         st.episodes = updated_eps.clone();
+        st.speed
+    };
+
+    if switched_ep_id > 0 && !ctx.remote_switching.load(Ordering::Relaxed) {
+        if let Some(rs) = ctx.room_sync.read().await.as_ref().cloned() {
+            if rs.can_control() {
+                rs.publish_local_state(true, 0.0, current_speed_for_room, switched_ep_id, "episode")
+                    .await;
+            }
+        }
     }
 
     let sync_payload = serde_json::json!({

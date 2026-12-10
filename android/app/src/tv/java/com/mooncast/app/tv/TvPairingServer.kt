@@ -42,7 +42,9 @@ class TvPairingServer(
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
-    private val executor = Executors.newCachedThreadPool()
+    // 配对页是短生命周期的本地服务：固定线程池避免局域网大量连接把线程打爆
+    private val executor = Executors.newFixedThreadPool(4)
+    private val acceptExecutor = Executors.newSingleThreadExecutor()
 
     var listenPort: Int = 0
         private set
@@ -57,7 +59,7 @@ class TvPairingServer(
             serverSocket = ss
             listenPort = ss.localPort
             running.set(true)
-            executor.submit { acceptLoop(ss) }
+            acceptExecutor.submit { acceptLoop(ss) }
             val ip = findLanIpv4(context) ?: "127.0.0.1"
             "http://$ip:$listenPort/"
         }.getOrNull()
@@ -67,6 +69,7 @@ class TvPairingServer(
         running.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
+        runCatching { acceptExecutor.shutdownNow() }
         runCatching { executor.shutdownNow() }
     }
 

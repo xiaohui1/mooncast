@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 热门推荐卡片：常态半透明深色，获焦整卡提亮 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#F22A3140" />
+            <corners android:radius="@dimen/tv_hot_item_radius" />
+            <stroke android:width="1.5dp" android:color="#99FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#D9181C24" />
+            <corners android:radius="@dimen/tv_hot_item_radius" />
+            <stroke android:width="1dp" android:color="#1FFFFFFF" />
+        </shape>
+    </item>
+</selector>

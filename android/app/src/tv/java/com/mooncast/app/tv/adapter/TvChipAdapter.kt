@@ -4,23 +4,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.mooncast.app.R
 
-/** 搜索历史胶囊。 */
+/** 搜索历史胶囊。使用 DiffUtil：刷新相同词条时保持遥控器焦点所在卡片不被重建。 */
 class TvChipAdapter(
     private val onClick: (String) -> Unit
-) : RecyclerView.Adapter<TvChipAdapter.Holder>() {
+) : ListAdapter<String, TvChipAdapter.Holder>(Diff) {
 
-    private val items = mutableListOf<String>()
-
-    fun submit(list: List<String>) {
-        items.clear()
-        items.addAll(list)
-        notifyDataSetChanged()
+    private object Diff : DiffUtil.ItemCallback<String>() {
+        override fun areItemsTheSame(oldItem: String, newItem: String): Boolean = oldItem == newItem
+        override fun areContentsTheSame(oldItem: String, newItem: String): Boolean = oldItem == newItem
     }
 
-    override fun getItemCount(): Int = items.size
+    fun submit(list: List<String>) {
+        submitList(list)
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_chip, parent, false)
@@ -28,9 +29,12 @@ class TvChipAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val text = items[position]
+        val text = getItem(position)
         holder.label.text = text
-        holder.itemView.setOnClickListener { onClick(text) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+        }
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 左下角结果提示浮层 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F2262A36" />
+    <corners android:radius="@dimen/tv_search_toast_radius" />
+</shape>

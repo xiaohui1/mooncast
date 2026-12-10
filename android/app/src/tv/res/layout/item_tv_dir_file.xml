@@ -2,7 +2,7 @@
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="8dp"
+    android:layout_marginBottom="@dimen/tv_dir_item_margin_bottom"
     android:focusable="true"
     android:focusableInTouchMode="true">
 
@@ -11,11 +11,11 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_tv_card"
         android:gravity="center_vertical"
-        android:minHeight="52dp"
+        android:minHeight="@dimen/tv_dir_item_min_height"
         android:orientation="horizontal"
-        android:paddingStart="18dp"
+        android:paddingStart="@dimen/tv_dir_item_padding_h"
         android:paddingTop="10dp"
-        android:paddingEnd="18dp"
+        android:paddingEnd="@dimen/tv_dir_item_padding_h"
         android:paddingBottom="10dp">
 
         <TextView
@@ -26,14 +26,14 @@
             android:ellipsize="middle"
             android:maxLines="1"
             android:textColor="@color/tv_text"
-            android:textSize="15sp" />
+            android:textSize="@dimen/tv_dir_item_title_size" />
 
         <TextView
             android:id="@+id/dir_file_size"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
+            android:layout_marginStart="@dimen/tv_dir_item_meta_margin"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="12sp" />
+            android:textSize="@dimen/tv_dir_item_meta_size" />
     </LinearLayout>
 </com.mooncast.app.tv.widget.TvFocusCard>

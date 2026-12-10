@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 选中态：只留一圈细白描边（MarcoMovie 首页顶部导航的选中项就是这样，不填充底色） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#1AFFFFFF" />
+    <corners android:radius="100dp" />
+    <stroke android:width="1.5dp" android:color="#99FFFFFF" />
+</shape>

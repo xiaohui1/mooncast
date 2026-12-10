@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主键「搜索」文字：深底白字，获焦翻白后转深色 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_search_key_focus_text" />
+    <item android:color="@color/tv_search_white" />
+</selector>

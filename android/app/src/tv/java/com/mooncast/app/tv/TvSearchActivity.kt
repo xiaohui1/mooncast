@@ -3,8 +3,10 @@ package com.mooncast.app.tv
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -12,201 +14,642 @@ import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
+import com.mooncast.app.api.ApiException
 import com.mooncast.app.api.SearchItem
 import com.mooncast.app.api.ShareFileItem
-import com.mooncast.app.tv.adapter.TvChipAdapter
+import com.mooncast.app.tv.adapter.SearchCard
 import com.mooncast.app.tv.adapter.TvDirAdapter
-import com.mooncast.app.tv.adapter.TvSearchAdapter
+import com.mooncast.app.tv.adapter.SourceChip
+import com.mooncast.app.tv.adapter.TvSearchPosterAdapter
+import com.mooncast.app.tv.adapter.TvSourceChipAdapter
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
- * 遥控搜片：内置遥控键盘 + 热门搜索 + 历史胶囊 + 结果列表，点击 preview/prepare 秒播。
- * 键盘不弹系统输入法，直接敲拼音首字母，例如 ljswr → 《两京十五日》。
+ * 遥控搜片：左侧内置键盘（拼音首字母 / 字母 / QWERTY / 123），
+ * 右侧全源结果（大标题 + 计数胶囊 + 来源筛选 + 2:3 海报网格）。
+ *
+ * 键盘不弹系统输入法，直接敲拼音首字母，例如 dxyjr → 《多喜一家人》。
  */
 class TvSearchActivity : AppCompatActivity() {
 
     private val services by lazy { tvServices() }
 
+    private lateinit var screen: View
+    private lateinit var root: View
+    private lateinit var content: ViewGroup
+    private lateinit var leftPanel: View
+    private lateinit var rightPanel: View
+    private lateinit var field: View
     private lateinit var input: TextView
-    private lateinit var submit: Button
+    private lateinit var keypadButton: View
+    private lateinit var candidate: TextView
+    private lateinit var segments: View
+    private lateinit var tabs: List<TextView>
+    private lateinit var bar: View
+    private lateinit var barTag: TextView
+    private lateinit var barHint: TextView
     private lateinit var keyboard: TvSearchKeyboard
-    private lateinit var hotLabel: View
-    private lateinit var hotRow: HorizontalGridView
-    private lateinit var historyLabel: View
-    private lateinit var historyRow: HorizontalGridView
+    private lateinit var resultTitle: TextView
+    private lateinit var resultCount: TextView
+    private lateinit var chips: HorizontalGridView
+    private lateinit var statusLine: TextView
+    private lateinit var completionRow: View
+    private lateinit var completionChip: TextView
     private lateinit var results: VerticalGridView
-    private lateinit var status: TextView
+    private lateinit var empty: TextView
+    private lateinit var toast: TextView
+
     private lateinit var dirOverlay: View
     private lateinit var dirTitle: TextView
     private lateinit var dirStatus: TextView
     private lateinit var dirGrid: VerticalGridView
+    private lateinit var dirActions: View
+    private lateinit var dirRetry: Button
+    private lateinit var dirPlay: Button
+    private var dirJob: Job? = null
 
     private val dirAdapter = TvDirAdapter { file ->
         val item = dirItem ?: return@TvDirAdapter
         startFromDirectory(file, item)
     }
 
-    private val hotChipAdapter = TvChipAdapter { keyword -> searchFromChip(keyword) }
-    private val chipAdapter = TvChipAdapter { keyword -> searchFromChip(keyword) }
-    private val resultAdapter = TvSearchAdapter(
-        onClick = { item -> play(item) },
-        focusUpIdProvider = {
-            when {
-                historyRow.visibility == View.VISIBLE -> historyRow.id
-                hotRow.visibility == View.VISIBLE -> hotRow.id
-                else -> input.id
-            }
-        }
-    )
+    private val chipAdapter = TvSourceChipAdapter { chip -> selectSource(chip.key.takeIf { it.isNotEmpty() }) }
+    private val cardAdapter = TvSearchPosterAdapter { card ->
+        val item = card.item
+        if (item != null) showDirectory(item) else searchFor(card.title)
+    }
 
-    /** 首字母匹配用的片名池：热门 + 影库 + 历史 + 搜索历史 */
-    private val titlePool = LinkedHashSet<String>()
-    private var titlePoolLoaded = false
+    private var query = ""
+    private var candidateTitle: String? = null
+    private var allResults: List<SearchItem> = emptyList()
+    private var selectedSource: String? = null
+    private var hasSearched = false
+    private var mode = TvSearchKeyboard.Mode.PINYIN
+
+    private var baseMetrics: BaseMetrics? = null
+    private var appliedPanelWidth = 0
+
+    private var suggestJob: Job? = null
+    private var toastJob: Job? = null
+
+    /** 从首页/详情带入的片名：进入搜索页后立即按片名搜索，而不是停在空键盘。 */
+    private var initialKeyword = ""
+    /** 首次搜索完成后把焦点交给结果墙，方便遥控器直接选片。 */
+    private var pendingAutoFocusResults = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_search)
+        fadeInContent()
         applyTvInsets(findViewById(R.id.search_root))
+        if (savedInstanceState == null) {
+            initialKeyword = intent.getStringExtra(EXTRA_KEYWORD)?.trim().orEmpty()
+        }
 
+        screen = findViewById(R.id.search_screen)
+        root = findViewById(R.id.search_root)
+        content = findViewById(R.id.search_content)
+        leftPanel = findViewById(R.id.search_left_panel)
+        rightPanel = findViewById(R.id.search_right_panel)
+        field = findViewById(R.id.search_field)
         input = findViewById(R.id.search_input)
-        submit = findViewById(R.id.search_submit)
+        keypadButton = findViewById(R.id.search_keypad_button)
+        candidate = findViewById(R.id.search_candidate)
+        segments = findViewById(R.id.search_segments)
+        bar = findViewById(R.id.search_bar)
+        barTag = findViewById(R.id.search_bar_tag)
+        barHint = findViewById(R.id.search_bar_hint)
         keyboard = findViewById(R.id.search_keyboard)
-        hotLabel = findViewById(R.id.search_hot_label)
-        hotRow = findViewById(R.id.search_hot)
-        historyLabel = findViewById(R.id.search_history_label)
-        historyRow = findViewById(R.id.search_history)
+        resultTitle = findViewById(R.id.search_result_title)
+        resultCount = findViewById(R.id.search_result_count)
+        chips = findViewById(R.id.search_source_chips)
+        statusLine = findViewById(R.id.search_status_line)
+        completionRow = findViewById(R.id.search_completion_row)
+        completionChip = findViewById(R.id.search_completion_chip)
         results = findViewById(R.id.search_results)
-        status = findViewById(R.id.search_status)
+        empty = findViewById(R.id.search_empty)
+        toast = findViewById(R.id.search_toast)
+
+        tabs = listOf(
+            findViewById(R.id.search_tab_keyboard),
+            findViewById(R.id.search_tab_pinyin),
+            findViewById(R.id.search_tab_letter),
+            findViewById(R.id.search_tab_number)
+        )
+        tabs.forEachIndexed { index, tab ->
+            tab.setOnClickListener { switchMode(TAB_MODES[index]) }
+        }
+        selectTab(1)
+
         dirOverlay = findViewById(R.id.search_dir_overlay)
         dirTitle = findViewById(R.id.search_dir_title)
         dirStatus = findViewById(R.id.search_dir_status)
         dirGrid = findViewById(R.id.search_dir_grid)
+        dirActions = findViewById(R.id.search_dir_actions)
+        dirRetry = findViewById(R.id.search_dir_retry)
+        dirPlay = findViewById(R.id.search_dir_play)
+        dirRetry.setOnClickListener { dirItem?.let(::showDirectory) }
+        dirPlay.setOnClickListener { dirItem?.let { startFromDirectory(null, it) } }
         TvFocus.setupLeanbackGrid(dirGrid, 1)
         dirGrid.adapter = dirAdapter
 
-        val chipRowHeight = (52 * resources.displayMetrics.density).toInt()
-        TvFocus.setupLeanbackRow(hotRow, chipRowHeight)
-        hotRow.adapter = hotChipAdapter
-        TvFocus.setupLeanbackRow(historyRow, chipRowHeight)
-        historyRow.adapter = chipAdapter
+        TvFocus.setupLeanbackRow(
+            chips,
+            resources.getDimensionPixelSize(R.dimen.tv_search_filter_chip_height)
+        )
+        chips.adapter = chipAdapter
 
-        TvFocus.setupLeanbackGrid(results, 1)
-        results.adapter = resultAdapter
-        // 没结果时结果区不可获焦，避免焦点跑到看不见的空列表上
-        results.isFocusable = false
+        TvFocus.setupLeanbackGrid(results, RESULT_COLUMNS, clipOverflow = true)
+        // 卡片高度由封面宽度推算（wrap_content），行高不是定值：
+        // 用 hasFixedSize=true 时 Leanback 会拿第一行的高度当总高，算出来的可滚动范围偏小，
+        // 结果就是按↓到第二行就滚不动了。这里关掉。
+        results.setHasFixedSize(false)
+        results.horizontalSpacing = resources.getDimensionPixelSize(R.dimen.tv_search_poster_gap)
+        results.verticalSpacing = resources.getDimensionPixelSize(R.dimen.tv_search_poster_gap)
+        results.adapter = cardAdapter
 
         bindKeyboard()
-        submit.setOnClickListener { submitSearch() }
-        // 输入框获焦后按确认即可重新呼出键盘改词（不做自动弹出，否则收起键盘后会被焦点抢回）
-        input.setOnClickListener { openKeyboard() }
+        field.setOnClickListener { submit() }
+        input.setOnClickListener { submit() }
+        keypadButton.setOnClickListener { cycleMode() }
+        candidate.setOnClickListener { candidateTitle?.let(::searchFor) }
+        bar.setOnClickListener { submit() }
 
-        hotLabel.visibility = View.GONE
-        hotRow.visibility = View.GONE
-        bindHistory()
-        updateFocusChain()
-        loadHotSearches()
+        barTag.visibility = View.GONE
+        barHint.setText(R.string.tv_search_bar_idle)
 
-        val initial = intent.getStringExtra(EXTRA_KEYWORD).orEmpty()
-        if (initial.isNotBlank()) {
-            setQuery(initial)
-            submitSearch()
-        } else {
-            openKeyboard()
-            keyboard.post { keyboard.focusFirstKey() }
+        captureBaseMetrics()
+        content.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (b - t != ob - ot || r - l != or - ol) {
+                // 布局过程中不能直接改尺寸，会触发二次布局；放到下一帧
+                content.post {
+                    resizePanel(content.width, content.height)
+                    constrainResultsWidth()
+                }
+            }
+        }
+
+        // 片名池在后台预热（豆瓣榜单多页 + 影库 + 历史），敲字母就能直接联想
+        TvTitleIndex.onChanged = {
+            runOnUiThread {
+                if (query.isNotBlank()) scheduleSuggest() else refreshHot()
+            }
+        }
+        TvTitleIndex.warm(this, services)
+        refreshHot()
+
+        content.post {
+            resizePanel(content.width, content.height)
+            // 容器定宽后再校准一次网格宽度，避免 Leanback 在 UNSPECIFIED 下按内容测量
+            constrainResultsWidth()
+            if (initialKeyword.isNotEmpty()) {
+                // 首页海报/详情页带入片名：直接搜，命中结果后焦点落到结果墙
+                pendingAutoFocusResults = true
+                searchFor(initialKeyword)
+            } else {
+                keyboard.focusFirstKey()
+            }
         }
     }
+
+    // ---- 左卡片尺寸：宽高比照设计稿，内部尺寸随宽度等比放大 ----
+
+    private class BaseMetrics(
+        val designWidth: Int,
+        val panelPadding: Int,
+        val fieldHeight: Int,
+        val candidateHeight: Int,
+        val barHeight: Int,
+        val segmentHeight: Int,
+        val gap: Int,
+        val fieldText: Float,
+        val candidateText: Float,
+        val barText: Float,
+        val segmentText: Float,
+        val fieldPadStart: Int,
+        val fieldPadEnd: Int
+    )
+
+    private fun captureBaseMetrics() {
+        if (baseMetrics != null) return
+        baseMetrics = BaseMetrics(
+            designWidth = resources.getDimensionPixelSize(R.dimen.tv_search_left_width),
+            panelPadding = leftPanel.paddingStart,
+            fieldHeight = field.layoutParams.height,
+            candidateHeight = candidate.layoutParams.height,
+            barHeight = bar.layoutParams.height,
+            segmentHeight = segments.layoutParams.height,
+            gap = (candidate.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0,
+            fieldText = input.textSize,
+            candidateText = candidate.textSize,
+            barText = barHint.textSize,
+            segmentText = tabs.first().textSize,
+            fieldPadStart = field.paddingStart,
+            fieldPadEnd = field.paddingEnd
+        )
+    }
+
+    private fun resizePanel(contentWidth: Int, contentHeight: Int) {
+        val base = baseMetrics ?: return
+        if (contentHeight <= 0 || contentWidth <= 0) return
+        val byAspect = (contentHeight / PANEL_ASPECT).toInt()
+        val min = (base.designWidth * 0.9f).toInt()
+        val max = (contentWidth * 0.44f).toInt()
+        val width = byAspect.coerceIn(min, max)
+        if (abs(width - appliedPanelWidth) <= 2) return
+        appliedPanelWidth = width
+        applyPanelMetrics(width, base)
+        results.post { constrainResultsWidth() }
+    }
+
+    /**
+     * 把结果网格宽度钉死为父容器给的确定像素值。
+     *
+     * VerticalGridView 在 match_parent 下，如果首次测量时父容器给的 measureSpec 是
+     * UNSPECIFIED（weight 容器在首帧尚未定宽时会这样），Leanback 会按「所有列内容宽度
+     * 之和」去测量，得到远超屏幕的宽度（实测 18110px / 5 列×3578）。之后容器定了宽，
+     * 网格也不会回头收缩，于是只有第 0 列落在可见区——看起来就是「一张铺满的巨图」。
+     *
+     * 冷启动命中该时序时必现、Activity 复用时不现，正是用户说的「有概率」。
+     * 这里在容器定宽后把网格宽度显式设为确定值，杜绝按内容测量。
+     */
+    private fun constrainResultsWidth() {
+        val parentW = rightPanel.width
+        if (parentW <= 0) {
+            rightPanel.post { constrainResultsWidth() }
+            return
+        }
+        val lp = results.layoutParams
+        if (lp.width != parentW) {
+            lp.width = parentW
+            results.layoutParams = lp
+        }
+    }
+
+    private fun applyPanelMetrics(width: Int, base: BaseMetrics) {
+        leftPanel.layoutParams = leftPanel.layoutParams.apply { this.width = width }
+        val s = (width.toFloat() / base.designWidth).coerceIn(0.7f, 1.7f)
+        val pad = (base.panelPadding * s).toInt()
+        leftPanel.setPadding(pad, pad, pad, pad)
+
+        setHeight(field, base.fieldHeight * s)
+        setHeight(candidate, base.candidateHeight * s)
+        setHeight(bar, base.barHeight * s)
+        tabs.forEach { setHeight(it, base.segmentHeight * s) }
+        setTopMargin(candidate, base.gap * s)
+        setTopMargin(bar, base.gap * s)
+        setTopMargin(segments, base.gap * s)
+
+        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, base.fieldText * s)
+        candidate.setTextSize(TypedValue.COMPLEX_UNIT_PX, base.candidateText * s)
+        barTag.setTextSize(TypedValue.COMPLEX_UNIT_PX, base.barText * s)
+        barHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, base.barText * s)
+        tabs.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, base.segmentText * s) }
+
+        field.setPadding(
+            (base.fieldPadStart * s).toInt(), 0,
+            (base.fieldPadEnd * s).toInt(), 0
+        )
+        leftPanel.requestLayout()
+    }
+
+    private fun setHeight(view: View, px: Float) {
+        val lp = view.layoutParams
+        val target = px.toInt().coerceAtLeast(1)
+        if (lp.height == target) return
+        lp.height = target
+        view.layoutParams = lp
+    }
+
+    private fun setTopMargin(view: View, px: Float) {
+        val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val target = px.toInt().coerceAtLeast(0)
+        if (lp.topMargin == target) return
+        lp.topMargin = target
+        view.layoutParams = lp
+    }
+
+    // ---- 键盘 ----
 
     private fun bindKeyboard() {
         keyboard.onLetter = { ch ->
-            // 键盘显示大写，实际词条统一小写，拼音首字母匹配与服务端搜索都按小写走
-            val piece = ch.lowercase()
+            val piece = when (mode) {
+                TvSearchKeyboard.Mode.LETTER -> ch
+                else -> ch.lowercase()
+            }
             if (query.length < 40) {
-                setQuery(query + piece)
-                if (keyboard.visibility != View.VISIBLE) openKeyboard()
+                query += piece
+                onQueryChanged()
             }
         }
-        keyboard.onBackspace = { if (query.isNotEmpty()) setQuery(query.dropLast(1)) }
-        keyboard.onClear = { setQuery("") }
-        keyboard.onSubmit = { submitSearch() }
+        keyboard.onBackspace = {
+            if (query.isNotEmpty()) {
+                query = query.dropLast(1)
+                onQueryChanged()
+            }
+        }
+        keyboard.onClear = {
+            query = ""
+            onQueryChanged()
+        }
+        keyboard.onSubmit = { submit() }
     }
 
-    private var query = ""
-
-    private fun setQuery(value: String) {
-        query = value
-        input.text = value
-    }
-
-    private fun openKeyboard() {
-        if (keyboard.visibility == View.VISIBLE) return
-        keyboard.visibility = View.VISIBLE
-        hotLabel.visibility = View.GONE
-        hotRow.visibility = View.GONE
-        historyLabel.visibility = View.GONE
-        historyRow.visibility = View.GONE
-        results.visibility = View.GONE
+    private fun switchMode(next: TvSearchKeyboard.Mode) {
+        if (mode == next) return
+        mode = next
+        keyboard.setMode(next)
+        selectTab(TAB_MODES.indexOf(next).coerceAtLeast(0))
         updateFocusChain()
         keyboard.post { keyboard.focusFirstKey() }
     }
 
-    private fun closeKeyboard() {
-        if (keyboard.visibility != View.VISIBLE) return
-        keyboard.visibility = View.GONE
-        results.visibility = View.VISIBLE
-        restoreHot()
-        bindHistory()
-        updateFocusChain()
+    private fun cycleMode() {
+        val index = TAB_MODES.indexOf(mode).coerceAtLeast(0)
+        switchMode(TAB_MODES[(index + 1) % TAB_MODES.size])
     }
 
-    /** 键盘收起后把热门搜索行放回来（键盘展开时它是藏起来的） */
-    private fun restoreHot() {
-        val hasHot = hotChipAdapter.itemCount > 0
-        hotLabel.visibility = if (hasHot) View.VISIBLE else View.GONE
-        hotRow.visibility = if (hasHot) View.VISIBLE else View.GONE
+    private fun selectTab(index: Int) {
+        tabs.forEachIndexed { i, tab -> tab.isSelected = i == index }
     }
 
-    private fun submitSearch() {
+    // ---- 输入与联想 ----
+
+    private fun onQueryChanged() {
+        input.text = query
+        val q = query.trim()
+        barTag.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+        barTag.text = q
+        if (q.isEmpty()) {
+            candidate.visibility = View.GONE
+            candidateTitle = null
+            hasSearched = false
+            barHint.text = getString(R.string.tv_search_bar_idle)
+            hideToast()
+            refreshHot()
+        }
+        scheduleSuggest()
+    }
+
+    private fun scheduleSuggest() {
+        suggestJob?.cancel()
+        suggestJob = lifecycleScope.launch {
+            delay(120L)
+            val q = query.trim()
+            if (q.isEmpty() || hasSearched) return@launch
+            var hits = TvTitleIndex.suggest(q, 1)
+            if (hits.isEmpty() && !TvTitleIndex.isPrimed) {
+                barHint.text = getString(R.string.tv_search_pool_loading)
+                TvTitleIndex.warm(this@TvSearchActivity, services)
+                TvTitleIndex.awaitPrime()
+            }
+            if (TvTitleIndex.isPrimed && !TvTitleIndex.isDeep && q.length >= 2 && hits.isEmpty()) {
+                barHint.text = getString(R.string.tv_search_pool_expanding)
+                TvTitleIndex.expandInBackground(this@TvSearchActivity, services)
+                TvTitleIndex.awaitExpand()
+            }
+            if (query.trim() != q) return@launch
+            hits = TvTitleIndex.suggest(q, 1)
+            val hit = hits.firstOrNull()
+            candidateTitle = hit
+            if (hit != null && hit != q) {
+                candidate.text = hit
+                candidate.visibility = View.VISIBLE
+                barHint.text = getString(R.string.tv_search_bar_match)
+            } else {
+                candidate.visibility = View.GONE
+                barHint.text = getString(R.string.tv_search_bar_ready)
+            }
+            updateFocusChain()
+        }
+    }
+
+    private fun submit() {
         val kw = query.trim()
         if (kw.isEmpty()) {
-            openKeyboard()
-            showStatus(getString(R.string.tv_search_hint))
+            barHint.text = getString(R.string.tv_search_bar_idle)
+            keyboard.focusFirstKey()
             return
         }
-        closeKeyboard()
+        suggestJob?.cancel()
+        searchFor(candidateTitle?.takeIf { PinyinIndex.isLatinQuery(kw) } ?: kw)
+    }
+
+    private fun searchFor(raw: String) {
+        val kw = raw.trim()
+        if (kw.isEmpty()) return
+        suggestJob?.cancel()
+        setQueryText(kw)
+        hasSearched = true
+        candidatesClear()
         doSearch(kw)
     }
 
-    private fun searchFromChip(keyword: String) {
-        setQuery(keyword)
-        submitSearch()
+    private fun setQueryText(value: String) {
+        query = value
+        input.text = value
+        barTag.text = value
+        barTag.visibility = View.VISIBLE
     }
 
-    /** 目录浮层/键盘展开时，返回键先收起它们，不直接退出搜片页 */
-    override fun onBackPressed() {
-        if (dirOverlay.visibility == View.VISIBLE) {
-            hideDirectory()
-            return
-        }
-        if (keyboard.visibility == View.VISIBLE) {
-            closeKeyboard()
-            input.requestFocus()
-            return
-        }
-        super.onBackPressed()
+    private fun candidatesClear() {
+        candidateTitle = null
+        candidate.visibility = View.GONE
+        barHint.text = getString(R.string.tv_search_bar_ready)
     }
 
-    /** 搜片页层级少，上下键直接在这里定死，避免焦点在键盘/胶囊/列表里跑丢。 */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // 目录浮层打开时，上下键交给浮层列表自己处理
-        if (dirOverlay.visibility == View.VISIBLE) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> if (moveFocusUp()) return true
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (moveFocusDown()) return true
+    /** 拼音解析 + 服务端搜索都可能耗时；只展示最后一次搜索的结果。 */
+    private var generation = 0
+
+    private fun doSearch(raw: String) {
+        val kw = raw.trim()
+        if (kw.isEmpty()) return
+        val gen = ++generation
+        allResults = emptyList()
+        selectedSource = null
+        cardAdapter.submit(emptyList())
+        empty.visibility = View.GONE
+        chips.visibility = View.GONE
+        completionRow.visibility = View.GONE
+        resultTitle.text = getString(R.string.tv_search_result_of, kw)
+        resultCount.text = getString(R.string.tv_search_counting)
+        statusLine.text = getString(R.string.tv_search_status_searching)
+        hideToast()
+
+        lifecycleScope.launch {
+            var effective = kw
+            if (PinyinIndex.isLatinQuery(kw)) {
+                runCatching { resolvePinyin(kw) }.getOrNull()?.let { effective = it }
+                if (gen != generation) return@launch
+                if (effective != kw) {
+                    resultTitle.text = getString(R.string.tv_search_result_of, effective)
+                }
+            }
+            services.prefs.addSearchHistory(effective)
+            val result = runCatching { services.api.search(effective) }
+            if (gen != generation) return@launch
+            result.onFailure { err ->
+                statusLine.text = err.message ?: getString(R.string.tv_retry)
+                resultCount.text = getString(R.string.tv_search_count_failed)
+                empty.visibility = View.VISIBLE
+                empty.text = getString(R.string.tv_retry)
+            }
+            val list = result.getOrNull() ?: emptyList()
+            if (list.isEmpty()) {
+                if (result.isSuccess) {
+                    statusLine.text = getString(R.string.tv_search_status_empty, effective)
+                    resultCount.text = getString(R.string.tv_search_count_none)
+                    empty.visibility = View.VISIBLE
+                    empty.text = getString(R.string.tv_no_result)
+                }
+                return@launch
+            }
+            allResults = list
+            empty.visibility = View.GONE
+            resultCount.text = getString(R.string.tv_search_count_done, list.size)
+            statusLine.text = getString(
+                R.string.tv_search_status_done,
+                list.size,
+                list.map { it.source }.filter { it.isNotBlank() }.distinct().size,
+                list.count { it.verified }
+            )
+            completionChip.text = effective
+            barHint.text = getString(R.string.tv_search_bar_done, list.size)
+            completionRow.visibility = View.VISIBLE
+            TvTitleIndex.remember(this@TvSearchActivity, list.map { it.title })
+            buildSourceChips(list)
+            applyFilter(null)
+            showToast(getString(R.string.tv_search_toast_more, list.size))
+        }
+    }
+
+    private suspend fun resolvePinyin(raw: String): String? {
+        val q = raw.trim()
+        if (q.length < 2) return null
+        TvTitleIndex.awaitPrime()
+        var hit = TvTitleIndex.suggest(q, 1).firstOrNull()
+        if (hit == null && !TvTitleIndex.isDeep) {
+            TvTitleIndex.expandInBackground(this, services)
+            TvTitleIndex.awaitExpand()
+            hit = TvTitleIndex.suggest(q, 1).firstOrNull()
+        }
+        return hit
+    }
+
+    private fun buildSourceChips(list: List<SearchItem>) {
+        val grouped = list.groupBy { friendlySource(it.source).ifEmpty { getString(R.string.tv_search_source_unknown) } }
+        val chipsList = buildList {
+            add(SourceChip("", getString(R.string.tv_search_chip_all, list.size)))
+            grouped.entries.sortedByDescending { it.value.size }.forEach { (source, items) ->
+                add(SourceChip(source, "$source ${items.size}"))
             }
         }
-        return super.dispatchKeyEvent(event)
+        chipAdapter.submit(chipsList, null)
+        chips.visibility = View.VISIBLE
+        updateFocusChain()
     }
+
+    private fun selectSource(key: String?) {
+        selectedSource = key
+        applyFilter(key)
+    }
+
+    private fun applyFilter(key: String?) {
+        val filtered = if (key == null) allResults else allResults.filter {
+            friendlySource(it.source).ifEmpty { getString(R.string.tv_search_source_unknown) } == key
+        }
+        cardAdapter.submit(filtered.map { it.toCard() })
+        chipAdapter.submit(currentChips(), key)
+        // 每次换结果/换来源都回到第一行，避免沿用了上一批结果的滚动偏移
+        results.scrollToPosition(0)
+        if (pendingAutoFocusResults) {
+            pendingAutoFocusResults = false
+            if (filtered.isNotEmpty()) {
+                results.post { results.requestFocus() }
+            }
+        }
+    }
+
+    private fun currentChips(): List<SourceChip> {
+        if (allResults.isEmpty()) return emptyList()
+        val grouped = allResults.groupBy { friendlySource(it.source).ifEmpty { "片源" } }
+        return buildList {
+            add(SourceChip("", getString(R.string.tv_search_chip_all, allResults.size)))
+            grouped.entries.sortedByDescending { it.value.size }.forEach { (source, items) ->
+                add(SourceChip(source, "$source ${items.size}"))
+            }
+        }
+    }
+
+    private fun SearchItem.toCard(): SearchCard = SearchCard(
+        id = "$url|$password|$title",
+        title = title.ifBlank { datetime },
+        meta = buildString {
+            if (tags.isNotEmpty()) append(tags.joinToString(" · "))
+            val site = friendlySource(source)
+            if (site.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append(site)
+            }
+            if (isBlank()) append(datetime)
+        },
+        poster = TvTitleIndex.posterFor(title),
+        badge = badgeOf(source),
+        item = this
+    )
+
+    private fun badgeOf(source: String): String = friendlySource(source).take(2)
+
+    /**
+     * 服务端给的是插件 id（plugin.haitunsou），直接铺在筛选胶囊上太生硬，
+     * 这里转成中文站名；没收录的就去掉 plugin. 前缀原样展示。
+     */
+    private fun friendlySource(raw: String): String {
+        // 服务端格式是 plugin:haitunsou（也有 plugin.haitunsou 的写法），统一取最后一段
+        val id = raw.trim().lowercase().substringAfterLast(':').substringAfterLast('.')
+        if (id.isEmpty()) return ""
+        SOURCE_NAMES[id]?.let { return it }
+        return id.replaceFirstChar { it.uppercaseChar() }
+    }
+
+    // ---- 热门推荐（未搜索时的初始态） ----
+
+    private fun refreshHot() {
+        if (hasSearched) return
+        val hot = TvTitleIndex.hotItems()
+        resultTitle.text = getString(R.string.tv_search_hot_title)
+        resultCount.text = if (hot.isEmpty()) {
+            getString(R.string.tv_search_pool_loading)
+        } else {
+            getString(R.string.tv_search_count_hot, hot.size)
+        }
+        statusLine.text = getString(R.string.tv_search_hot_line)
+        if (hot.isEmpty()) {
+            cardAdapter.submit(emptyList())
+            empty.visibility = View.VISIBLE
+            empty.text = getString(R.string.tv_search_pool_loading)
+            return
+        }
+        empty.visibility = View.GONE
+        cardAdapter.submit(
+            hot.map {
+                SearchCard(
+                    id = "hot|${it.title}",
+                    title = it.title,
+                    meta = it.meta,
+                    poster = it.poster.ifBlank { TvTitleIndex.posterFor(it.title).orEmpty() }
+                )
+            }
+        )
+    }
+
+    // ---- 焦点 ----
 
     private fun isInside(view: View?, parent: View?): Boolean {
         if (view == null || parent == null) return false
@@ -218,188 +661,161 @@ class TvSearchActivity : AppCompatActivity() {
         return false
     }
 
-    private fun focusChip(grid: HorizontalGridView, index: Int = 0): Boolean {
-        if (grid.visibility != View.VISIBLE) return false
-        if ((grid.adapter?.itemCount ?: 0) <= index) return false
-        grid.scrollToPosition(index)
-        grid.post { grid.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus() }
-        return true
+    private fun updateFocusChain() {
+        val candidateVisible = candidate.visibility == View.VISIBLE
+        val chipVisible = chips.visibility == View.VISIBLE
+        val tab = tabs.getOrNull(1) ?: return
+        val firstKey = keyboard.firstKeyId
+
+        field.nextFocusDownId = if (candidateVisible) candidate.id else firstKey
+        input.nextFocusDownId = if (candidateVisible) candidate.id else firstKey
+        candidate.nextFocusUpId = field.id
+        candidate.nextFocusDownId = firstKey
+        tabs.forEach { it.nextFocusDownId = firstKey }
+        tab.nextFocusUpId = if (candidateVisible) candidate.id else field.id
+        chips.nextFocusUpId = View.NO_ID
+        chips.nextFocusDownId = results.id
+        results.nextFocusUpId = if (chipVisible) chips.id else firstKey
+    }
+
+    private fun focusTab(): Boolean {
+        val index = TAB_MODES.indexOf(mode).coerceAtLeast(0)
+        val tab = tabs.getOrNull(index) ?: return false
+        return tab.requestFocus()
     }
 
     private fun focusFirstResult(): Boolean {
-        if (resultAdapter.itemCount <= 0) return false
-        // 直接还给结果列表（它会记住上次焦点位置），拿不到焦点再退回第一条
-        if (results.requestFocus()) return true
+        if (cardAdapter.itemCount <= 0) return false
+        results.scrollToPosition(0)
         results.post { results.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
         return true
     }
 
-    /** 当前焦点在结果列表里是第几条，取不到返回 -1 */
-    private fun resultPosition(): Int {
-        val child = results.focusedChild ?: return -1
-        return results.getChildAdapterPosition(child)
+    private fun focusRight(): Boolean {
+        val target: View = if (chips.visibility == View.VISIBLE) chips else results
+        if (chips.visibility == View.VISIBLE) {
+            chips.scrollToPosition(0)
+            chips.post { chips.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+            return true
+        }
+        return focusFirstResult()
     }
 
-    private fun moveFocusUp(): Boolean {
-        val cur = currentFocus ?: return false
-        val keyRow = keyboard.rowIndexOf(cur)
-        if (keyRow >= 0) {
-            // 键盘第一行再往上回到搜索栏，其余行交给键盘内部
-            return keyRow == 0 && (input.requestFocus() || submit.requestFocus())
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (dirOverlay.visibility == View.VISIBLE) {
+            if (handleDirectoryKey(event)) return true
+            return super.dispatchKeyEvent(event)
         }
-        return when {
-            // 列表里还有上一条就继续往上翻，翻到第一条才跳回胶囊行
-            isInside(cur, results) ->
-                if (resultPosition() > 0) false
-                else focusChip(historyRow) || focusChip(hotRow) || input.requestFocus()
-            isInside(cur, historyRow) -> focusChip(hotRow) || input.requestFocus()
-            isInside(cur, hotRow) -> input.requestFocus()
-            else -> false
-        }
-    }
-
-    private fun moveFocusDown(): Boolean {
-        val cur = currentFocus ?: return false
-        val keyRow = keyboard.rowIndexOf(cur)
-        if (keyRow >= 0) return false // 键盘内部下移交给系统默认
-        return when {
-            isInside(cur, hotRow) -> focusChip(historyRow) || focusFirstResult()
-            isInside(cur, historyRow) -> focusFirstResult()
-            cur === input || cur === submit || isInside(cur, input) || isInside(cur, submit) ->
-                if (keyboard.visibility == View.VISIBLE) {
-                    keyboard.focusFirstKey()
-                    true
-                } else {
-                    focusChip(hotRow) || focusChip(historyRow) || focusFirstResult()
-                }
-            else -> false
-        }
-    }
-
-    /** 热门搜索：优先取豆瓣热门片名，取不到则退回影库片名 */
-    private fun loadHotSearches() {
-        lifecycleScope.launch {
-            val titles = runCatching {
-                services.api.doubanHome().items.map { it.title }
-            }.getOrElse { emptyList() }
-            val fallback = if (titles.isEmpty()) {
-                runCatching { services.api.listLibrary("all", "").map { it.title } }
-                    .getOrElse { emptyList() }
-            } else emptyList()
-            val hot = (titles + fallback).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10)
-            if (hot.isEmpty()) return@launch
-            titlePool.addAll(hot)
-            hotChipAdapter.submit(hot)
-            if (keyboard.visibility != View.VISIBLE) {
-                hotLabel.visibility = View.VISIBLE
-                hotRow.visibility = View.VISIBLE
-            }
-            updateFocusChain()
-        }
-    }
-
-    /** 首字母缩写（如 ljswr）先换算成真实片名再搜 */
-    private suspend fun resolvePinyinQuery(raw: String): String? {
-        if (!PinyinIndex.isLatinQuery(raw)) return null
-        val q = raw.trim()
-        if (q.length < 2) return null
-        ensureTitlePool()
-        return titlePool
-            .map { it to PinyinIndex.matchScore(it, q) }
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }
-            ?.first
-    }
-
-    private suspend fun ensureTitlePool() {
-        if (titlePoolLoaded) return
-        runCatching { services.api.listLibrary("all", "").map { it.title } }
-            .getOrNull()?.let { titlePool.addAll(it) }
-        runCatching { services.api.listHistory().map { it.title } }
-            .getOrNull()?.let { titlePool.addAll(it) }
-        titlePool.addAll(services.prefs.getSearchHistory())
-        titlePoolLoaded = true
-    }
-
-    private fun bindHistory() {
-        val history = services.prefs.getSearchHistory()
-        val show = history.isNotEmpty() && keyboard.visibility != View.VISIBLE
-        historyLabel.visibility = if (show) View.VISIBLE else View.GONE
-        historyRow.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) chipAdapter.submit(history)
-        updateFocusChain()
-    }
-
-    /** 按当前显示情况串好 输入框 → 热门 → 历史 → 结果 的遥控焦点 */
-    private fun updateFocusChain() {
-        val keyboardVisible = keyboard.visibility == View.VISIBLE
-        val hotVisible = hotRow.visibility == View.VISIBLE
-        val historyVisible = historyRow.visibility == View.VISIBLE
-        val firstRow = when {
-            hotVisible -> hotRow
-            historyVisible -> historyRow
-            else -> results
-        }
-        input.nextFocusDownId = when {
-            keyboardVisible -> keyboard.firstKeyId
-            else -> firstRow.id
-        }
-        submit.nextFocusDownId = when {
-            keyboardVisible -> keyboard.firstKeyId
-            else -> firstRow.id
-        }
-        if (hotVisible) {
-            hotRow.nextFocusUpId = input.id
-            hotRow.nextFocusDownId = if (historyVisible) historyRow.id else results.id
-        }
-        if (historyVisible) {
-            historyRow.nextFocusUpId = if (hotVisible) hotRow.id else input.id
-            historyRow.nextFocusDownId = results.id
-        }
-        results.nextFocusUpId = when {
-            historyVisible -> historyRow.id
-            hotVisible -> hotRow.id
-            else -> input.id
-        }
-    }
-
-    private fun doSearch(raw: String) {
-        val kw = raw.trim()
-        if (kw.isEmpty()) {
-            showStatus(getString(R.string.tv_search_hint))
-            return
-        }
-        resultAdapter.submit(emptyList())
-        results.isFocusable = false
-        showStatus("正在搜索「$kw」…")
-        lifecycleScope.launch {
-            val resolved = runCatching { resolvePinyinQuery(kw) }.getOrNull()
-            val effective = resolved ?: kw
-            if (resolved != null && resolved != kw) {
-                showStatus("首字母匹配到《$resolved》，正在搜索…")
-            }
-            services.prefs.addSearchHistory(effective)
-            bindHistory()
-            runCatching { services.api.search(effective) }
-                .onSuccess { list ->
-                    resultAdapter.submit(list)
-                    results.isFocusable = list.isNotEmpty()
-                    if (list.isEmpty()) {
-                        showStatus(getString(R.string.tv_no_result))
-                    } else {
-                        hideStatus()
-                        results.post { results.requestFocus() }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val cur = currentFocus
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (cur != null && isInside(cur, leftPanel)) {
+                        val inKeyboard = keyboard.rowIndexOf(cur) >= 0
+                        val isTab = tabs.contains(cur)
+                        // 只有键盘最右列 / 最后一个分段才跨栏，否则交给默认右移
+                        val atEdge = when {
+                            isTab -> cur === tabs.lastOrNull()
+                            inKeyboard -> (cur.x + cur.width / 2f) > keyboard.width * 0.78f
+                            else -> true
+                        }
+                        if (atEdge && focusRight()) return true
                     }
                 }
-                .onFailure { err ->
-                    showStatus(err.message ?: getString(R.string.tv_retry))
-                    status.setOnClickListener { doSearch(kw) }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (isInside(cur, chips) || isInside(cur, results)) {
+                        keyboard.focusFirstKey()
+                        return true
+                    }
                 }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    // 焦点在结果网格里先按行跳：Leanback 在「焦点是程序设置」时会失步，
+                    // 按↓只走一行就卡住、也不再滚动。
+                    if (cur != null && isInside(cur, results) && stepResults(-1)) return true
+                    if (moveUp(cur)) return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (cur != null && isInside(cur, results) && stepResults(1)) return true
+                    if (moveDown(cur)) return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun moveUp(cur: View?): Boolean {
+        if (cur == null) return false
+        val row = keyboard.rowIndexOf(cur)
+        if (row == 0) return focusTab()
+        if (cur === candidate) {
+            field.requestFocus()
+            return true
+        }
+        if (tabs.contains(cur)) {
+            if (candidate.visibility == View.VISIBLE) candidate.requestFocus() else field.requestFocus()
+            return true
+        }
+        if (isInside(cur, results)) {
+            val child = results.focusedChild
+            val pos = if (child != null) results.getChildAdapterPosition(child) else -1
+            if (pos >= 0 && pos < RESULT_COLUMNS) {
+                if (chips.visibility == View.VISIBLE) {
+                    chips.scrollToPosition(0)
+                    chips.post { chips.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+                    return true
+                }
+                return focusTab()
+            }
+        }
+        return false
+    }
+
+    private fun moveDown(cur: View?): Boolean {
+        if (cur == null) return false
+        if (cur === field || cur === input) {
+            if (candidate.visibility == View.VISIBLE) {
+                candidate.requestFocus()
+            } else {
+                keyboard.focusFirstKey()
+            }
+            return true
+        }
+        if (cur === candidate) {
+            keyboard.focusFirstKey()
+            return true
+        }
+        if (tabs.contains(cur)) {
+            keyboard.focusFirstKey()
+            return true
+        }
+        if (keyboard.rowIndexOf(cur) == keyboard.lastRowIndex()) return false
+        if (isInside(cur, chips)) return focusFirstResult()
+        return false
+    }
+
+    /** 结果网格按行上下移动；到边界返回 false，交给上层逻辑（回筛选行 / 回键盘）。 */
+    private fun stepResults(deltaRows: Int): Boolean =
+        TvFocus.stepRow(results, RESULT_COLUMNS, deltaRows)
+
+    private fun showKeyboardFocus() {
+        keyboard.post { keyboard.focusFirstKey() }
+    }
+
+    // ---- 提示浮层 ----
+
+    private fun showToast(text: String) {
+        toastJob?.cancel()
+        toast.text = text
+        toast.visibility = View.VISIBLE
+        toastJob = lifecycleScope.launch {
+            delay(3600L)
+            toast.visibility = View.GONE
         }
     }
 
-    private fun play(item: SearchItem) {
-        showDirectory(item)
+    private fun hideToast() {
+        toastJob?.cancel()
+        toast.visibility = View.GONE
     }
 
     // ---- 目录浮层：先看目录，选文件再播 ----
@@ -408,39 +824,124 @@ class TvSearchActivity : AppCompatActivity() {
     private var dirFiles: List<ShareFileItem> = emptyList()
 
     private fun showDirectory(item: SearchItem) {
+        dirJob?.cancel()
         dirItem = item
         dirFiles = emptyList()
         dirAdapter.submit(emptyList())
         dirTitle.text = item.title.ifBlank { "目录" }
         dirStatus.text = "正在读取目录…"
         dirStatus.visibility = View.VISIBLE
+        dirGrid.visibility = View.GONE
+        dirActions.visibility = View.GONE
+        (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         dirOverlay.visibility = View.VISIBLE
-        lifecycleScope.launch {
-            val videos = runCatching { services.api.inspectShare(item.url, item.password) }
-                .getOrNull().let { pickShareVideos(it.orEmpty()) }
+        dirOverlay.requestFocus()
+        dirJob = lifecycleScope.launch {
+            var lastError: Throwable? = null
+            var videos: List<ShareFileItem> = emptyList()
+            for (attempt in 1..3) {
+                try {
+                    videos = pickShareVideos(
+                        services.api.inspectShare(item.url, item.password, timeoutSeconds = 60L)
+                    )
+                    if (videos.isNotEmpty()) break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    val retryable = e !is ApiException ||
+                        e.statusCode == 408 || e.statusCode == 429 || e.statusCode >= 500
+                    if (!retryable) break
+                }
+                if (attempt < 3) delay(700L)
+            }
             if (dirItem !== item || dirOverlay.visibility != View.VISIBLE) return@launch
             dirFiles = videos
             if (videos.isEmpty()) {
-                dirStatus.text = "没读到目录，按确认直接开始播放"
-                dirStatus.visibility = View.VISIBLE
+                val reason = lastError?.message?.takeIf { it.isNotBlank() }
+                    ?: "分享中未找到可播放的视频文件"
+                dirStatus.text = "目录读取失败：$reason\n可重试，或直接播放默认视频"
+                dirActions.visibility = View.VISIBLE
+                (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                dirRetry.requestFocus()
             } else {
-                dirStatus.text = "共 ${videos.size} 个文件 · 选中即播"
-                dirStatus.visibility = View.VISIBLE
-                dirAdapter.submit(videos)
-                dirGrid.post { dirGrid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+                dirStatus.text = "共 ${videos.size} 个文件 · 方向键选择，确认播放"
+                dirGrid.visibility = View.VISIBLE
+                (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                dirAdapter.submit(videos) {
+                    if (dirItem === item && dirOverlay.visibility == View.VISIBLE) {
+                        focusDirFile(0)
+                    }
+                }
             }
         }
     }
 
+    private fun focusDirFile(position: Int) {
+        val count = dirAdapter.itemCount
+        if (count <= 0 || dirGrid.visibility != View.VISIBLE) return
+        val target = position.coerceIn(0, count - 1)
+        dirGrid.scrollToPosition(target)
+        dirGrid.post {
+            val holder = dirGrid.findViewHolderForAdapterPosition(target)
+            if (holder != null) {
+                holder.itemView.requestFocus()
+            } else {
+                dirGrid.requestFocus()
+                dirGrid.post { focusDirFile(target) }
+            }
+        }
+    }
+
+    private fun dirPosition(): Int {
+        val child = dirGrid.focusedChild ?: return -1
+        return dirGrid.getChildAdapterPosition(child).takeIf { it >= 0 } ?: -1
+    }
+
+    private fun handleDirectoryKey(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && dirAdapter.itemCount > 0 && dirGrid.visibility == View.VISIBLE) {
+            val pos = dirPosition()
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (pos < 0) {
+                        focusDirFile(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) dirAdapter.itemCount - 1 else 0)
+                    } else {
+                        val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                        focusDirFile((pos + step).coerceIn(0, dirAdapter.itemCount - 1))
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    val target = if (pos >= 0) pos else 0
+                    focusDirFile(target)
+                    if (pos >= 0) {
+                        dirAdapter.itemAt(target)?.let { file ->
+                            dirItem?.let { startFromDirectory(file, it) }
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun hideDirectory() {
+        dirJob?.cancel()
         dirOverlay.visibility = View.GONE
+        (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         dirItem = null
-        results.post { results.requestFocus() }
+        dirFiles = emptyList()
+        dirAdapter.submit(emptyList())
+        results.post {
+            if (cardAdapter.itemCount > 0) results.requestFocus() else showKeyboardFocus()
+        }
     }
 
     private fun startFromDirectory(chosen: ShareFileItem?, item: SearchItem) {
+        dirJob?.cancel()
         dirOverlay.visibility = View.GONE
-        showStatus(getString(R.string.tv_preparing))
+        showToast(getString(R.string.tv_preparing))
         lifecycleScope.launch {
             runCatching {
                 if (chosen != null && dirFiles.isNotEmpty()) {
@@ -448,26 +949,54 @@ class TvSearchActivity : AppCompatActivity() {
                 } else {
                     playSearchItem(this@TvSearchActivity, services.api, item)
                 }
-            }.onSuccess { hideStatus() }
-                .onFailure { err ->
-                    showStatus("打开片源失败：${err.message}")
-                    status.requestFocus()
-                }
+            }.onFailure { err ->
+                showToast("打开片源失败：${err.message}")
+            }
         }
     }
 
-    private fun showStatus(msg: String) {
-        status.visibility = View.VISIBLE
-        status.text = msg
+    override fun onBackPressed() {
+        if (dirOverlay.visibility == View.VISIBLE) {
+            hideDirectory()
+            return
+        }
+        super.onBackPressed()
     }
 
-    private fun hideStatus() {
-        status.visibility = View.GONE
-        status.setOnClickListener(null)
+    override fun onDestroy() {
+        TvTitleIndex.onChanged = null
+        suggestJob?.cancel()
+        dirJob?.cancel()
+        toastJob?.cancel()
+        super.onDestroy()
     }
 
     companion object {
         private const val EXTRA_KEYWORD = "keyword"
+        private const val RESULT_COLUMNS = 5
+
+        /** 卡片宽度 / 高度（含内边距）：设计稿 755 × 1130，卡片始终按屏幕高度立起来 */
+        private const val PANEL_ASPECT = 1.36f
+
+        /** 插件 id → 站名；只影响展示，不影响筛选用的原始值 */
+        private val SOURCE_NAMES = mapOf(
+            "haitunsou" to "海豚搜",
+            "xiaokupan" to "小酷盘",
+            "yingso" to "影搜",
+            "wanou" to "玩偶哥哥",
+            "meitizy" to "美剧资源",
+            "ash" to "ASH",
+            "488run" to "488盘",
+            "feikuai" to "飞快盘",
+            "btbtlb" to "BT之家"
+        )
+
+        private val TAB_MODES = listOf(
+            TvSearchKeyboard.Mode.KEYBOARD,
+            TvSearchKeyboard.Mode.PINYIN,
+            TvSearchKeyboard.Mode.LETTER,
+            TvSearchKeyboard.Mode.NUMBER
+        )
 
         fun start(context: Context, keyword: String = "") {
             context.startActivity(

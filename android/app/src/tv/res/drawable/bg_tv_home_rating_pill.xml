@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hero 元信息行里的「评分 8.1」胶囊：白描边 + 深底，和年份胶囊同一套语言 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#59000000" />
+    <stroke
+        android:width="1dp"
+        android:color="#B3FFFFFF" />
+    <corners android:radius="100dp" />
+</shape>

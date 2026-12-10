@@ -1,41 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 影院深色 + 月光蓝，遥控器焦点发光边框用（MarcoMovie 式深蓝黑大屏） -->
-    <color name="tv_cinema">#0B1120</color>
-    <color name="tv_cinema_deep">#070C16</color>
-    <color name="tv_surface">#111827</color>
-    <color name="tv_card">#131C31</color>
-    <color name="tv_card_elevated">#1A2744</color>
-    <color name="tv_accent">#38BDF8</color>
-    <color name="tv_accent_deep">#2563EB</color>
-    <color name="tv_accent_start">#38BDF8</color>
-    <color name="tv_accent_end">#2563EB</color>
-    <color name="tv_accent_press">#1D4ED8</color>
+    <!-- 近黑影院底 + 亮蓝强调（对齐 Marco Movie 大屏观感） -->
+    <color name="tv_cinema">#0A0B0D</color>
+    <color name="tv_cinema_deep">#07080A</color>
+    <color name="tv_surface">#121417</color>
+    <color name="tv_card">#17191D</color>
+    <color name="tv_card_elevated">#1F2329</color>
+    <color name="tv_accent">#4D8BFF</color>
+    <color name="tv_accent_deep">#2E6BFF</color>
+    <color name="tv_accent_start">#4D8BFF</color>
+    <color name="tv_accent_end">#2E6BFF</color>
+    <color name="tv_accent_press">#1F55D8</color>
     <color name="tv_on_primary">#FFFFFF</color>
-    <color name="tv_glow">#CC38BDF8</color>
-    <color name="tv_glow_white">#E6FFFFFF</color>
-    <color name="tv_text">#F8FAFC</color>
-    <color name="tv_text_secondary">#94A3B8</color>
-    <color name="tv_text_hint">#64748B</color>
-    <color name="tv_stroke">#334155</color>
-    <color name="tv_divider">#243049</color>
+    <color name="tv_glow">#B34D8BFF</color>
+    <color name="tv_glow_white">#F2FFFFFF</color>
+    <color name="tv_text">#F4F5F7</color>
+    <color name="tv_text_secondary">#9AA0AA</color>
+    <color name="tv_text_hint">#6B7280</color>
+    <color name="tv_hot_rank">#F0B45A</color>
+    <color name="tv_stroke">#2A2E35</color>
+    <color name="tv_divider">#23262C</color>
     <color name="tv_verified">#34D399</color>
-    <color name="tv_warning">#FACC15</color>
+    <color name="tv_warning">#F5C451</color>
     <color name="tv_error">#FCA5A5</color>
-    <color name="tv_placeholder">#1E293B</color>
-    <color name="tv_scrim">#CC0B1120</color>
+    <color name="tv_placeholder">#1A1D22</color>
+    <color name="tv_scrim">#CC08090B</color>
     <color name="tv_white">#FFFFFF</color>
-    <color name="tv_progress_track">#334155</color>
-    <color name="tv_disabled">#475569</color>
+    <color name="tv_progress_track">#33373F</color>
+    <color name="tv_disabled">#4B5158</color>
 
-    <!-- 悬浮 Dock -->
-    <color name="tv_dock_bg">#D90E1626</color>
-    <color name="tv_dock_border">#2E3D5C</color>
-    <color name="tv_dock_text">#B6C2D6</color>
+    <!-- 左侧竖向导航栏 -->
+    <color name="tv_rail_bg">#F01D2025</color>
+    <color name="tv_rail_border">#2E323A</color>
+    <color name="tv_rail_text">#A6ACB6</color>
+    <color name="tv_rail_item_active">#262E6BFF</color>
+    <color name="tv_rail_item_focus">#2EFFFFFF</color>
+
+    <!-- 搜索页（深蓝黑 + 分段控件 + 遥控键盘） -->
+    <color name="tv_search_bg">#0B0E15</color>
+    <color name="tv_search_bg_deep">#070910</color>
+    <color name="tv_search_panel">#1C202B</color>
+    <color name="tv_search_panel_edge">#26FFFFFF</color>
+    <color name="tv_search_field">#0F1219</color>
+    <color name="tv_search_key">#161A24</color>
+    <color name="tv_search_key_text">#E8EBF1</color>
+    <color name="tv_search_key_action">#262B37</color>
+    <color name="tv_search_key_accent">#333845</color>
+    <color name="tv_search_key_focus_text">#0E1118</color>
+    <color name="tv_search_segment">#262B36</color>
+    <color name="tv_search_segment_on">#3D4250</color>
+    <color name="tv_search_pill">#262B38</color>
+    <color name="tv_search_bar">#1E222C</color>
+    <color name="tv_search_tag">#313644</color>
+    <color name="tv_search_muted">#8C93A1</color>
+    <color name="tv_search_chip_on">#DFE3EA</color>
+    <color name="tv_search_chip_on_text">#12151C</color>
+    <color name="tv_search_toast">#262A36</color>
+    <color name="tv_search_white">#F2F4F8</color>
+    <!-- 来源角标（海报左上角） -->
+    <color name="tv_badge_blue">#8FC7FF</color>
+    <color name="tv_badge_mint">#8FE3C7</color>
+    <color name="tv_badge_amber">#FFD79A</color>
+    <color name="tv_badge_pink">#FFB5C8</color>
+    <color name="tv_badge_violet">#C7B8FF</color>
 
     <!-- Hero 氛围底（无横版剧照时的渐变占位） -->
-    <color name="tv_backdrop_a">#16233F</color>
-    <color name="tv_backdrop_b">#0B1120</color>
-    <color name="tv_hero_scrim_top">#000B1120</color>
-    <color name="tv_hero_scrim_bottom">#F20B1120</color>
+    <color name="tv_backdrop_a">#16181D</color>
+    <color name="tv_backdrop_b">#08090B</color>
+    <color name="tv_hero_scrim_top">#0008090B</color>
+    <color name="tv_hero_scrim_bottom">#F208090B</color>
 </resources>

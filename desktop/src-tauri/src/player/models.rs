@@ -50,6 +50,14 @@ pub struct PlayerLaunchArgs {
     #[serde(default)]
     pub room_id: Option<String>,
     #[serde(default)]
+    pub episode_id: Option<i64>,
+    #[serde(default)]
+    pub is_host: Option<bool>,
+    #[serde(default)]
+    pub allow_member_control: Option<bool>,
+    #[serde(default)]
+    pub current_user_id: Option<i64>,
+    #[serde(default)]
     pub poster_path: Option<String>,
     #[serde(default)]
     pub resume_sec: Option<f64>,
@@ -95,6 +103,8 @@ pub struct PlaybackState {
     pub active: bool,
     pub title: String,
     pub current_fid: String,
+    #[serde(default)]
+    pub episode_id: i64,
     pub episode_name: String,
     pub file_name: String,
     pub current_index: usize,

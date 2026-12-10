@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 功能键（空格/退格/清空）：比字母键亮一档 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#F0F2F7" />
+            <corners android:radius="@dimen/tv_search_key_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_key_action" />
+            <corners android:radius="@dimen/tv_search_key_radius" />
+        </shape>
+    </item>
+</selector>

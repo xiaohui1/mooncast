@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 遥控键盘按键文字：获焦时按键翻白，文字转深色 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_search_key_focus_text" />
+    <item android:color="@color/tv_search_key_text" />
+</selector>

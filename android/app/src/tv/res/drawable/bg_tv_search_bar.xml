@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 输入状态条：显示「dx 无匹配字 · 可直接搜索」 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/tv_search_bar" />
+    <corners android:radius="@dimen/tv_search_bar_radius" />
+</shape>

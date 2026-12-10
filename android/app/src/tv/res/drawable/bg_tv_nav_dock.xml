@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顶部居中悬浮导航胶囊：深色玻璃底 + 1dp 白描边，仿 MarcoMovie TV 顶部 dock -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#B80B1320" />
+    <corners android:radius="100dp" />
+    <stroke android:width="1dp" android:color="#29FFFFFF" />
+</shape>

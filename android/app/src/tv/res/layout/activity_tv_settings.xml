@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_cinema">
+
+<ScrollView
     android:id="@+id/settings_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_cinema"
     android:fillViewport="true"
-    android:paddingStart="@dimen/tv_page_padding"
-    android:paddingTop="28dp"
-    android:paddingEnd="@dimen/tv_page_padding"
-    android:paddingBottom="28dp">
+    android:paddingStart="@dimen/tv_content_padding_start"
+    android:paddingTop="@dimen/tv_content_padding_top"
+    android:paddingEnd="@dimen/tv_content_padding_end"
+    android:paddingBottom="@dimen/tv_settings_padding_v">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -20,8 +24,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/tv_tab_settings"
-            android:textColor="@color/tv_accent"
-            android:textSize="@dimen/tv_section_title_size"
+            android:textColor="@color/tv_text"
+            android:textSize="@dimen/tv_page_title_size"
             android:textStyle="bold" />
 
         <!-- 账号与线路 -->
@@ -38,25 +42,25 @@
                 android:layout_height="wrap_content"
                 android:text="@string/tv_group_account"
                 android:textColor="@color/tv_text"
-                android:textSize="16sp"
+                android:textSize="@dimen/tv_settings_title_size"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/settings_line"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
                 android:textColor="@color/tv_accent"
-                android:textSize="15sp"
+                android:textSize="@dimen/tv_settings_value_size"
                 tools:text="当前线路：http://192.168.1.8:5220" />
 
             <TextView
                 android:id="@+id/settings_account"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="@dimen/tv_small_gap"
                 android:textColor="@color/tv_text_secondary"
-                android:textSize="14sp"
+                android:textSize="@dimen/tv_settings_label_size"
                 tools:text="账号：guest" />
 
             <Button
@@ -64,7 +68,7 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
                 android:text="@string/tv_lan_push" />
 
             <Button
@@ -72,7 +76,7 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/tv_card_spacing"
                 android:text="@string/tv_sync_key" />
         </LinearLayout>
 
@@ -80,7 +84,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="@dimen/tv_settings_section_gap"
             android:background="@drawable/bg_tv_card"
             android:orientation="vertical"
             android:padding="20dp">
@@ -90,13 +94,13 @@
                 android:layout_height="wrap_content"
                 android:text="@string/tv_group_playback"
                 android:textColor="@color/tv_text"
-                android:textSize="16sp"
+                android:textSize="@dimen/tv_settings_title_size"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
                 android:orientation="horizontal">
 
                 <Button
@@ -104,7 +108,7 @@
                     style="@style/Tv.SettingRow"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="12dp"
+                    android:layout_marginEnd="@dimen/tv_card_spacing"
                     android:layout_weight="1"
                     android:text="EXO" />
 
@@ -122,7 +126,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="@dimen/tv_settings_section_gap"
             android:background="@drawable/bg_tv_card"
             android:orientation="vertical"
             android:padding="20dp">
@@ -132,7 +136,7 @@
                 android:layout_height="wrap_content"
                 android:text="@string/tv_group_advanced"
                 android:textColor="@color/tv_text"
-                android:textSize="16sp"
+                android:textSize="@dimen/tv_settings_title_size"
                 android:textStyle="bold" />
 
             <Button
@@ -140,7 +144,7 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
                 android:text="@string/tv_hdmi_off" />
 
             <Button
@@ -148,7 +152,7 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/tv_card_spacing"
                 android:text="并发拉流：自动" />
 
             <Button
@@ -156,7 +160,7 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/tv_card_spacing"
                 android:text="MPV 色彩映射：明亮 (Spline)" />
         </LinearLayout>
 
@@ -164,7 +168,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="@dimen/tv_settings_section_gap"
             android:background="@drawable/bg_tv_card"
             android:orientation="vertical"
             android:padding="20dp">
@@ -174,7 +178,7 @@
                 android:layout_height="wrap_content"
                 android:text="@string/tv_group_danger"
                 android:textColor="@color/tv_error"
-                android:textSize="16sp"
+                android:textSize="@dimen/tv_settings_title_size"
                 android:textStyle="bold" />
 
             <Button
@@ -182,9 +186,17 @@
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
                 android:text="@string/tv_logout"
                 android:textColor="@color/tv_error" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>
+
+    <include
+        android:id="@+id/tv_rail"
+        layout="@layout/view_tv_rail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top" />
+</FrameLayout>

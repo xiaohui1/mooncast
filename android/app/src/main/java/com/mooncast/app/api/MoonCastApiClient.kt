@@ -267,7 +267,8 @@ class MoonCastApiClient(
         sharePwd: String = "",
         titleHint: String = "",
         mediaType: String = "movie",
-        fileIds: List<String> = emptyList()
+        fileIds: List<String> = emptyList(),
+        timeoutSeconds: Long = 25L
     ): PreparePreviewResult = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("share_url", shareUrl)
@@ -279,7 +280,7 @@ class MoonCastApiClient(
             }
             put("client_type", "apk")
         }
-        val obj = requestJson("POST", "/api/v1/preview/prepare", body) as? JSONObject ?: JSONObject()
+        val obj = requestJson("POST", "/api/v1/preview/prepare", body, timeoutSeconds) as? JSONObject ?: JSONObject()
         val sess = obj.optJSONObject("session") ?: JSONObject()
         val play = parsePlayInfo(obj.optJSONObject("play") ?: JSONObject())
         val subs = parseCloudSubtitles(obj.optJSONArray("subtitles") ?: JSONArray())
@@ -296,7 +297,8 @@ class MoonCastApiClient(
     suspend fun switchShareFile(
         sessionId: String,
         shareFid: String,
-        fileName: String
+        fileName: String,
+        timeoutSeconds: Long = 25L
     ): PreparePreviewResult = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("share_fid", shareFid)
@@ -305,7 +307,8 @@ class MoonCastApiClient(
         val obj = requestJson(
             "POST",
             "/api/v1/preview/${encode(sessionId)}/switch-share-file",
-            body
+            body,
+            timeoutSeconds
         ) as? JSONObject ?: JSONObject()
         val sess = obj.optJSONObject("session") ?: JSONObject()
         val play = parsePlayInfo(obj.optJSONObject("play") ?: JSONObject())
@@ -322,12 +325,14 @@ class MoonCastApiClient(
 
     suspend fun inspectShare(
         shareUrl: String,
-        sharePwd: String = ""
+        sharePwd: String = "",
+        timeoutSeconds: Long = 25L
     ): List<ShareFileItem> = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("share_url", shareUrl)
             .put("share_pwd", sharePwd)
-        val obj = requestJson("POST", "/api/v1/share/inspect", body) as? JSONObject ?: JSONObject()
+        // 深目录分享需要逐层请求夸克，25 秒容易在中途超时；目录页单独给更长的读取时间。
+        val obj = requestJson("POST", "/api/v1/share/inspect", body, timeoutSeconds) as? JSONObject ?: JSONObject()
         val arr = obj.optJSONArray("files") ?: JSONArray()
         buildList {
             for (i in 0 until arr.length()) {
@@ -568,14 +573,20 @@ class MoonCastApiClient(
         }
     }
 
-    private fun requestJson(method: String, path: String, body: JSONObject? = null): Any? {
-        return requestJsonWithCookies(method, path, body).first
+    private fun requestJson(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        timeoutSeconds: Long? = null
+    ): Any? {
+        return requestJsonWithCookies(method, path, body, timeoutSeconds).first
     }
 
     private fun requestJsonWithCookies(
         method: String,
         path: String,
-        body: JSONObject? = null
+        body: JSONObject? = null,
+        timeoutSeconds: Long? = null
     ): Pair<Any?, List<String>> {
         val base = baseUrl()
         if (base.isBlank()) {
@@ -597,7 +608,16 @@ class MoonCastApiClient(
         }
 
         val started = System.currentTimeMillis()
-        httpClient.newCall(builder.build()).execute().use { resp ->
+        val client = if (timeoutSeconds != null && timeoutSeconds > 0) {
+            httpClient.newBuilder()
+                .connectTimeout(minOf(10L, timeoutSeconds), TimeUnit.SECONDS)
+                .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .writeTimeout(minOf(15L, timeoutSeconds), TimeUnit.SECONDS)
+                .build()
+        } else {
+            httpClient
+        }
+        client.newCall(builder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             val elapsed = System.currentTimeMillis() - started
             val setCookies = resp.headers("Set-Cookie")

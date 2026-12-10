@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 海报左上角的来源角标：小圆角块，颜色按来源分配 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#8FC7FF" />
+    <corners android:radius="@dimen/tv_search_poster_badge_radius" />
+</shape>

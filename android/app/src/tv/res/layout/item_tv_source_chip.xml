@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 来源筛选胶囊（全部 35 / 玩偶哥哥4K弹幕 2 …） -->
+<com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:focusable="true"
+    android:focusableInTouchMode="false">
+
+    <TextView
+        android:id="@+id/chip_text"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/tv_search_filter_chip_height"
+        android:background="@drawable/bg_tv_source_chip"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:paddingStart="@dimen/tv_search_filter_chip_padding_h"
+        android:paddingEnd="@dimen/tv_search_filter_chip_padding_h"
+        android:textColor="@color/tv_search_chip_label"
+        android:textSize="@dimen/tv_search_chip_size"
+        tools:text="玩偶哥哥4K弹幕 2" />
+</com.mooncast.app.tv.widget.TvFocusCard>

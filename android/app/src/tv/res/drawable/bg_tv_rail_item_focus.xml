@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 获焦态：近白实心胶囊 + 深墨字（压在整屏大图上，实心比描边更醒目） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F2FFFFFF" />
+    <corners android:radius="100dp" />
+</shape>

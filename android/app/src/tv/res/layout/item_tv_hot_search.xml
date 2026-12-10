@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="@dimen/tv_hot_item_gap"
+    android:focusable="true"
+    android:focusableInTouchMode="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/tv_hot_item_height"
+        android:background="@drawable/bg_tv_hot_item"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_hot_item_padding_h"
+        android:paddingEnd="@dimen/tv_hot_item_padding_h">
+
+        <TextView
+            android:id="@+id/hot_rank"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="@dimen/tv_hot_rank_width"
+            android:textColor="@color/tv_hot_rank"
+            android:textSize="@dimen/tv_hot_rank_size"
+            android:textStyle="bold"
+            tools:text="01" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/tv_hot_rank_gap"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/hot_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_text"
+                android:textSize="@dimen/tv_hot_title_size"
+                android:textStyle="bold"
+                tools:text="此刻的生活" />
+
+            <TextView
+                android:id="@+id/hot_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_text_hint"
+                android:textSize="@dimen/tv_hot_meta_size"
+                tools:text="热门剧集 · 确认搜索" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="›"
+            android:textColor="@color/tv_text_hint"
+            android:textSize="@dimen/tv_hot_chevron_size" />
+    </LinearLayout>
+</com.mooncast.app.tv.widget.TvFocusCard>

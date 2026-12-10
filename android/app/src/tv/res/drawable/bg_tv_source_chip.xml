@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 来源筛选胶囊：选中浅底、获焦纯白 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#FFFFFF" />
+            <corners android:radius="@dimen/tv_search_filter_chip_radius" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_search_chip_on" />
+            <corners android:radius="@dimen/tv_search_filter_chip_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#1A1E28" />
+            <corners android:radius="@dimen/tv_search_filter_chip_radius" />
+        </shape>
+    </item>
+</selector>

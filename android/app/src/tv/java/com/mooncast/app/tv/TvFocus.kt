@@ -179,14 +179,25 @@ object TvFocus {
     /** 把焦点交给另一行的第一张卡，行内没有内容时返回 false 交回系统默认寻找。 */
     private fun focusFirst(grid: RecyclerView?): Boolean {
         if (grid == null || grid.adapter?.itemCount?.let { it > 0 } != true) return false
-        grid.scrollToPosition(0)
-        grid.post { grid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        grid.post {
+            // 网格本身可聚焦：requestFocus 会自动落到第一个可见卡片上，
+            // 比拿 adapter position 更可靠（首屏 itemView 还没创建时 position 取不到）。
+            if (!grid.requestFocus()) {
+                grid.scrollToPosition(0)
+                grid.post { grid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+            }
+        }
         return true
     }
 
-    fun setupLeanbackGrid(grid: VerticalGridView, columns: Int) {
-        grid.setNumColumns(columns.coerceAtLeast(1))
+    fun setupLeanbackGrid(grid: VerticalGridView, columns: Int, clipOverflow: Boolean = false) {        grid.setNumColumns(columns.coerceAtLeast(1))
         grid.setHasFixedSize(true)
+        // 这里不要动 windowAlignment：VerticalGridView 的 HIGH/LOW EDGE 是给行对齐用的，
+        // 设成 HIGH_EDGE 后向下滚动会贴住底边，跨到还没创建出来的下一行时直接滚不动。
+        //
+        // 溢出裁剪交给外面的 ClipFrameLayout（见该类注释）：
+        // clipToPadding 会被 Leanback 的 GridLayoutManager 当成排版条件，一开就滚不动；
+        // 只开 clipChildren 又不真裁，卡片会画到网格外面盖住标题。
         grid.clipChildren = false
         grid.clipToPadding = false
         enableCyclicGrid(grid, columns)
@@ -200,15 +211,25 @@ object TvFocus {
         grid: VerticalGridView,
         itemWidthPx: Int,
         spacingPx: Int,
-        maxColumns: Int
+        maxColumns: Int,
+        clipOverflow: Boolean = false
     ) {
         grid.setHasFixedSize(true)
+        // 不要设 windowAlignment：VerticalGridView 的 EDGE 对齐会让 scrollToPosition 贴边，
+        // 结果是焦点行被挪到视口外、看起来「按↓没反应」。
+        // 溢出裁剪由外层 ClipFrameLayout 负责，网格自身两个 clip 开关都必须保持关闭：
+        // clipToPadding 会被 Leanback 拿来判「内容是否超出视口」，一开就滚不动。
         grid.clipChildren = false
         grid.clipToPadding = false
         grid.horizontalSpacing = spacingPx
         grid.verticalSpacing = spacingPx
-        grid.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            applyFitColumns(grid, itemWidthPx, spacingPx, maxColumns)
+        // 注意：绝对不能在 layout 回调里直接改列数——那时 RecyclerView 正在排版，
+        // 改了会对不齐（第一行只排一半、剩下的卡片错位落到下一行）。
+        // 统一 post 到下一帧再算。
+        grid.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+            if (r - l != or - ol) {
+                grid.post { applyFitColumns(grid, itemWidthPx, spacingPx, maxColumns) }
+            }
         }
         grid.post { applyFitColumns(grid, itemWidthPx, spacingPx, maxColumns) }
     }
@@ -223,18 +244,58 @@ object TvFocus {
         val cols = if (available <= itemWidthPx) {
             2
         } else {
-            ((available + spacingPx) / (itemWidthPx + spacingPx))
-                .coerceIn(2, maxColumns.coerceAtLeast(2))
+            // 列宽 = 可用宽度 / 列数，卡片宽度固定，多出来的宽度全变成卡片之间的空隙。
+            // 因此按"最接近目标间距"取整列数（而不是一路向下取整），否则间隙会宽得离谱。
+            val byTarget = Math.round(available.toFloat() / (itemWidthPx + spacingPx))
+            val byFit = available / itemWidthPx // 不重叠的列数上限
+            byTarget.coerceAtMost(byFit).coerceIn(2, maxColumns.coerceAtLeast(2))
         }
         if (appliedColumns[grid] != cols) {
             appliedColumns[grid] = cols
             grid.setNumColumns(cols)
             enableCyclicGrid(grid, cols)
+            // 列数变化后强制重新排版，确保已存在的子项按新列数重排
+            grid.requestLayout()
         }
     }
 
     /** 记录每个网格当前实际列数（BaseGridView 的 getNumColumns 不可见）。 */
     private val appliedColumns = java.util.WeakHashMap<View, Int>()
+
+    /** 已经算出来的实际列数（setupLeanbackGridFit 里算的）。 */
+    fun columnCount(grid: RecyclerView, fallback: Int = 1): Int = appliedColumns[grid] ?: fallback
+
+    /**
+     * 网格按行移动焦点：按 adapter position 加减一整行，并让 RecyclerView 滚到目标位置。
+     *
+     * 为什么不用 Leanback 默认的上下键：焦点是通过代码 requestFocus() 设置时，
+     * BaseGridView 内部记录的 mFocusedChild 会失步，表现就是按↓只走一行、之后既不移动也不滚动。
+     * 返回 false 表示已在首行/末行，交给上层逻辑（回筛选行 / 回键盘 / 回导航栏）。
+     */
+    fun stepRow(grid: VerticalGridView, columns: Int, deltaRows: Int): Boolean {
+        if (columns <= 0) return false
+        val child = grid.focusedChild ?: return false
+        val pos = grid.getChildAdapterPosition(child)
+        if (pos < 0) return false
+        val count = grid.adapter?.itemCount ?: 0
+        val target = pos + deltaRows * columns
+        if (target < 0 || target >= count) return false
+        grid.scrollToPosition(target)
+        focusAt(grid, target)
+        return true
+    }
+
+    /** 滚动后目标行的 ViewHolder 可能下一帧才创建好，取不到就补几帧。 */
+    private fun focusAt(grid: RecyclerView, position: Int, attempt: Int = 0) {
+        grid.post {
+            val holder = grid.findViewHolderForAdapterPosition(position)
+            if (holder != null) {
+                holder.itemView.requestFocus()
+            } else if (attempt < 4) {
+                focusAt(grid, position, attempt + 1)
+            }
+        }
+    }
 
     /** 顶栏 Tab 只做轻微放大，避免焦点框超出 Dock 胶囊。 */
     private const val TAB_FOCUS_SCALE = 1.04f

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 来源筛选胶囊：选中/获焦为浅底深字，其余深底浅灰字 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_search_chip_on_text" />
+    <item android:state_selected="true" android:color="@color/tv_search_chip_on_text" />
+    <item android:color="#B9BFCA" />
+</selector>

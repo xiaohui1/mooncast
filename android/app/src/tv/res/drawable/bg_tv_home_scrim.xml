@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页背景压暗层，两层叠加：
+     1) 左侧横向渐变：只压住标题文案区，右半屏保持透亮，背景图本身才看得清
+        （整屏均匀压暗会让画面发灰发闷，看起来像糊了一层）；
+     2) 底部竖向渐变：压住下方横滑分区，卡片和分区标题才有对比度。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#66000000"
+                android:centerX="0.38"
+                android:endColor="#00000000"
+                android:startColor="#C0000000"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#33000000"
+                android:endColor="#F007080A"
+                android:startColor="#00000000"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

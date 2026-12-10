@@ -33,7 +33,9 @@ class TvSettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_settings)
+        fadeInContent()
         applyTvInsets(findViewById(R.id.settings_root))
+        TvRail.bind(this, TvRail.TAB_SETTINGS)
 
         lineView = findViewById(R.id.settings_line)
         accountView = findViewById(R.id.settings_account)

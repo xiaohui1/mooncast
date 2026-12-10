@@ -6,26 +6,36 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.mooncast.app.R
 import com.mooncast.app.api.WatchHistoryItem
 import com.mooncast.app.tv.formatWatchProgress
 import com.mooncast.app.tv.loadTvPoster
 
-/** 「继续观看」横向行。 */
+/** 「继续观看」横向行。DiffUtil 保证进度更新时不会整行重建、焦点不丢。 */
 class TvContinueAdapter(
     private val onClick: (WatchHistoryItem) -> Unit
-) : RecyclerView.Adapter<TvContinueAdapter.Holder>() {
+) : ListAdapter<WatchHistoryItem, TvContinueAdapter.Holder>(Diff) {
 
-    private val items = mutableListOf<WatchHistoryItem>()
+    private object Diff : DiffUtil.ItemCallback<WatchHistoryItem>() {
+        override fun areItemsTheSame(oldItem: WatchHistoryItem, newItem: WatchHistoryItem): Boolean {
+            // 部分历史记录 id 为 0，用 mediaKey 兜底区分条目
+            return if (oldItem.id != 0L || newItem.id != 0L) {
+                oldItem.id == newItem.id
+            } else {
+                oldItem.mediaKey == newItem.mediaKey
+            }
+        }
 
-    fun submit(list: List<WatchHistoryItem>) {
-        items.clear()
-        items.addAll(list)
-        notifyDataSetChanged()
+        override fun areContentsTheSame(oldItem: WatchHistoryItem, newItem: WatchHistoryItem): Boolean =
+            oldItem == newItem
     }
 
-    override fun getItemCount(): Int = items.size
+    fun submit(list: List<WatchHistoryItem>) {
+        submitList(list)
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_continue, parent, false)
@@ -33,13 +43,16 @@ class TvContinueAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = items[position]
+        val item = getItem(position)
         holder.title.text = item.title
         val (progress, label) = formatWatchProgress(item.positionSec, item.durationSec)
         holder.meta.text = item.episodeName.ifBlank { label }
         holder.progress.progress = progress
         holder.image.loadTvPoster(item.posterPath)
-        holder.itemView.setOnClickListener { onClick(item) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+        }
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {

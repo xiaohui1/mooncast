@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import com.mooncast.app.data.PrefsStore
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -30,6 +29,9 @@ class RoomSyncManager(
         .build(),
     private val scope: CoroutineScope,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    initialIsHost: Boolean = false,
+    initialAllowMemberControl: Boolean = true,
+    private val currentUserId: Long = 0L,
     private val callbacks: Callbacks
 ) {
     interface Callbacks {
@@ -38,8 +40,10 @@ class RoomSyncManager(
             playing: Boolean,
             positionSec: Double,
             playbackRate: Double,
-            episodeId: Long
+            episodeId: Long,
+            isHeartbeat: Boolean
         )
+        fun onPermissionChanged(allowMemberControl: Boolean, isHost: Boolean) {}
         fun onDissolved(reason: String)
         fun onError(message: String)
     }
@@ -50,7 +54,15 @@ class RoomSyncManager(
     private var attempt = 0
     private val stopped = AtomicBoolean(false)
     private val applyingRemote = AtomicBoolean(false)
-    private var clockOffsetMs: Long = 0L
+    @Volatile var isHost: Boolean = initialIsHost
+        private set
+    @Volatile var allowMemberControl: Boolean = initialAllowMemberControl
+        private set
+    @Volatile private var clockOffsetMs: Long = 0L
+
+    fun canControl(): Boolean = isHost || allowMemberControl
+
+    fun isApplyingRemote(): Boolean = applyingRemote.get()
 
     fun start() {
         stopped.set(false)
@@ -78,14 +90,14 @@ class RoomSyncManager(
         episodeId: Long,
         action: String = "heartbeat"
     ) {
-        if (applyingRemote.get()) return
+        if (applyingRemote.get() || !canControl() || episodeId <= 0L) return
         sendJson(
             JSONObject()
                 .put("type", "ctrl_state")
                 .put("action", action)
                 .put("playing", playing)
-                .put("position_sec", positionSec)
-                .put("playback_rate", playbackRate)
+                .put("position_sec", positionSec.coerceAtLeast(0.0))
+                .put("playback_rate", playbackRate.coerceIn(0.25, 4.0))
                 .put("episode_id", episodeId)
                 .put("client_ts_ms", System.currentTimeMillis())
         )
@@ -104,6 +116,11 @@ class RoomSyncManager(
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 attempt = 0
+                sendJson(
+                    JSONObject()
+                        .put("type", "sync_ping")
+                        .put("client_ts_ms", System.currentTimeMillis())
+                )
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -133,17 +150,43 @@ class RoomSyncManager(
                 }
             }
             "welcome", "state_sync" -> {
+                val msgType = msg.optString("type")
+                if (msgType == "welcome") {
+                    val roleStr = msg.optString("role", "")
+                    if (roleStr.isNotBlank()) {
+                        isHost = roleStr == "host"
+                    }
+                }
                 val state = msg.optJSONObject("state") ?: return
-                msg.optJSONArray("members")?.length()?.let { /* ignore */ }
+                if (state.has("allow_member_control")) {
+                    val allow = state.optBoolean("allow_member_control", true)
+                    if (allow != allowMemberControl) {
+                        allowMemberControl = allow
+                        mainHandler.post { callbacks.onPermissionChanged(allow, isHost) }
+                    }
+                }
                 val count = msg.optInt("count", state.optInt("member_count", 0))
                 val max = msg.optInt("max_members", 5)
-                mainHandler.post { callbacks.onMemberCount(count, max) }
-                applyRemote(state, msg.optLong("server_time_ms", System.currentTimeMillis()))
+                if (count > 0) {
+                    mainHandler.post { callbacks.onMemberCount(count, max) }
+                }
+
+                val action = msg.optString("action", "")
+                val updatedBy = state.optLong("updated_by_user_id", 0L)
+                if (msgType != "welcome" && currentUserId > 0L && updatedBy == currentUserId) {
+                    return
+                }
+                applyRemote(state, msg.optLong("server_time_ms", System.currentTimeMillis()), action == "heartbeat")
             }
             "members_update" -> {
                 val count = msg.optInt("count", 0)
                 val max = msg.optInt("max_members", 5)
                 mainHandler.post { callbacks.onMemberCount(count, max) }
+            }
+            "permission_update" -> {
+                val allow = msg.optBoolean("allow_member_control", true)
+                allowMemberControl = allow
+                mainHandler.post { callbacks.onPermissionChanged(allow, isHost) }
             }
             "room_dissolved" -> mainHandler.post {
                 callbacks.onDissolved(msg.optString("reason", "host_dissolved"))
@@ -154,10 +197,10 @@ class RoomSyncManager(
         }
     }
 
-    private fun applyRemote(state: JSONObject, serverTimeMs: Long) {
+    private fun applyRemote(state: JSONObject, serverTimeMs: Long, isHeartbeat: Boolean) {
         val playing = state.optBoolean("playing", false)
         val basePos = state.optDouble("position_sec", 0.0)
-        val rate = state.optDouble("playback_rate", 1.0)
+        val rate = state.optDouble("playback_rate", 1.0).coerceIn(0.25, 4.0)
         val episodeId = state.optLong("episode_id", 0L)
         val updatedAt = state.optLong("updated_at_ms", serverTimeMs)
         val expected = if (playing) {
@@ -168,8 +211,8 @@ class RoomSyncManager(
         }
         applyingRemote.set(true)
         mainHandler.post {
-            callbacks.onApplyRemoteState(playing, expected, rate, episodeId)
-            applyingRemote.set(false)
+            callbacks.onApplyRemoteState(playing, expected, rate, episodeId, isHeartbeat)
+            mainHandler.postDelayed({ applyingRemote.set(false) }, 900L)
         }
     }
 
