@@ -187,7 +187,9 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="原画质"
+                    android:maxLines="1"
+                    android:paddingHorizontal="4dp"
+                    android:text="原画"
                     android:textColor="@color/mobile_text"
                     app:strokeColor="@color/mobile_stroke" />
 
@@ -197,7 +199,9 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="302 4K"
+                    android:maxLines="1"
+                    android:paddingHorizontal="4dp"
+                    android:text="4K"
                     android:textColor="@color/mobile_text"
                     app:strokeColor="@color/mobile_stroke" />
 
@@ -207,7 +211,9 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="302 1080P"
+                    android:maxLines="1"
+                    android:paddingHorizontal="4dp"
+                    android:text="1080P"
                     android:textColor="@color/mobile_text"
                     app:strokeColor="@color/mobile_stroke" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
