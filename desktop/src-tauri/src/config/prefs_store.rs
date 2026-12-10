@@ -40,6 +40,7 @@ impl PrefsStore {
         prefs.proxy_threads = prefs.proxy_threads.clamp(4, 16);
         prefs.volume = prefs.volume.clamp(0.0, 130.0);
         prefs.subtitle_scale = prefs.subtitle_scale.clamp(0.5, 2.5);
+        prefs.default_quality = normalize_default_quality(&prefs.default_quality);
 
         let store = Self {
             file_path,
@@ -72,6 +73,7 @@ impl PrefsStore {
         guard.proxy_threads = guard.proxy_threads.clamp(4, 16);
         guard.volume = guard.volume.clamp(0.0, 130.0);
         guard.subtitle_scale = guard.subtitle_scale.clamp(0.5, 2.5);
+        guard.default_quality = normalize_default_quality(&guard.default_quality);
         Self::write_atomic(&self.file_path, &guard)
     }
 
@@ -110,6 +112,14 @@ impl PrefsStore {
         }
         fs::rename(&tmp_path, file_path)?;
         Ok(())
+    }
+}
+
+pub fn normalize_default_quality(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "4k" => "4k".to_string(),
+        "1080p" => "1080p".to_string(),
+        _ => "original".to_string(),
     }
 }
 

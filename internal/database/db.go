@@ -955,6 +955,39 @@ func (d *DB) DeleteMediaItem(ctx context.Context, id int64) error {
 	return err
 }
 
+func (d *DB) GetUserMediaItemByQuarkDir(ctx context.Context, userID int64, dirFID string) (*MediaItem, error) {
+	if userID <= 0 || strings.TrimSpace(dirFID) == "" {
+		return nil, nil
+	}
+	var id int64
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT id FROM media_items WHERE user_id=? AND quark_dir_fid=? ORDER BY id DESC LIMIT 1`,
+		userID, dirFID,
+	).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return d.GetMediaItem(ctx, id)
+}
+
+func (d *DB) HasOtherMediaItemByQuarkDir(ctx context.Context, dirFID string, excludeID int64) (bool, error) {
+	if strings.TrimSpace(dirFID) == "" {
+		return false, nil
+	}
+	var cnt int
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM media_items WHERE quark_dir_fid=? AND id<>?`,
+		dirFID, excludeID,
+	).Scan(&cnt)
+	if err != nil {
+		return false, err
+	}
+	return cnt > 0, nil
+}
+
 // ---- TV Subscriptions (User-Isolated) ----
 
 type TVSubscription struct {

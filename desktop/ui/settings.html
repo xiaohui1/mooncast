@@ -190,6 +190,13 @@
     <label for="subtitleScale">外挂/内嵌字幕缩放（0.5 ~ 2.5）</label>
     <input id="subtitleScale" type="number" min="0.5" max="2.5" step="0.1" value="1.0" />
 
+    <label for="defaultQuality">默认起播画质</label>
+    <select id="defaultQuality">
+      <option value="original">原画质（默认 · 直连原文件）</option>
+      <option value="4k">302 4K 转码（极清省流）</option>
+      <option value="1080p">302 1080P 转码（流畅兼容）</option>
+    </select>
+
     <div class="row">
       <button id="savePlayerBtn" class="primary">保存播放器偏好</button>
     </div>
@@ -243,6 +250,7 @@
         document.getElementById('colorToneMode').value = s.colorToneMode || 'bright';
         document.getElementById('proxyThreads').value = s.proxyThreads || 12;
         document.getElementById('subtitleScale').value = s.subtitleScale || 1.0;
+        document.getElementById('defaultQuality').value = s.defaultQuality || 'original';
         document.getElementById('localLogToggle').checked = Boolean(s.localLogEnabled);
         document.getElementById('logFilePath').textContent = '日志文件：' + (s.logFilePath || '未配置');
         document.getElementById('versionInfo').textContent =
@@ -335,6 +343,7 @@
           colorToneMode: document.getElementById('colorToneMode').value,
           proxyThreads: Number(document.getElementById('proxyThreads').value || 12),
           subtitleScale: Number(document.getElementById('subtitleScale').value || 1.0),
+          defaultQuality: document.getElementById('defaultQuality').value || 'original',
         });
         hint.className = 'hint ok';
         hint.textContent = '播放器偏好已保存（色彩映射已实时生效，其他偏好下次起播生效）';

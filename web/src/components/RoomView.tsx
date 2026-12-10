@@ -108,6 +108,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [bufferedAhead, setBufferedAhead] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -503,6 +504,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
 
       const ahead = bufferedAheadSec(v);
       setBufferedEnd(v.currentTime + ahead);
+      setBufferedAhead(ahead);
 
       const hls = hlsRef.current;
       let kbps = 0;
@@ -1704,6 +1706,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                 if (scrubPctRef.current === null) setCurrentTime(v.currentTime);
                 if (Number.isFinite(v.duration)) setDuration(v.duration);
                 if (v.buffered.length > 0) setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+                setBufferedAhead(bufferedAheadSec(v));
               }}
               onPlay={() => {
                 setIsPlaying(true);
@@ -1818,7 +1821,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                             </div>
                             <div className="flex justify-between">
                               <span className="text-white/50">前向缓冲</span>
-                              <span>{Math.max(0, bufferedEnd - currentTime).toFixed(1)} s</span>
+                              <span>{bufferedAhead.toFixed(1)} s</span>
                             </div>
                             <div className="flex justify-between">
                               <span className="text-white/50">倍速 / 字幕</span>
@@ -1921,7 +1924,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                         </div>
                         <div className="flex justify-between">
                           <span className="text-white/50">前向缓冲</span>
-                          <span>{Math.max(0, bufferedEnd - currentTime).toFixed(1)} s</span>
+                          <span>{bufferedAhead.toFixed(1)} s</span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-white/50">倍速 / 字幕</span>

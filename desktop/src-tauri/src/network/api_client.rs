@@ -144,7 +144,9 @@ pub struct MoonCastApiClient {
 impl MoonCastApiClient {
     pub fn new(prefs: Arc<PrefsStore>, diag: Arc<DiagnosticLog>) -> Self {
         let client = Client::builder()
+            .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
+            .http1_only()
             .no_proxy()
             .pool_idle_timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_secs(30))
@@ -222,13 +224,13 @@ impl MoonCastApiClient {
         }
         let path = match room_id.filter(|r| !r.trim().is_empty()) {
             Some(rid) => {
-                let mut q = format!("/api/v1/rooms/{}/play?client=apk", encode_uri_component(rid));
+                let mut q = format!("/api/v1/rooms/{}/play?client=desktop", encode_uri_component(rid));
                 if let Some(ep_id) = episode_id.filter(|&id| id > 0) {
                     q.push_str(&format!("&episode_id={ep_id}"));
                 }
                 q
             }
-            None => format!("/api/v1/play/{}?client=apk", encode_uri_component(fid)),
+            None => format!("/api/v1/play/{}?client=desktop", encode_uri_component(fid)),
         };
         let data = self
             .request_json("GET", &base, &path, None, override_token)
@@ -273,7 +275,7 @@ impl MoonCastApiClient {
         let body = json!({
             "share_fid": share_fid,
             "file_name": file_name,
-            "client_type": "apk",
+            "client_type": "desktop",
         });
         let data = self
             .request_json("POST", &base, &path, Some(body), override_token)
@@ -308,7 +310,7 @@ impl MoonCastApiClient {
             "share_pwd": share_pwd,
             "file_ids": file_ids,
             "title_hint": title_hint,
-            "client_type": "apk",
+            "client_type": "desktop",
         });
         let data = self
             .request_json("POST", &base, "/api/v1/preview/prepare", Some(body), override_token)
@@ -560,6 +562,16 @@ impl MoonCastApiClient {
         err.is_connect() || err.is_request() || err.is_timeout() || err.is_body()
     }
 
+    fn format_reqwest_error(err: &reqwest::Error) -> String {
+        let mut msg = err.to_string();
+        let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
+        while let Some(src) = cur {
+            msg.push_str(&format!(" | caused by: {src}"));
+            cur = src.source();
+        }
+        msg
+    }
+
     async fn raw_send(
         &self,
         method: &str,
@@ -595,9 +607,9 @@ impl MoonCastApiClient {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 self.raw_send(method, url, headers, body)
                     .await
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| Self::format_reqwest_error(&e))
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(Self::format_reqwest_error(&e)),
         }
     }
 
@@ -617,10 +629,13 @@ impl MoonCastApiClient {
         } else {
             self.raw_send(method, &url, &headers, body.as_ref())
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| Self::format_reqwest_error(&e))?
         };
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| Self::format_reqwest_error(&e))?;
         if !status.is_success() {
             return Err(format!("HTTP {}: {}", status.as_u16(), text));
         }

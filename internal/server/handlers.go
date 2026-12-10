@@ -1301,12 +1301,15 @@ func (h *Handler) deleteLibraryItem(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = h.db.DeleteSubscriptionByMediaItem(r.Context(), claims.UserID, id)
 	if item.QuarkDirFID != "" && r.URL.Query().Get("delete_cloud") != "0" {
-		dirFID := item.QuarkDirFID
-		go func() {
-			bg, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			_ = h.quark.PermanentDelete(bg, []string{dirFID})
-		}()
+		stillUsed, refErr := h.db.HasOtherMediaItemByQuarkDir(r.Context(), item.QuarkDirFID, id)
+		if refErr == nil && !stillUsed {
+			dirFID := item.QuarkDirFID
+			go func() {
+				bg, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				_ = h.quark.PermanentDelete(bg, []string{dirFID})
+			}()
+		}
 	}
 	if err := h.db.DeleteMediaItem(r.Context(), id); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())

@@ -29,6 +29,7 @@ pub struct SettingsStateResponse {
     pub color_tone_mode: ColorToneMode,
     pub proxy_threads: usize,
     pub subtitle_scale: f64,
+    pub default_quality: String,
     pub local_log_enabled: bool,
     pub log_file_path: String,
     pub version_name: String,
@@ -221,6 +222,7 @@ pub async fn settings_get_state(
         color_tone_mode: snap.color_tone_mode,
         proxy_threads: snap.proxy_threads,
         subtitle_scale: snap.subtitle_scale,
+        default_quality: snap.default_quality,
         local_log_enabled: state.diag.is_file_logging_enabled(),
         log_file_path: state.diag.log_file_path(),
         version_name: VERSION_NAME.to_string(),
@@ -238,6 +240,7 @@ pub async fn settings_save_prefs(
     color_tone_mode: Option<ColorToneMode>,
     proxy_threads: usize,
     subtitle_scale: f64,
+    default_quality: Option<String>,
 ) -> Result<(), String> {
     ensure_local_shell(&window)?;
     let next_tone = color_tone_mode.unwrap_or(ColorToneMode::Bright);
@@ -249,6 +252,9 @@ pub async fn settings_save_prefs(
             p.color_tone_mode = next_tone;
             p.proxy_threads = proxy_threads.clamp(4, 16);
             p.subtitle_scale = subtitle_scale.clamp(0.5, 2.5);
+            if let Some(dq) = default_quality {
+                p.default_quality = dq;
+            }
         })
         .map_err(|e| e.to_string())?;
     let _ = state.coordinator.apply_color_tone_mode(next_tone, dv_policy).await;
