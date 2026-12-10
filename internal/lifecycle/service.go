@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,21 +65,30 @@ func (s *Service) cachePolicy(ctx context.Context) (hours int, maxBytes int64) {
 	return h, g * 1024 * 1024 * 1024
 }
 
+type cachedDirSubtitles struct {
+	subs      []CloudSubtitle
+	expiresAt time.Time
+}
+
 type Service struct {
 	db      *database.DB
 	quark   *quark.Client
 	play    *quark.PlayService
 	scraper *scraper.Service
 	log     *slog.Logger
+
+	dirSubMu    sync.RWMutex
+	dirSubCache map[string]cachedDirSubtitles
 }
 
 func NewService(db *database.DB, q *quark.Client, p *quark.PlayService, sc *scraper.Service, log *slog.Logger) *Service {
 	return &Service{
-		db:      db,
-		quark:   q,
-		play:    p,
-		scraper: sc,
-		log:     log,
+		db:          db,
+		quark:       q,
+		play:        p,
+		scraper:     sc,
+		log:         log,
+		dirSubCache: make(map[string]cachedDirSubtitles),
 	}
 }
 
@@ -1202,14 +1212,35 @@ func (s *Service) FetchShareSubtitle(ctx context.Context, sessionID string, acto
 }
 
 func (s *Service) ListDirSubtitles(ctx context.Context, dirFID string) []CloudSubtitle {
-	if strings.TrimSpace(dirFID) == "" {
+	cleanID := strings.TrimSpace(dirFID)
+	if cleanID == "" {
 		return nil
 	}
-	files, err := s.collectSavedFiles(ctx, dirFID, 0)
+	now := time.Now()
+	s.dirSubMu.RLock()
+	if cached, ok := s.dirSubCache[cleanID]; ok && now.Before(cached.expiresAt) {
+		s.dirSubMu.RUnlock()
+		return cached.subs
+	}
+	s.dirSubMu.RUnlock()
+
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	files, err := s.collectSavedFiles(subCtx, cleanID, 0)
 	if err != nil {
 		return nil
 	}
-	return s.buildCloudSubtitles(ctx, files)
+	subs := s.buildCloudSubtitles(subCtx, files)
+	s.dirSubMu.Lock()
+	if s.dirSubCache == nil {
+		s.dirSubCache = make(map[string]cachedDirSubtitles)
+	}
+	s.dirSubCache[cleanID] = cachedDirSubtitles{
+		subs:      subs,
+		expiresAt: time.Now().Add(5 * time.Minute),
+	}
+	s.dirSubMu.Unlock()
+	return subs
 }
 
 type CollectShareRequest struct {
