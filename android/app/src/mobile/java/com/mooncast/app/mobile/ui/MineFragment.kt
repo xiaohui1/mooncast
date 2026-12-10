@@ -44,6 +44,7 @@ class MineFragment : Fragment() {
     private lateinit var endpointLatency: TextView
     private lateinit var kernelGroup: MaterialButtonToggleGroup
     private lateinit var decodeGroup: MaterialButtonToggleGroup
+    private lateinit var qualityGroup: MaterialButtonToggleGroup
     private lateinit var subSizeLabel: TextView
     private lateinit var subSizeSlider: Slider
 
@@ -64,6 +65,7 @@ class MineFragment : Fragment() {
         endpointLatency = view.findViewById(R.id.endpoint_latency)
         kernelGroup = view.findViewById(R.id.kernel_group)
         decodeGroup = view.findViewById(R.id.decode_group)
+        qualityGroup = view.findViewById(R.id.quality_group)
         subSizeLabel = view.findViewById(R.id.sub_size_label)
         subSizeSlider = view.findViewById(R.id.sub_size_slider)
 
@@ -93,6 +95,14 @@ class MineFragment : Fragment() {
             host.services.prefs.decodeMode =
                 if (checkedId == R.id.btn_decode_sw) DecodeMode.SOFTWARE else DecodeMode.HARDWARE
         }
+        qualityGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            host.services.prefs.defaultQuality = when (checkedId) {
+                R.id.btn_quality_4k -> "4k"
+                R.id.btn_quality_1080p -> "1080p"
+                else -> "original"
+            }
+        }
         subSizeSlider.addOnChangeListener { _, value, fromUser ->
             if (!fromUser) return@addOnChangeListener
             host.services.prefs.subtitleTextSizeSp = value
@@ -114,6 +124,13 @@ class MineFragment : Fragment() {
         )
         decodeGroup.check(
             if (prefs.decodeMode == DecodeMode.SOFTWARE) R.id.btn_decode_sw else R.id.btn_decode_hw
+        )
+        qualityGroup.check(
+            when (prefs.defaultQuality) {
+                "4k" -> R.id.btn_quality_4k
+                "1080p" -> R.id.btn_quality_1080p
+                else -> R.id.btn_quality_original
+            }
         )
         val size = prefs.subtitleTextSizeSp.coerceIn(12f, 42f)
         subSizeSlider.value = size

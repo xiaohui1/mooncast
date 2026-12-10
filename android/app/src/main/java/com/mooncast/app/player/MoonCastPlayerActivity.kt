@@ -805,15 +805,30 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                         ?: info.original?.url.orEmpty()
                 }
                 val fallbackTc = info.transcodes.firstOrNull()?.let { pickTranscodeUrl(it) }.orEmpty()
-                val chosenUrl = origUrl.ifBlank { fallbackTc }
+                val prefQuality = if (!BuildConfig.IS_TV) prefs.defaultQuality else "original"
+                val preferredTc = if (prefQuality == "4k" || prefQuality == "1080p") {
+                    val needle = if (prefQuality == "4k") "4k" else "1080"
+                    info.transcodes.firstOrNull { tc ->
+                        pickTranscodeUrl(tc).isNotBlank() &&
+                            (tc.resolution.contains(needle, ignoreCase = true) ||
+                                tc.label.contains(needle, ignoreCase = true))
+                    }
+                } else {
+                    null
+                }
+                val (chosenUrl, chosenQualityKey) = if (preferredTc != null) {
+                    pickTranscodeUrl(preferredTc) to preferredTc.resolution
+                } else if (origUrl.isNotBlank()) {
+                    origUrl to "original"
+                } else {
+                    fallbackTc to (info.transcodes.firstOrNull()?.resolution ?: "transcode")
+                }
                 if (chosenUrl.isBlank()) {
                     DiagnosticLog.e("play", "no playable url in PlayInfo")
                     Toast.makeText(this@MoonCastPlayerActivity, "未找到可用播放流", Toast.LENGTH_LONG).show()
                     return@onSuccess
                 }
-                currentQualityKey = if (origUrl.isNotBlank()) "original" else {
-                    info.transcodes.firstOrNull()?.resolution ?: "transcode"
-                }
+                currentQualityKey = chosenQualityKey
                 applyStreamSource(chosenUrl, currentQualityKey, info)
                 loadCurrentStream(startPositionMs)
             }.onFailure { err ->
