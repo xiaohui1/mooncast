@@ -1916,11 +1916,13 @@ async fn apply_quality_switch(
         // 转码流严禁携带原画 PC Cookie / Referer，且 HLS 清单禁止进入 LocalMultiThreadProxy。
         let lower = quality_url.to_ascii_lowercase();
         if lower.contains(".m3u8") || lower.contains("/stream/m3u8/") {
+            local_proxy.reset_speed();
             ipc.load_file(quality_url, Some(cur_pos)).await?;
         } else {
             let empty_hdrs = HashMap::new();
             let r = redirect_resolver.resolve(quality_url, &empty_hdrs).await?;
             if is_hls_url(&r.final_url) || is_hls_content_type(&r.content_type) {
+                local_proxy.reset_speed();
                 ipc.load_file(&r.final_url, Some(cur_pos)).await?;
             } else {
                 let cur_sid = stream_id.lock().await.clone();

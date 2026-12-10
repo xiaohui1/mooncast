@@ -126,6 +126,10 @@ impl LocalMultiThreadProxy {
         self.speed_bps.load(Ordering::Relaxed)
     }
 
+    pub fn reset_speed(&self) {
+        self.speed_bps.store(0, Ordering::Relaxed);
+    }
+
     pub fn register_stream(&self, target: ProxyTarget) -> (String, String) {
         let id = Uuid::new_v4().simple().to_string();
         let url = format!("http://{}/stream/{id}", self.listener_addr);

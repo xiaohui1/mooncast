@@ -106,6 +106,12 @@ local function fmt_speed(bps)
     return string.format("%d KB/s", math.floor(bps / 1024))
 end
 
+local function live_speed_bps()
+    local spd = tonumber(state.proxySpeedBps) or 0
+    if spd > 0 then return spd end
+    return tonumber(mp.get_property_number("cache-speed", 0)) or 0
+end
+
 local function esc_ass(str)
     if not str then return "" end
     return tostring(str):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}")
@@ -701,7 +707,7 @@ function render()
     -- Centered Rotating Loading / Buffering Ring + Live Speed
     if is_loading then
         local pct = mp.get_property_number("cache-buffering-state", 0) or 0
-        local spd = fmt_speed(state.proxySpeedBps)
+        local spd = fmt_speed(live_speed_bps())
         local msg
         if buffering and not state.resetPosPending then
             msg = string.format("正在缓冲 %d%%", math.floor(pct))
@@ -821,7 +827,7 @@ function render()
             elseif aq:find("1080") then res_tag = "1080P" end
         end
         local quality_badge = (res_tag ~= "") and ((is_orig and "原画质 " or "302 ") .. res_tag) or (is_orig and "原画质" or "302 转码")
-        local spd_str = fmt_speed(state.proxySpeedBps)
+        local spd_str = fmt_speed(live_speed_bps())
         if spd_str == "" then spd_str = "测速中" end
         local cache_dur = math.floor(mp.get_property_number("demuxer-cache-duration", 0) or 0)
         local pill_txt = res_str .. "  " .. quality_badge .. "  |  " .. spd_str .. string.format("  |  缓冲 %ds", cache_dur)

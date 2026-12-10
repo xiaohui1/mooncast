@@ -150,6 +150,10 @@ class PrefsStore(context: Context) {
         get() = DolbyVisionPolicy.fromStored(plainPrefs.getString(KEY_DV_POLICY, null))
         set(value) = plainPrefs.edit().putString(KEY_DV_POLICY, value.name).apply()
 
+    var defaultQuality: String
+        get() = normalizeDefaultQuality(plainPrefs.getString(KEY_DEFAULT_QUALITY, null))
+        set(value) = plainPrefs.edit().putString(KEY_DEFAULT_QUALITY, normalizeDefaultQuality(value)).apply()
+
     /** 0 表示自动（常规手机 8 线程，低内存或 TV 6 线程），否则为手动指定 4/6/8/12。 */
     var proxyThreads: Int
         get() = plainPrefs.getInt(KEY_PROXY_THREADS, 0).let {
@@ -240,6 +244,15 @@ class PrefsStore(context: Context) {
         private const val KEY_COLOR_TONE_MODE = "color_tone_mode"
         private const val KEY_DECODE_AUTO_MIGRATED = "decode_mode_auto_migrated_v153"
         private const val KEY_PROXY_THREADS = "proxy_threads"
+        private const val KEY_DEFAULT_QUALITY = "default_quality"
+
+        fun normalizeDefaultQuality(raw: String?): String {
+            return when (raw?.trim()?.lowercase()) {
+                "4k" -> "4k"
+                "1080p", "1080" -> "1080p"
+                else -> "original"
+            }
+        }
 
         fun parseKernel(raw: String?): PlayerKernel {
             return when (raw?.trim()?.uppercase()) {
