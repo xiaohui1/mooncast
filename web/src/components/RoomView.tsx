@@ -446,20 +446,10 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
         setPlayData(res);
         if (!localQualityOverrideRef.current) {
           const pref = roomState.preferred_resolution;
-          const webSafeTranscode =
-            res.transcodes?.find(
-              (t) =>
-                !t.resolution.toLowerCase().includes('4k') &&
-                (t.height || 0) <= 1080
-            ) || res.transcodes?.[0];
           if (pref && res.transcodes?.some((t) => t.resolution === pref)) {
-            if (!hasNativePlayer && pref.toLowerCase().includes('4k') && webSafeTranscode && webSafeTranscode.resolution !== pref) {
-              setSelectedRes(webSafeTranscode.resolution);
-            } else {
-              setSelectedRes(pref);
-            }
-          } else if (webSafeTranscode) {
-            setSelectedRes(webSafeTranscode.resolution);
+            setSelectedRes(pref);
+          } else if (res.transcodes && res.transcodes.length > 0) {
+            setSelectedRes(res.transcodes[0].resolution);
           } else {
             setSelectedRes('original');
           }
@@ -1697,8 +1687,8 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               ref={videoRef}
               playsInline
               disableRemotePlayback
-              crossOrigin="anonymous"
               {...({
+                referrerPolicy: 'no-referrer',
                 'webkit-playsinline': 'true',
                 'x5-playsinline': 'true',
                 'x5-video-player-type': 'h5-page',
