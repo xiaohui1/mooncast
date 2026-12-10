@@ -446,10 +446,20 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
         setPlayData(res);
         if (!localQualityOverrideRef.current) {
           const pref = roomState.preferred_resolution;
+          const webSafeTranscode =
+            res.transcodes?.find(
+              (t) =>
+                !t.resolution.toLowerCase().includes('4k') &&
+                (t.height || 0) <= 1080
+            ) || res.transcodes?.[0];
           if (pref && res.transcodes?.some((t) => t.resolution === pref)) {
-            setSelectedRes(pref);
-          } else if (res.transcodes && res.transcodes.length > 0) {
-            setSelectedRes(res.transcodes[0].resolution);
+            if (!hasNativePlayer && pref.toLowerCase().includes('4k') && webSafeTranscode && webSafeTranscode.resolution !== pref) {
+              setSelectedRes(webSafeTranscode.resolution);
+            } else {
+              setSelectedRes(pref);
+            }
+          } else if (webSafeTranscode) {
+            setSelectedRes(webSafeTranscode.resolution);
           } else {
             setSelectedRes('original');
           }
@@ -1614,7 +1624,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
             {autoplayBlocked && !nativePlayerActive && (
               <div
                 {...playerUiStopProps}
-                className="absolute inset-0 z-30 flex items-center justify-center bg-black/65"
+                className="absolute inset-x-0 top-0 bottom-20 z-30 flex flex-col items-center justify-center gap-3 bg-black/55 px-4"
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -1638,21 +1648,47 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                       })
                       .catch((err: unknown) => {
                         const name = err instanceof Error ? err.name : '';
-                        if (name !== 'NotAllowedError') {
-                          setAutoplayBlocked(false);
-                          onNotify(
-                            isNativePlayerAvailable()
-                              ? '网页端暂无法解码此 4K 流，请切换 1080P 画质或点右上角「原生硬解播放」'
-                              : '当前浏览器无法解码该 4K 视频流，请尝试左下角切换 1080P/720P 画质',
-                            'error'
-                          );
+                        if (name === 'NotAllowedError') {
+                          v.muted = true;
+                          setMuted(true);
+                          v.play()
+                            .then(() => {
+                              setAutoplayBlocked(false);
+                              setIsPlaying(true);
+                              onNotify('浏览器限制带声音自动播放，已静音同步，可点击左下角开启声音');
+                            })
+                            .catch(() => {
+                              setAutoplayBlocked(false);
+                              onNotify('无法直接播放当前视频流，请尝试左下角切换 1080P/720P 画质', 'error');
+                            });
+                          return;
                         }
+                        setAutoplayBlocked(false);
+                        onNotify('当前浏览器无法解码该视频流，请尝试左下角切换 1080P/720P 画质', 'error');
                       });
                   }}
                   className="px-5 py-3 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 shadow-2xl cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" /> 点击同步播放
                 </button>
+                {(() => {
+                  const safeTc = (playData?.transcodes || []).find(
+                    (t) => !t.resolution.toLowerCase().includes('4k') && (t.height || 0) <= 1080
+                  );
+                  if (!safeTc || selectedRes === safeTc.resolution) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectQuality(safeTc.resolution, true);
+                        setAutoplayBlocked(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer"
+                    >
+                      切换为 {safeTc.label || safeTc.resolution} 流畅播放
+                    </button>
+                  );
+                })()}
               </div>
             )}
 
