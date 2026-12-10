@@ -16,6 +16,7 @@ import {
   KeyRound,
   ChevronDown,
   Users,
+  RefreshCw,
 } from 'lucide-react';
 import type { NavTab, UserMe } from '../types';
 
@@ -143,7 +144,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
 
         {/* Center Top Navigation Tabs (Desktop) */}
-        <nav className="hidden md:flex items-center gap-1 p-1 rounded-full subtle-chip">
+        <nav className="hidden md:flex items-center gap-1 p-1 rounded-full subtle-chip shrink-0">
           {visibleItems.map((it) => {
             const Icon = it.icon;
             const isActive = active === it.id;
@@ -153,7 +154,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 key={it.id}
                 type="button"
                 onClick={() => handleNavClick(it)}
-                className={`relative px-3.5 py-1.5 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+                className={`relative px-3 py-1.5 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer select-none ${
                   isActive
                     ? 'text-[#2563EB] dark:text-white'
                     : locked
@@ -189,7 +190,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 onSelectTab('explore');
               }
             }}
-            className="hidden sm:flex items-center gap-2 rounded-full subtle-chip px-3 py-1.5 w-44 lg:w-60 focus-within:ring-2 focus-within:ring-[#2563EB]/40 transition-all"
+            className="hidden sm:flex items-center gap-2 rounded-full subtle-chip px-3 py-1.5 w-36 lg:w-52 focus-within:ring-2 focus-within:ring-[#2563EB]/40 transition-all"
           >
             <Search className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
             <input
@@ -225,37 +226,14 @@ export const TopNav: React.FC<TopNavProps> = ({
             {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#2563EB]" />}
           </button>
 
-          {user.authenticated && onOpenJoinRoom && (
-            <button
-              type="button"
-              onClick={onOpenJoinRoom}
-              title="输入房间号或粘贴分享链接加入一起看"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
-            >
-              <Users className="w-3.5 h-3.5" />
-              加入房间
-            </button>
-          )}
-
           {nativeShell && (
             <button
               type="button"
               onClick={() => onNativeSettings?.()}
               title="客户端设置（线路 / 播放器 / 检查更新）"
-              className="hidden sm:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] cursor-pointer shrink-0"
+              className="hidden sm:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] whitespace-nowrap cursor-pointer shrink-0"
             >
               客户端设置
-            </button>
-          )}
-
-          {nativeShell && (
-            <button
-              type="button"
-              onClick={() => onNativeCheckUpdate?.()}
-              title="检查在线更新"
-              className="hidden sm:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium cursor-pointer shrink-0"
-            >
-              检查更新
             </button>
           )}
 
@@ -317,6 +295,20 @@ export const TopNav: React.FC<TopNavProps> = ({
                     >
                       <Users className="w-4 h-4 text-[#2563EB]" />
                       加入一起看房间
+                    </button>
+                  )}
+
+                  {nativeShell && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onNativeCheckUpdate?.();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left"
+                    >
+                      <RefreshCw className="w-4 h-4 text-[#2563EB]" />
+                      检查在线更新
                     </button>
                   )}
 
