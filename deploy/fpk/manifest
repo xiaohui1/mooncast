@@ -1,5 +1,5 @@
 appname=mooncast
-version=1.5.9
+version=1.6.0
 display_name=月映 · MoonCast
 desc=私人夸克云影院：多源高并发验活搜片、临时预览缓存池、302 极速直连、豆瓣/TMDB 双源海报刮削与文件夹级自动追更。
 source=thirdparty
@@ -12,4 +12,4 @@ checkport=false
 desktop_uidir=ui
 desktop_applaunchname=mooncast.main
 ctl_stop=true
-changelog=v1.5.9：Android TV 端大幅重做（首页卡片/焦点链路、左右分屏登录页与手机直连登录、播放底部操作条遥控导航、内置遥控键盘拼音首字母搜片与目录浮层）；修复安卓手机端切换订阅/服务器需清空订阅与杀后台、旧账号不自动退出及偶发底部菜单栏消失；修复跨页共用滚动位置与切换搜片页自动重搜触发限流；修复桌面端（Win/macOS）内置播放器受本机全局 MPV 脚本干扰出现双进度条；升级内置影视片源索引引擎并提升 4K 片源覆盖率。
+changelog=v1.6.0：三端一起看房间闭环（TV端网友优化未经本地测试请自测）、桌面端与安卓手机端默认起播画质（原画/4K/1080P）、1小时直链401/403续签、多用户单份入库共享及防阻塞优化。
