@@ -69,11 +69,40 @@ jobs:
           V="${{ steps.resolve.outputs.version }}"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           mkdir -p server-assets
-          for ARCH in amd64 arm64; do
+
+          # 1. Docker Kit Zip
+          mkdir -p /tmp/docker-kit
+          cp deploy/docker/docker-compose.yml deploy/docker/auto-update.sh /tmp/docker-kit/
+          (cd /tmp/docker-kit && zip -r "${GITHUB_WORKSPACE}/server-assets/mooncast-v${V}-docker-kit.zip" docker-compose.yml auto-update.sh)
+
+          # 2. Download fnpack 1.2.3
+          mkdir -p ~/.cache/fnpack
+          FNPACK="$HOME/.cache/fnpack/fnpack"
+          if [ ! -x "$FNPACK" ]; then
+            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64" -o "$FNPACK"
+            chmod +x "$FNPACK"
+          fi
+
+          # 3. Linux tar.gz + fnOS FPK (amd64/x86 & arm64/arm)
+          for PAIR in "amd64:x86" "arm64:arm"; do
+            ARCH="${PAIR%%:*}"
+            PLAT="${PAIR##*:}"
             CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
-              -ldflags="-s -w -X main.version=${V} -X main.commit=${SHORT_SHA}" \
+              -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA}" \
               -o "server-assets/mooncast-linux-${ARCH}" ./cmd/mooncast
             tar -C server-assets -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" "mooncast-linux-${ARCH}"
+
+            FPK_DIR="/tmp/fpk_${PLAT}"
+            rm -rf "$FPK_DIR"
+            cp -a deploy/fpk "$FPK_DIR"
+            mkdir -p "$FPK_DIR/app/bin"
+            cp "server-assets/mooncast-linux-${ARCH}" "$FPK_DIR/app/bin/mooncast"
+            chmod +x "$FPK_DIR/app/bin/mooncast"
+            sed -i "s/^version=.*/version=${V}/" "$FPK_DIR/manifest"
+            sed -i "s/^platform=.*/platform=${PLAT}/" "$FPK_DIR/manifest"
+            (cd "$FPK_DIR" && "$FNPACK" build)
+            mv "$FPK_DIR/mooncast.fpk" "server-assets/mooncast_${V}_${PLAT}.fpk"
+
             rm -f "server-assets/mooncast-linux-${ARCH}"
           done
           ls -lh server-assets/
