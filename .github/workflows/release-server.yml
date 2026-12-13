@@ -83,28 +83,28 @@ jobs:
             chmod +x "$FNPACK"
           fi
 
-          # 3. Linux tar.gz + fnOS FPK (amd64/x86 & arm64/arm)
+          # 3. Linux tar.gz (binary inside named `mooncast` for legacy updater compatibility) + fnOS FPK (amd64/x86 & arm64/arm)
           for PAIR in "amd64:x86" "arm64:arm"; do
             ARCH="${PAIR%%:*}"
             PLAT="${PAIR##*:}"
+            mkdir -p "out/${ARCH}"
             CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
               -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA}" \
-              -o "server-assets/mooncast-linux-${ARCH}" ./cmd/mooncast
-            tar -C server-assets -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" "mooncast-linux-${ARCH}"
+              -o "out/${ARCH}/mooncast" ./cmd/mooncast
+            tar -C "out/${ARCH}" -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" mooncast
 
             FPK_DIR="/tmp/fpk_${PLAT}"
             rm -rf "$FPK_DIR"
             cp -a deploy/fpk "$FPK_DIR"
             mkdir -p "$FPK_DIR/app/bin"
-            cp "server-assets/mooncast-linux-${ARCH}" "$FPK_DIR/app/bin/mooncast"
-            chmod +x "$FPK_DIR/app/bin/mooncast"
+            cp "out/${ARCH}/mooncast" "$FPK_DIR/app/bin/mooncast"
+            chmod +x "$FPK_DIR/app/bin/mooncast" "$FPK_DIR/cmd/"*
             sed -i "s/^version=.*/version=${V}/" "$FPK_DIR/manifest"
             sed -i "s/^platform=.*/platform=${PLAT}/" "$FPK_DIR/manifest"
             (cd "$FPK_DIR" && "$FNPACK" build)
             mv "$FPK_DIR/mooncast.fpk" "server-assets/mooncast_${V}_${PLAT}.fpk"
-
-            rm -f "server-assets/mooncast-linux-${ARCH}"
           done
+          (cd server-assets && sha256sum mooncast* > SHA256SUMS)
           ls -lh server-assets/
 
       - name: Upload Server Dry-Run Artifact
@@ -120,6 +120,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}
+          name: 月映 · MoonCast ${{ steps.resolve.outputs.tag }}
           files: server-assets/*
 
   build_docker:

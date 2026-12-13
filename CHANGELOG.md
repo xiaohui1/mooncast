@@ -1,5 +1,16 @@
 # 更新日志
 
+## v1.6.1
+
+> **说明**：本版本为 **纯服务端补丁更新**（Android / Windows / macOS 客户端保持 `v1.6.0` 不变，无需重新安装）。
+
+1. **修复后台一键热更新「压缩包内未找到 mooncast 可执行文件」**：
+   - 修复 `release-server.yml` 打包 `linux-amd64/arm64.tar.gz` 内的二进制文件名为 `mooncast`（兼容所有老版本在线升级），并在 `internal/updater` 解压时同时兼容 `mooncast` 与 `mooncast-linux-*`。
+2. **修复飞牛 `.fpk` 安装包脚本权限**：
+   - 修复 `deploy/fpk/cmd/main` 可执行权限（`0755`），确保飞牛应用中心覆盖升级旧版本顺畅执行。
+3. **新增飞牛二进制 Gitee 国内高速更新源**：
+   - 服务端系统更新新增「Gitee 国内高速源（推荐）」作为默认首选节点（自动拉取 `server_packages.json` 并直连 Gitee 下载二进制更新包），彻底解决国内 GitHub 直连/代理易断流的问题，同时保留原有节点自动回退。
+
 ## v1.6.0
 
 > **⚠️ Android TV 端特别说明**：本版本 Android TV 端合并了热心网友提供的优化代码，**未经作者本地实机测试，请自行下载测试并反馈**。

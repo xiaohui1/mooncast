@@ -41,6 +41,7 @@ type NodeInfo struct {
 }
 
 var defaultNodes = []NodeInfo{
+	{ID: "gitee", Name: "Gitee 国内高速源（推荐）", RawPrefix: "https://gitee.com/yueguang145/mooncast-endpoints/raw/master", WebPrefix: "https://gitee.com/yueguang145/mooncast-endpoints"},
 	{ID: "direct", Name: "GitHub 官方直连", RawPrefix: "https://raw.githubusercontent.com", WebPrefix: "https://github.com"},
 	{ID: "ghfast", Name: "加速节点 1 (ghfast.top)", RawPrefix: "https://ghfast.top/https://raw.githubusercontent.com", WebPrefix: "https://ghfast.top/https://github.com"},
 	{ID: "ghproxy", Name: "加速节点 2 (gh-proxy.com)", RawPrefix: "https://gh-proxy.com/https://raw.githubusercontent.com", WebPrefix: "https://gh-proxy.com/https://github.com"},
@@ -87,6 +88,11 @@ func archAssetKey() string {
 	return "linux-amd64"
 }
 
+func isMoonCastBinaryEntry(name string) bool {
+	base := filepath.Base(name)
+	return base == "mooncast" || strings.HasPrefix(base, "mooncast-linux-")
+}
+
 func compareSemver(a, b string) int {
 	pa := strings.Split(strings.TrimPrefix(strings.TrimSpace(a), "v"), ".")
 	pb := strings.Split(strings.TrimPrefix(strings.TrimSpace(b), "v"), ".")
@@ -116,7 +122,12 @@ func ProbeNodes(ctx context.Context) []NodeInfo {
 		wg.Add(1)
 		go func(idx int, node NodeInfo) {
 			defer wg.Done()
-			u := fmt.Sprintf("%s/%s/%s/updates/packages.json", node.RawPrefix, RepoOwner, RepoName)
+			var u string
+			if node.ID == "gitee" {
+				u = node.RawPrefix + "/server_packages.json"
+			} else {
+				u = fmt.Sprintf("%s/%s/%s/updates/packages.json", node.RawPrefix, RepoOwner, RepoName)
+			}
 			t0 := time.Now()
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 			req.Header.Set("User-Agent", "MoonCast-Updater/1.0")
@@ -151,6 +162,11 @@ func pickNode(ctx context.Context, preferred string) NodeInfo {
 		}
 	}
 	probed := ProbeNodes(ctx)
+	for i := range probed {
+		if probed[i].ID == "gitee" && probed[i].OK {
+			return probed[i]
+		}
+	}
 	var best *NodeInfo
 	for i := range probed {
 		if probed[i].OK && (best == nil || probed[i].LatencyMs < best.LatencyMs) {
@@ -163,8 +179,37 @@ func pickNode(ctx context.Context, preferred string) NodeInfo {
 	return defaultNodes[0]
 }
 
+func pickFallbackGitHubNode(ctx context.Context, preferred string) NodeInfo {
+	if preferred != "" && preferred != "auto" && preferred != "gitee" {
+		for _, n := range defaultNodes {
+			if n.ID == preferred {
+				return n
+			}
+		}
+	}
+	probed := ProbeNodes(ctx)
+	var best *NodeInfo
+	for i := range probed {
+		if probed[i].ID == "gitee" {
+			continue
+		}
+		if probed[i].OK && (best == nil || probed[i].LatencyMs < best.LatencyMs) {
+			best = &probed[i]
+		}
+	}
+	if best != nil {
+		return *best
+	}
+	for _, n := range defaultNodes {
+		if n.ID != "gitee" {
+			return n
+		}
+	}
+	return defaultNodes[0]
+}
+
 func rewriteReleaseURL(rawURL string, node NodeInfo) string {
-	if node.ID == "direct" || rawURL == "" {
+	if node.ID == "direct" || node.ID == "gitee" || rawURL == "" {
 		return rawURL
 	}
 	if strings.HasPrefix(rawURL, "https://github.com/") {
@@ -176,14 +221,52 @@ func rewriteReleaseURL(rawURL string, node NodeInfo) string {
 func CheckUpdate(ctx context.Context, preferredNode string) (*CheckResult, error) {
 	node := pickNode(ctx, preferredNode)
 	hc := &http.Client{Timeout: 8 * time.Second}
-	idxURL := fmt.Sprintf("%s/%s/%s/updates/packages.json?t=%d", node.RawPrefix, RepoOwner, RepoName, time.Now().Unix())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, idxURL, nil)
-	req.Header.Set("User-Agent", "MoonCast-Updater/1.0")
-	resp, err := hc.Do(req)
 	mode := "binary"
 	if isDocker() {
 		mode = "docker"
 	}
+
+	if node.ID == "gitee" {
+		idxURL := fmt.Sprintf("%s/server_packages.json?t=%d", node.RawPrefix, time.Now().Unix())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, idxURL, nil)
+		req.Header.Set("User-Agent", "MoonCast-Updater/1.0")
+		resp, err := hc.Do(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			defer resp.Body.Close()
+			var pkg PackageIndex
+			if derr := json.NewDecoder(resp.Body).Decode(&pkg); derr == nil && pkg.LatestVersion != "" {
+				key := archAssetKey()
+				asset := pkg.Assets[key]
+				relURL := pkg.ReleaseURL
+				if relURL == "" {
+					relURL = ReleasePageURL
+				}
+				return &CheckResult{
+					CurrentVersion: Version,
+					Commit:         Commit,
+					LatestVersion:  pkg.LatestVersion,
+					HasUpdate:      compareSemver(Version, pkg.LatestVersion) < 0,
+					PublishedAt:    pkg.PublishedAt,
+					Notes:          pkg.Notes,
+					ReleaseURL:     relURL,
+					AssetName:      asset.Name,
+					AssetSize:      asset.Size,
+					DownloadURL:    rewriteReleaseURL(asset.URL, node),
+					ExpectedSHA256: asset.SHA256,
+					DeployMode:     mode,
+					SelectedNode:   node.Name,
+				}, nil
+			}
+		} else if resp != nil {
+			resp.Body.Close()
+		}
+		node = pickFallbackGitHubNode(ctx, preferredNode)
+	}
+
+	idxURL := fmt.Sprintf("%s/%s/%s/updates/packages.json?t=%d", node.RawPrefix, RepoOwner, RepoName, time.Now().Unix())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, idxURL, nil)
+	req.Header.Set("User-Agent", "MoonCast-Updater/1.0")
+	resp, err := hc.Do(req)
 	if err == nil && resp.StatusCode == http.StatusOK {
 		defer resp.Body.Close()
 		var pkg PackageIndex
@@ -352,7 +435,7 @@ func ApplyBinaryUpdate(ctx context.Context, preferredNode string) ([]string, str
 		if terr != nil {
 			return logs, chk.LatestVersion, terr
 		}
-		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == "mooncast" {
+		if hdr.Typeflag == tar.TypeReg && isMoonCastBinaryEntry(hdr.Name) {
 			bf, berr := os.OpenFile(newBin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 			if berr != nil {
 				return logs, chk.LatestVersion, berr
