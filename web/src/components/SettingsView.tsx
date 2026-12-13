@@ -1623,7 +1623,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 <div>
                   <h3 className="text-[16px] font-bold">系统更新</h3>
                   <p className="text-[12px] text-[var(--text-tertiary)]">
-                    当前版本：v{updateInfo?.current_version || '1.3.0'} · 最新正式版：v{updateInfo?.latest_version || '...'}
+                    当前版本：{updateInfo?.current_version ? `v${updateInfo.current_version}` : '检测中...'} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : '...'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1657,9 +1657,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[15px] font-bold">
-                          {updateInfo?.has_update
-                            ? `发现新版本 v${updateInfo.latest_version}`
-                            : `当前已是最新版本 v${updateInfo?.current_version || '1.3.0'}`}
+                          {!updateInfo
+                            ? '正在检查更新...'
+                            : updateInfo.has_update
+                              ? `发现新版本 v${updateInfo.latest_version}`
+                              : `当前已是最新版本 v${updateInfo.current_version}`}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
                           {updateInfo?.deploy_mode === 'docker' ? 'Docker 部署模式' : '一键更新就绪'}
@@ -1675,7 +1677,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                   <div className="space-y-1.5">
                     <div className="text-[12px] font-semibold">更新日志</div>
                     <pre className="rounded-xl bg-black/5 dark:bg-black/30 p-3 text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap max-h-44 overflow-y-auto font-sans leading-relaxed">
-                      {updateInfo?.notes || '正在读取更新日志...'}
+                      {updateInfo?.notes ? updateInfo.notes : (updateChecking ? '正在读取更新日志...' : '暂无更新说明')}
                     </pre>
                     <a
                       href={updateInfo?.release_url || 'https://github.com/xiaohui1/mooncast/releases'}
@@ -1728,7 +1730,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                       onChange={(e) => setSelectedNode(e.target.value)}
                       className="flex-1 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
                     >
-                      <option value="auto">自动选择（推荐）</option>
+                      <option value="auto">自动选择（优先 Gitee 国内源）</option>
+                      <option value="gitee">Gitee 国内高速源（推荐）</option>
                       <option value="direct">GitHub 官方直连</option>
                       <option value="ghfast">加速节点 1 (ghfast.top)</option>
                       <option value="ghproxy">加速节点 2 (gh-proxy.com)</option>

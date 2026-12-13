@@ -115,12 +115,33 @@ jobs:
           path: server-assets/*
           retention-days: 3
 
+      - name: Extract Release Notes
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        run: |
+          python3 - "${{ steps.resolve.outputs.version }}" <<'PY'
+          import sys
+          ver = sys.argv[1]
+          header = f"## v{ver}"
+          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
+          out, capture = [], False
+          for ln in lines:
+              if ln.strip() == header:
+                  capture = True
+              elif capture and ln.startswith("## v"):
+                  break
+              if capture:
+                  out.append(ln)
+          body = "\n".join(out).strip() or f"月映 · MoonCast v{ver}"
+          open("release-notes.md", "w", encoding="utf-8").write(body + "\n")
+          PY
+
       - name: Publish Server Assets to GitHub Release
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}
           name: 月映 · MoonCast ${{ steps.resolve.outputs.tag }}
+          body_path: release-notes.md
           files: server-assets/*
 
   build_docker:
