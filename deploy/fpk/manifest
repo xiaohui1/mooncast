@@ -1,5 +1,5 @@
 appname=mooncast
-version=1.6.1
+version=1.6.2
 display_name=月映 · MoonCast
 desc=私人夸克云影院：多源高并发验活搜片、临时预览缓存池、302 极速直连、豆瓣/TMDB 双源海报刮削与文件夹级自动追更。
 source=thirdparty
@@ -12,4 +12,4 @@ checkport=false
 desktop_uidir=ui
 desktop_applaunchname=mooncast.main
 ctl_stop=true
-changelog=v1.6.1（仅服务端补丁）：修复在线热更新压缩包内二进制命名与老版本兼容问题；修复飞牛 FPK 启停脚本权限以支持覆盖升级；新增 Gitee 国内高速二进制更新源。
+changelog=v1.6.2（仅服务端补丁）：修复系统更新弹窗默认显示1.3.0占位问题；更新线路下拉框补齐「Gitee 国内高速源（推荐）」；修复发布日志自动提取并同步展示。
