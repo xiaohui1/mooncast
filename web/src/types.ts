@@ -29,6 +29,17 @@ export interface AdminUser {
 
 export type CacheClearScope = 'search' | 'douban' | 'posters' | 'subtitles';
 
+export interface PreviewPoolStats {
+  total_bytes: number;
+  max_bytes: number;
+  cache_hours: number;
+  active_count: number;
+  normal_cached_count: number;
+  normal_cached_bytes: number;
+  history_cached_count: number;
+  history_cached_bytes: number;
+}
+
 export interface AdminCacheStats {
   search: {
     disk_bytes: number;
@@ -53,7 +64,10 @@ export interface AdminCacheStats {
     disk_files: number;
     record_count: number;
   };
+  preview_pool?: PreviewPoolStats;
 }
+
+export type CacheStats = AdminCacheStats;
 
 export interface OnlineSubtitleCandidate {
   url: string;
@@ -352,7 +366,6 @@ export interface SettingsResponse {
   tmdb_image_host: string;
   tmdb_language: string;
   tmdb_proxy_url: string;
-  preview_ttl_minutes: string;
   log_retention_days?: string;
   pansou_proxy: string;
   pansou_stats: SearchStats;

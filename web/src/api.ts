@@ -238,7 +238,13 @@ export const api = {
   getLibraryItem: (id: number) => request<MediaItem>(`/api/v1/library/${id}`),
 
   rescrapeLibraryItem: (id: number, payload: { title?: string; tmdb_id?: number; douban_id?: string; poster_url?: string; year?: string; media_type?: 'movie' | 'tv' }) =>
-    request<MediaItem>(`/api/v1/library/${id}/scrape`, {
+    request<MediaItem & { merged?: boolean }>(`/api/v1/library/${id}/scrape`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  splitLibrarySeason: (id: number, payload: { season_num: number; title: string }) =>
+    request<MediaItem>(`/api/v1/library/${id}/split-season`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -272,12 +278,17 @@ export const api = {
     ),
   runAllSubscriptions: () =>
     request<{ checked: number; added_count: number }>('/api/v1/subscriptions/run-all', { method: 'POST' }),
-  getTrackSchedule: () => request<{ schedules: TrackSchedule[] }>('/api/v1/subscriptions/schedule'),
-  updateTrackSchedule: (schedules: TrackSchedule[]) =>
-    request<{ schedules: TrackSchedule[] }>('/api/v1/subscriptions/schedule', {
+  getTrackSchedule: () =>
+    request<{ schedules: TrackSchedule[]; enabled?: boolean }>('/api/v1/subscriptions/schedule'),
+  updateTrackSchedule: (
+    payload: TrackSchedule[] | { schedules: TrackSchedule[]; enabled?: boolean }
+  ) => {
+    const body = Array.isArray(payload) ? { schedules: payload } : payload;
+    return request<{ schedules: TrackSchedule[]; enabled?: boolean }>('/api/v1/subscriptions/schedule', {
       method: 'PUT',
-      body: JSON.stringify({ schedules }),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
 
   deleteLibraryItem: (id: number, deleteCloud = false) =>
     request<{ deleted: boolean }>(`/api/v1/library/${id}?delete_cloud=${deleteCloud ? '1' : '0'}`, {

@@ -138,6 +138,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var dvAutoSwitched = false
     private val episodeList = mutableListOf<PlayerEpisodeArg>()
     private var activeSessionId: String = ""
+    private var previewDestroyedSent: Boolean = false
+    private var exitInProgress: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1050,6 +1052,21 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
     }
 
+    private fun currentShareFid(): String =
+        episodeList.getOrNull(currentIndex)?.shareFid.orEmpty()
+
+    private fun destroyPreviewOnExit() {
+        if (previewDestroyedSent) return
+        if (launchArgs.mode != "preview") return
+        if (launchArgs.mediaItemId > 0L) return
+        val sid = activeSessionId.ifBlank { launchArgs.sessionId }.trim()
+        if (sid.isBlank()) return
+        previewDestroyedSent = true
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { api.destroyPreview(sid) }
+        }
+    }
+
     private suspend fun pushWatchHistory() {
         val key = launchArgs.mediaKey
         if (key.isBlank()) return
@@ -1063,7 +1080,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             episodeName = currentEpisodeName,
             positionSec = posSec,
             durationSec = durSec,
-            posterPath = launchArgs.posterPath
+            posterPath = launchArgs.posterPath,
+            shareUrl = launchArgs.shareUrl,
+            sharePwd = launchArgs.sharePwd,
+            shareFid = currentShareFid()
         )
     }
 
@@ -1080,6 +1100,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val fid = currentFid
         val epName = currentEpisodeName
         val poster = launchArgs.posterPath
+        val shareUrl = launchArgs.shareUrl
+        val sharePwd = launchArgs.sharePwd
+        val shareFid = currentShareFid()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {
                 api.upsertHistory(
@@ -1089,7 +1112,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     episodeName = epName,
                     positionSec = posSec,
                     durationSec = durSec,
-                    posterPath = poster
+                    posterPath = poster,
+                    shareUrl = shareUrl,
+                    sharePwd = sharePwd,
+                    shareFid = shareFid
                 )
             }
         }
@@ -1301,7 +1327,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun finishWithResult() {
-        if (isFinishing) return
+        if (exitInProgress || isFinishing) return
+        exitInProgress = true
         persistPlayerPrefs()
         val posSec = (engine?.getCurrentPositionMs() ?: 0L) / 1000.0
         val durSec = (engine?.getDurationMs() ?: 0L) / 1000.0
@@ -1318,21 +1345,32 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
         )
         if (key.isNotBlank() && posSec > 0.0) {
+            val shareUrl = launchArgs.shareUrl
+            val sharePwd = launchArgs.sharePwd
+            val shareFid = currentShareFid()
             lifecycleScope.launch {
-                withTimeoutOrNull(1500) {
-                    api.upsertHistory(
-                        mediaKey = key,
-                        title = launchArgs.title,
-                        quarkFid = currentFid,
-                        episodeName = currentEpisodeName,
-                        positionSec = posSec,
-                        durationSec = durSec,
-                        posterPath = launchArgs.posterPath
-                    )
+                try {
+                    withTimeoutOrNull(1500) {
+                        api.upsertHistory(
+                            mediaKey = key,
+                            title = launchArgs.title,
+                            quarkFid = currentFid,
+                            episodeName = currentEpisodeName,
+                            positionSec = posSec,
+                            durationSec = durSec,
+                            posterPath = launchArgs.posterPath,
+                            shareUrl = shareUrl,
+                            sharePwd = sharePwd,
+                            shareFid = shareFid
+                        )
+                    }
+                } finally {
+                    destroyPreviewOnExit()
+                    finish()
                 }
-                finish()
             }
         } else {
+            destroyPreviewOnExit()
             finish()
         }
     }
@@ -1536,6 +1574,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         persistPlayerPrefs()
         if (!historySavedOnExit) {
             snapshotHistoryIndependent()
+        }
+        if (!isChangingConfigurations) {
+            destroyPreviewOnExit()
         }
         uiHandler.removeCallbacksAndMessages(null)
         episodeLoadJob?.cancel()

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical"
+    android:paddingTop="@dimen/tv_content_padding_top">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="bottom"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tv_page_history_title"
+            android:textColor="@color/tv_text"
+            android:textSize="@dimen/tv_page_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/tv_medium_gap"
+            android:layout_marginBottom="@dimen/tv_card_inner_gap"
+            android:text="@string/tv_page_history_sub"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="@dimen/tv_hero_big_meta_size" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/history_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/tv_medium_gap"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end">
+
+        <Button
+            android:id="@+id/history_refresh"
+            style="@style/Tv.Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:nextFocusDown="@id/history_grid"
+            android:text="@string/tv_history_refresh" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/history_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/tv_medium_gap"
+        android:focusable="true"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="@dimen/tv_status_text_size"
+        android:visibility="gone" />
+
+    <androidx.leanback.widget.VerticalGridView
+        android:id="@+id/history_grid"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="@dimen/tv_page_padding_bottom"
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:nextFocusUp="@id/history_refresh"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingEnd="@dimen/tv_content_padding_end"
+        android:paddingBottom="@dimen/tv_page_padding_bottom" />
+</LinearLayout>

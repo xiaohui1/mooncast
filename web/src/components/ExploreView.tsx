@@ -76,6 +76,99 @@ const SKELETON_TITLE_WIDTHS = [
   'w-2/3 sm:w-64',
 ] as const;
 
+type SearchResultFilter = 'all' | 'smooth' | '4k' | 'dolby' | 'latest';
+
+const SEARCH_FILTER_OPTIONS: ReadonlyArray<{ id: SearchResultFilter; label: string }> = [
+  { id: 'all', label: '综合推荐' },
+  { id: 'smooth', label: '流畅优先 (<15GB)' },
+  { id: '4k', label: '4K 高码' },
+  { id: 'dolby', label: '杜比视界' },
+  { id: 'latest', label: '最新更新' },
+];
+
+const FIFTEEN_GB_BYTES = 15 * 1024 * 1024 * 1024;
+const TWO_HUNDRED_MB_BYTES = 200 * 1024 * 1024;
+
+function parseTextSizeBytes(text: string): number {
+  const re = /(\d+(?:\.\d+)?)\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|T|G|M)(?![A-Za-z0-9])/gi;
+  let maxBytes = 0;
+  for (const m of text.matchAll(re)) {
+    const num = parseFloat(m[1]);
+    if (!Number.isFinite(num) || num <= 0) continue;
+    const unit = m[2].toUpperCase();
+    let bytes = 0;
+    if (unit === 'TB' || unit === 'TIB' || unit === 'T') bytes = num * 1024 * 1024 * 1024 * 1024;
+    else if (unit === 'GB' || unit === 'GIB' || unit === 'G') bytes = num * 1024 * 1024 * 1024;
+    else if (unit === 'MB' || unit === 'MIB' || unit === 'M') bytes = num * 1024 * 1024;
+    else if (unit === 'KB' || unit === 'KIB') bytes = num * 1024;
+    if (bytes > maxBytes) maxBytes = bytes;
+  }
+  return maxBytes;
+}
+
+function getPlayableSizeBytes(item: SearchItem): number {
+  if (typeof item.unit_size_bytes === 'number' && item.unit_size_bytes > 0) {
+    return item.unit_size_bytes;
+  }
+  if (typeof item.share_size === 'number' && item.share_size > 0) {
+    if (typeof item.episode_count === 'number' && item.episode_count > 1) {
+      return item.share_size / item.episode_count;
+    }
+    return item.share_size;
+  }
+  return parseTextSizeBytes(`${item.title || ''} ${(item.tags || []).join(' ')}`);
+}
+
+function getSortTotalBytes(item: SearchItem): number {
+  if (typeof item.share_size === 'number' && item.share_size > 0) {
+    return item.share_size;
+  }
+  if (typeof item.unit_size_bytes === 'number' && item.unit_size_bytes > 0) {
+    return item.unit_size_bytes;
+  }
+  return parseTextSizeBytes(`${item.title || ''} ${(item.tags || []).join(' ')}`);
+}
+
+function parseSearchDatetimeMs(dt?: string): number {
+  if (!dt) return 0;
+  const s = dt.trim();
+  if (!s) return 0;
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return s.length === 10 ? n * 1000 : n;
+  }
+  const normalized = s.replace(/\//g, '-');
+  let ms = Date.parse(normalized);
+  if (Number.isNaN(ms) && normalized.includes(' ')) {
+    ms = Date.parse(normalized.replace(' ', 'T'));
+  }
+  if (!Number.isNaN(ms)) return ms;
+  const now = Date.now();
+  if (s === '刚刚') return now;
+  if (s === '昨天') return now - 24 * 3600 * 1000;
+  const rel = s.match(/^(\d+)\s*(秒|分钟|小时|天|周|个月|年)前$/);
+  if (rel) {
+    const n = Number(rel[1]);
+    const unit = rel[2];
+    const mult =
+      unit === '秒'
+        ? 1000
+        : unit === '分钟'
+          ? 60 * 1000
+          : unit === '小时'
+            ? 3600 * 1000
+            : unit === '天'
+              ? 24 * 3600 * 1000
+              : unit === '周'
+                ? 7 * 24 * 3600 * 1000
+                : unit === '个月'
+                  ? 30 * 24 * 3600 * 1000
+                  : 365 * 24 * 3600 * 1000;
+    return now - n * mult;
+  }
+  return 0;
+}
+
 function formatCompactBytes(bytes: number, shortUnit = false): string {
   if (!bytes || bytes <= 0) return '—';
   const units = shortUnit ? ['B', 'K', 'M', 'G', 'T'] : ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -362,6 +455,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   } | null>(null);
   const [collectingKey, setCollectingKey] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [resultFilter, setResultFilter] = useState<SearchResultFilter>('all');
 
   const historyStorageKey = useMemo(
     () => `mooncast.search_history.u_${user.authenticated && user.id ? user.id : 'guest'}`,
@@ -558,6 +652,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     setStats(null);
     setExpandedURL(null);
     setHistoryOpen(false);
+    setResultFilter('all');
   }, [cancelActiveSearch]);
 
   useBackHandler(hasSearched, clearSearchResults);
@@ -760,6 +855,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       setSearching(true);
       setExpandedURL(null);
       setHasMore(false);
+      setResultFilter('all');
       itemsRef.current = [];
       statsRef.current = null;
       setItems([]);
@@ -1013,6 +1109,47 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     },
     [onCollectedFolder, onNotify, onOpenAuth, user.authenticated]
   );
+
+  const filteredItems = useMemo(() => {
+    if (resultFilter === 'all') return items;
+    const searchText = (it: SearchItem) => `${it.title || ''} ${(it.tags || []).join(' ')}`;
+
+    if (resultFilter === 'smooth') {
+      return items
+        .filter((it) => {
+          const txt = searchText(it);
+          if (/remux/i.test(txt)) return false;
+          const sz = getPlayableSizeBytes(it);
+          return sz > 0 && sz <= FIFTEEN_GB_BYTES;
+        })
+        .sort((a, b) => {
+          const sa = getPlayableSizeBytes(a);
+          const sb = getPlayableSizeBytes(b);
+          const aReasonable = sa >= TWO_HUNDRED_MB_BYTES ? 0 : 1;
+          const bReasonable = sb >= TWO_HUNDRED_MB_BYTES ? 0 : 1;
+          if (aReasonable !== bReasonable) return aReasonable - bReasonable;
+          return sa - sb;
+        });
+    }
+
+    if (resultFilter === '4k') {
+      return items
+        .filter((it) => /4k|2160p|高码/i.test(searchText(it)))
+        .sort((a, b) => getSortTotalBytes(b) - getSortTotalBytes(a));
+    }
+
+    if (resultFilter === 'dolby') {
+      return items.filter((it) => /杜比|dovi|dolby|hdr/i.test(searchText(it)));
+    }
+
+    if (resultFilter === 'latest') {
+      return [...items].sort(
+        (a, b) => parseSearchDatetimeMs(b.datetime) - parseSearchDatetimeMs(a.datetime)
+      );
+    }
+
+    return items;
+  }, [items, resultFilter]);
 
   return (
     <div className="max-w-6xl mx-auto pb-10 space-y-5">
@@ -1448,28 +1585,66 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               </div>
             )}
 
-            <div className="space-y-2.5">
-              {items.map((item) => {
-                const isExpanded = expandedURL === item.url;
-                return (
-                  <SearchResultCard
-                    key={item.url}
-                    item={item}
-                    isNarrow={isNarrow}
-                    isExpanded={isExpanded}
-                    isInspecting={isExpanded && inspectingURL === item.url}
-                    files={inspectedFiles[item.url] ?? EMPTY_FILES}
-                    isCopied={copiedUrl === item.url}
-                    preparingKey={isExpanded ? preparingKey : null}
-                    collectingKey={isExpanded ? collectingKey : null}
-                    onToggleInspect={handleToggleInspect}
-                    onCopy={handleCopyItem}
-                    onPreviewFiles={handlePreview}
-                    onCollectFolder={handleCollectFolder}
-                  />
-                );
-              })}
-            </div>
+            {items.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-0.5">
+                {SEARCH_FILTER_OPTIONS.map((opt) => {
+                  const active = resultFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setResultFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-full text-[12px] font-medium shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2563EB] text-white shadow-sm'
+                          : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active && opt.id !== 'all' && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] leading-none tabular-nums">
+                          {filteredItems.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {items.length > 0 && filteredItems.length === 0 ? (
+              <div className="bento-card rounded-3xl py-12 px-4 text-center space-y-3">
+                <p className="text-[14px] text-[var(--text-secondary)]">
+                  当前「{SEARCH_FILTER_OPTIONS.find((o) => o.id === resultFilter)?.label}」筛选下暂无匹配资源（共搜到 {items.length} 条）
+                </p>
+                <MacButton variant="primary" size="sm" onClick={() => setResultFilter('all')}>
+                  返回综合推荐
+                </MacButton>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredItems.map((item) => {
+                  const isExpanded = expandedURL === item.url;
+                  return (
+                    <SearchResultCard
+                      key={item.url}
+                      item={item}
+                      isNarrow={isNarrow}
+                      isExpanded={isExpanded}
+                      isInspecting={isExpanded && inspectingURL === item.url}
+                      files={inspectedFiles[item.url] ?? EMPTY_FILES}
+                      isCopied={copiedUrl === item.url}
+                      preparingKey={isExpanded ? preparingKey : null}
+                      collectingKey={isExpanded ? collectingKey : null}
+                      onToggleInspect={handleToggleInspect}
+                      onCopy={handleCopyItem}
+                      onPreviewFiles={handlePreview}
+                      onCollectFolder={handleCollectFolder}
+                    />
+                  );
+                })}
+              </div>
+            )}
 
             {items.length > 0 && (
               <div className="pt-2 flex flex-col items-center justify-center gap-2">

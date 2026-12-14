@@ -128,6 +128,7 @@ func NewRouter(h *Handler) http.Handler {
 			usr.Get("/library/{id}", h.getLibraryItem)
 			usr.Get("/library/{id}/subtitles", h.getLibrarySubtitles)
 			usr.Post("/library/{id}/scrape", h.rescrapeLibraryItem)
+			usr.Post("/library/{id}/split-season", h.splitLibrarySeason)
 			usr.Post("/library/{id}/track", h.toggleLibraryTrack)
 			usr.Post("/library/{id}/check-update", h.checkLibraryUpdate)
 			usr.Post("/library/{id}/replace-source", h.replaceLibrarySource)

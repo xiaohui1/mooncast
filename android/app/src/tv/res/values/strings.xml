@@ -5,6 +5,7 @@
     <string name="tv_brand_en">MOONCAST</string>
     <string name="tv_tab_home">发现</string>
     <string name="tv_tab_library">影库</string>
+    <string name="tv_tab_history">历史</string>
     <string name="tv_tab_search">搜索</string>
     <string name="tv_tab_settings">设置</string>
     <string name="tv_connecting">正在连接月映服务器…</string>
@@ -89,5 +90,10 @@
     <string name="tv_retry">加载失败，按确认重试</string>
     <string name="tv_page_library_title">私人影库</string>
     <string name="tv_page_library_sub">本地片库 · 按类型筛选</string>
+    <string name="tv_page_history_title">观看历史</string>
+    <string name="tv_page_history_sub">最近观看 · 确认继续播放</string>
+    <string name="tv_history_refresh">刷新</string>
+    <string name="tv_history_loading">正在加载观看历史…</string>
+    <string name="tv_history_empty">暂无观看历史，播放影片后会自动记录</string>
     <string name="tv_badge_hd">HD</string>
 </resources>

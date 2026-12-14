@@ -42,6 +42,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
   const [schedules, setSchedules] = useState<TrackSchedule[]>([
     { mode: 'daily', days: [], time: '03:00' },
   ]);
+  const [scheduleEnabled, setScheduleEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [runningAll, setRunningAll] = useState(false);
@@ -81,6 +82,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
       if (schedRes?.schedules?.length) {
         setSchedules(schedRes.schedules);
       }
+      setScheduleEnabled(schedRes?.enabled ?? true);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '加载追更看板失败', 'error');
     } finally {
@@ -115,11 +117,29 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     );
   };
 
+  const handleToggleScheduleEnabled = async (next: boolean) => {
+    const prev = scheduleEnabled;
+    setScheduleEnabled(next);
+    setSavingSchedule(true);
+    try {
+      const res = await api.updateTrackSchedule({ schedules, enabled: next });
+      if (res?.schedules?.length) setSchedules(res.schedules);
+      if (typeof res?.enabled === 'boolean') setScheduleEnabled(res.enabled);
+      onNotify(next ? '已开启定时自动追更' : '已暂停定时自动追更');
+    } catch (err: unknown) {
+      setScheduleEnabled(prev);
+      onNotify(err instanceof Error ? err.message : '更新自动追更开关失败', 'error');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const handleSaveSchedule = async () => {
     setSavingSchedule(true);
     try {
-      const res = await api.updateTrackSchedule(schedules);
-      setSchedules(res.schedules);
+      const res = await api.updateTrackSchedule({ schedules, enabled: scheduleEnabled });
+      if (res?.schedules?.length) setSchedules(res.schedules);
+      if (typeof res?.enabled === 'boolean') setScheduleEnabled(res.enabled);
       onNotify('自动刷新时间计划已保存');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '保存刷新计划失败', 'error');
@@ -206,20 +226,30 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
         </div>
       )}
       {/* Header + Run All */}
-      <div className="bento-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="bento-card rounded-3xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-[18px] font-bold flex items-center gap-2">
-            <Tv className="w-5 h-5 text-[#2563EB]" />
-            追更剧集与定时自动刷新
+            <Tv className="w-5 h-5 text-[#2563EB] shrink-0" />
+            <span>追更剧集与定时自动刷新</span>
           </h2>
           <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
             在影库或收藏文件夹时开启追更即可自动绑定子文件夹，无需手动建任务；下方可设置每天或每周自动刷新时间。
           </p>
         </div>
-        <MacButton variant="primary" size="sm" onClick={handleRunAll} disabled={runningAll}>
-          <RefreshCw className={`w-3.5 h-3.5 ${runningAll ? 'animate-spin' : ''}`} />
-          {runningAll ? '巡检中...' : '全部检查更新'}
-        </MacButton>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap">
+            <span>定时自动追更</span>
+            <MacSwitch
+              checked={scheduleEnabled}
+              disabled={savingSchedule}
+              onChange={handleToggleScheduleEnabled}
+            />
+          </div>
+          <MacButton variant="primary" size="sm" onClick={handleRunAll} disabled={runningAll}>
+            <RefreshCw className={`w-3.5 h-3.5 ${runningAll ? 'animate-spin' : ''}`} />
+            {runningAll ? '巡检中...' : '全部检查更新'}
+          </MacButton>
+        </div>
       </div>
 
       {/* Visual Scheduler (No Cron needed) */}
@@ -230,7 +260,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
             自动刷新时间计划
           </div>
           <div className="flex items-center gap-2">
-            <MacButton size="sm" onClick={addSchedule}>
+            <MacButton size="sm" onClick={addSchedule} disabled={!scheduleEnabled}>
               <Plus className="w-3.5 h-3.5" /> 添加时段
             </MacButton>
             <MacButton variant="primary" size="sm" onClick={handleSaveSchedule} disabled={savingSchedule}>
@@ -240,7 +270,18 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        {!scheduleEnabled && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+            已暂停定时自动追更，仍可随时点击「立即检查」手动更新
+          </div>
+        )}
+
+        <div
+          aria-disabled={!scheduleEnabled}
+          className={`space-y-2.5 transition-opacity ${
+            !scheduleEnabled ? 'opacity-50 pointer-events-none select-none' : ''
+          }`}
+        >
           {schedules.map((sc, idx) => (
             <div
               key={idx}
@@ -249,8 +290,9 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
               <div className="inline-flex rounded-full p-0.5 bg-black/5 dark:bg-white/10">
                 <button
                   type="button"
+                  disabled={!scheduleEnabled}
                   onClick={() => updateScheduleAt(idx, { mode: 'daily' })}
-                  className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                  className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-colors disabled:cursor-not-allowed ${
                     sc.mode === 'daily'
                       ? 'bg-white dark:bg-[#2563EB] text-[#2563EB] dark:text-white shadow-sm'
                       : 'text-[var(--text-secondary)]'
@@ -260,13 +302,14 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={!scheduleEnabled}
                   onClick={() =>
                     updateScheduleAt(idx, {
                       mode: 'weekly',
                       days: sc.days.length ? sc.days : [1, 3, 5],
                     })
                   }
-                  className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                  className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-colors disabled:cursor-not-allowed ${
                     sc.mode === 'weekly'
                       ? 'bg-white dark:bg-[#2563EB] text-[#2563EB] dark:text-white shadow-sm'
                       : 'text-[var(--text-secondary)]'
@@ -284,8 +327,9 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                       <button
                         key={d.v}
                         type="button"
+                        disabled={!scheduleEnabled}
                         onClick={() => toggleDay(idx, d.v)}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors disabled:cursor-not-allowed ${
                           active
                             ? 'bg-[#2563EB] text-white border-[#2563EB]'
                             : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -304,15 +348,17 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                   <input
                     type="time"
                     value={sc.time}
+                    disabled={!scheduleEnabled}
                     onChange={(e) => updateScheduleAt(idx, { time: e.target.value })}
-                    className="subtle-chip rounded-xl px-2.5 py-1 text-[12px] font-mono outline-none border border-[var(--border-hairline)]"
+                    className="subtle-chip rounded-xl px-2.5 py-1 text-[12px] font-mono outline-none border border-[var(--border-hairline)] disabled:cursor-not-allowed"
                   />
                   {schedules.length > 1 && (
                     <button
                       type="button"
+                      disabled={!scheduleEnabled}
                       onClick={() => removeSchedule(idx)}
                       title="移除该时段"
-                      className="w-7 h-7 rounded-full hover:bg-rose-500/15 text-[var(--text-tertiary)] hover:text-rose-500 flex items-center justify-center cursor-pointer"
+                      className="w-7 h-7 rounded-full hover:bg-rose-500/15 text-[var(--text-tertiary)] hover:text-rose-500 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

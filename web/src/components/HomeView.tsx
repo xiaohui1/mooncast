@@ -14,7 +14,7 @@ import {
 import { api, ApiError } from '../api';
 import type { DoubanItem, DoubanTab, NavTab, UserMe, WatchHistoryItem } from '../types';
 import type { TheaterInput } from './PreviewTheater';
-import { resolveHistoryTheaterInput } from '../utils/historyPlay';
+import { isHistoryFinished, resolveHistoryTheaterInput } from '../utils/historyPlay';
 import { MacButton } from './MacControls';
 
 interface HomeViewProps {
@@ -87,7 +87,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
     api
       .listHistory()
-      .then((list) => setHistory((list || []).slice(0, 6)))
+      .then((list) => setHistory((list || []).filter((h) => !isHistoryFinished(h)).slice(0, 6)))
       .catch(() => {});
   }, [user.authenticated, refreshTrigger]);
 
@@ -171,6 +171,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const heroItem = items[0];
+  const continueHistory = history.filter((h) => !isHistoryFinished(h));
 
   return (
     <div className="space-y-6 pb-12">
@@ -300,7 +301,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Continue Watching (authenticated users with history) */}
-      {user.authenticated && history.length > 0 && (
+      {user.authenticated && continueHistory.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[14px] font-bold">
@@ -317,7 +318,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {history.map((h, idx) => (
+            {continueHistory.map((h, idx) => (
               <motion.button
                 key={h.id}
                 type="button"

@@ -7,7 +7,7 @@ import android.view.View
 import com.mooncast.app.R
 
 /**
- * 左侧竖向导航栏（发现 / 影库 / 搜索 / 设置）。
+ * 顶部导航栏（发现 / 影库 / 历史 / 搜索 / 设置）。
  *
  * 主界面自己管理 Fragment 切换，所以 main 里只复用布局；
  * 搜索页 / 设置页是独立 Activity，用 [bind] 挂上高亮和跨页跳转。
@@ -16,14 +16,16 @@ object TvRail {
 
     const val TAB_HOME = 0
     const val TAB_LIBRARY = 1
-    const val TAB_SEARCH = 2
-    const val TAB_SETTINGS = 3
+    const val TAB_HISTORY = 2
+    const val TAB_SEARCH = 3
+    const val TAB_SETTINGS = 4
 
     /** 高亮当前页对应的导航项，并让点击直接跳到目标页。 */
     fun bind(activity: Activity, activeIndex: Int) {
         val items = listOf(
             R.id.rail_home,
             R.id.rail_library,
+            R.id.rail_history,
             R.id.rail_search,
             R.id.rail_settings
         ).map { activity.findViewById<View>(it) }

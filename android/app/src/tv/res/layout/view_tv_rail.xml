@@ -100,6 +100,39 @@
                 android:textSize="@dimen/tv_topbar_text_size" />
         </LinearLayout>
 
+        <!-- 历史 -->
+        <LinearLayout
+            android:id="@+id/rail_history"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/tv_topbar_item_height"
+            android:layout_marginStart="@dimen/tv_topbar_item_gap"
+            android:background="@drawable/bg_tv_rail_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/tv_topbar_item_padding_h"
+            android:paddingEnd="@dimen/tv_topbar_item_padding_h">
+
+            <ImageView
+                android:duplicateParentState="true"
+                android:layout_width="@dimen/tv_topbar_icon_size"
+                android:layout_height="@dimen/tv_topbar_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_tv_history"
+                android:tint="@color/tv_rail_item_tint" />
+
+            <TextView
+                android:duplicateParentState="true"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/tv_topbar_icon_gap"
+                android:text="@string/tv_tab_history"
+                android:textColor="@color/tv_rail_item_tint"
+                android:textSize="@dimen/tv_topbar_text_size" />
+        </LinearLayout>
+
         <!-- 搜索 -->
         <LinearLayout
             android:id="@+id/rail_search"

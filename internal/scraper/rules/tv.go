@@ -74,6 +74,40 @@ func HasExplicitSeasonToken(name string) bool {
 	return explicitSeasonTokenRe.MatchString(name)
 }
 
+var (
+	varietyOrSpecialRe  = regexpMust(`(?i)(?:先导片|超前企划|加更版?|番外篇?|特辑|花絮|纯享版?|彩蛋|特别篇|特別篇|(?:^|[\s._\-\[\(【（])(?:SP|OVA|OAD)\d*(?:$|[\s._\-\]\)】）]))`)
+	explicitTVEpisodeRe = regexpMust(`(?i)(?:(?:^|[^0-9A-Za-z])(?:S\s*\d{1,3}(?:\s*E[Pp]?\s*\d{1,4})+|EP[\s._-]*\d{1,4}|Episode[\s._-]*\d{1,3}|E\d{1,4})(?:v\d+)?(?:$|[^0-9A-Za-z])|第\s*(?:\d{1,4}|[零〇一二两三四五六七八九十百]{1,6})\s*[集话話期回])`)
+	collectionHintRe    = regexpMust(`(?:合集|系列|全\s*\d+\s*部|珍藏版?|精选|电影合集|动画合集|作品集)`)
+)
+
+// IsVarietyOrSpecial 判断文件名是否属于先导片、花絮、特辑、番外、SP/OVA/OAD 等衍生/特别内容。
+func IsVarietyOrSpecial(filename string) bool {
+	if strings.TrimSpace(filename) == "" {
+		return false
+	}
+	return varietyOrSpecialRe.MatchString(filename)
+}
+
+// HasExplicitTVEpisodePattern 判断文件名是否包含显式剧集集数标记（如 S01E01、S1 E12、EP01、E01、第X集/话/期）。
+func HasExplicitTVEpisodePattern(filename string) bool {
+	if strings.TrimSpace(filename) == "" {
+		return false
+	}
+	return explicitTVEpisodeRe.MatchString(filename)
+}
+
+// IsCollectionHint 判断名称是否包含合集/系列/全X部/珍藏版/作品集等容器暗示；不误伤“第2部”等续集片名。
+func IsCollectionHint(name string) bool {
+	raw := strings.TrimSpace(name)
+	if raw == "" {
+		return false
+	}
+	if collectionHintRe.MatchString(raw) {
+		return true
+	}
+	return isCollectionContainerDir(raw)
+}
+
 func LooksLikeTVFileWithName(parsed ParsedMedia, ancestors []Ancestor, fileName string) RuleResult {
 	reasons := make([]string, 0, 4)
 	score := 0.0

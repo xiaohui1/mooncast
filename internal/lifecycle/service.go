@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,12 +18,12 @@ import (
 	"mooncast/internal/domain"
 	"mooncast/internal/quark"
 	"mooncast/internal/scraper"
+	"mooncast/internal/scraper/rules"
 )
 
 const (
 	DefaultTmpRootPath     = "/_MoonCast_Tmp"
 	DefaultLibraryRootPath = "/MoonCast_Library"
-	historyProtectDuration = 7 * 24 * time.Hour
 )
 
 func normalizeQuarkPath(raw, fallback string) string {
@@ -54,8 +55,8 @@ func (s *Service) LibraryRootPath(ctx context.Context) string {
 func (s *Service) cachePolicy(ctx context.Context) (hours int, maxBytes int64) {
 	hStr, _ := s.db.GetSetting(ctx, "preview_cache_hours")
 	h, err := strconv.Atoi(strings.TrimSpace(hStr))
-	if err != nil || h <= 0 {
-		h = 12
+	if err != nil || h < 0 {
+		h = 72
 	}
 	gStr, _ := s.db.GetSetting(ctx, "preview_cache_max_gb")
 	g, err := strconv.ParseInt(strings.TrimSpace(gStr), 10, 64)
@@ -79,17 +80,82 @@ type Service struct {
 
 	dirSubMu    sync.RWMutex
 	dirSubCache map[string]cachedDirSubtitles
+
+	orphanMu          sync.Mutex
+	lastOrphanSweepAt time.Time
+	orphanFirstSeen   map[string]time.Time
 }
 
 func NewService(db *database.DB, q *quark.Client, p *quark.PlayService, sc *scraper.Service, log *slog.Logger) *Service {
 	return &Service{
-		db:          db,
-		quark:       q,
-		play:        p,
-		scraper:     sc,
-		log:         log,
-		dirSubCache: make(map[string]cachedDirSubtitles),
+		db:              db,
+		quark:           q,
+		play:            p,
+		scraper:         sc,
+		log:             log,
+		dirSubCache:     make(map[string]cachedDirSubtitles),
+		orphanFirstSeen: make(map[string]time.Time),
 	}
+}
+
+func inferMediaType(requested, titleHint string, fileNames []string, videoCount int) string {
+	if requested == "tv" || requested == "movie" {
+		return requested
+	}
+	for _, fn := range fileNames {
+		if rules.HasExplicitTVEpisodePattern(fn) {
+			return "tv"
+		}
+	}
+	if videoCount > 1 && !rules.IsCollectionHint(titleHint) {
+		return "tv"
+	}
+	return "movie"
+}
+
+func seasonFromRelPath(relPath string) int {
+	clean := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if clean == "" {
+		return 0
+	}
+	dir := path.Dir(clean)
+	if dir == "" || dir == "." {
+		return 0
+	}
+	segs := strings.Split(dir, "/")
+	for i := len(segs) - 1; i >= 0; i-- {
+		seg := strings.TrimSpace(segs[i])
+		if seg == "" || seg == "." {
+			continue
+		}
+		if sn := rules.ParseSeasonDirNumber(seg); sn != nil && *sn > 0 {
+			return *sn
+		}
+	}
+	return 0
+}
+
+func parseSeasonAndEpisode(relPath, fileName string) (season int, epNum int, isSpecial bool) {
+	if rules.IsVarietyOrSpecial(fileName) {
+		se := seasonFromRelPath(relPath)
+		if se <= 0 {
+			se, _ = scraper.ParseEpisodeNumbers(fileName)
+		}
+		if se <= 0 {
+			se = 1
+		}
+		return se, 0, true
+	}
+	se, ep := scraper.ParseEpisodeNumbers(fileName)
+	if !rules.HasExplicitSeasonToken(fileName) {
+		if dirSe := seasonFromRelPath(relPath); dirSe > 0 {
+			se = dirSe
+		}
+	}
+	if se <= 0 {
+		se = 1
+	}
+	return se, ep, false
 }
 
 type InspectResult struct {
@@ -267,21 +333,53 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 		}
 	}
 	cacheHours, _ := s.cachePolicy(ctx)
-	minHB := time.Now().Add(-time.Duration(cacheHours) * time.Hour).Unix()
-	if cachedSess, cerr := s.db.FindReusableCachedPreview(ctx, pwdID, primaryShare.FID, minHB); cerr == nil && cachedSess != nil {
-		if hit, ok := cachedSess.ShareFIDMap[primaryShare.FID]; ok && hit.FID != "" {
-			if playResp, perr := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size); perr == nil {
-				_ = s.db.UpdatePreviewStatus(ctx, cachedSess.ID, "active")
-				_ = s.db.TouchPreviewHeartbeat(ctx, cachedSess.ID)
-				cachedSess.Status = "active"
-				cachedSess.PrimaryFID = hit.FID
-				return &PrepareResponse{
-					Session:   cachedSess,
-					Play:      playResp,
-					Subtitles: s.buildCloudSubtitles(ctx, cachedSess.Files),
-				}, nil
-			} else {
-				_ = s.db.UpdatePreviewStatus(ctx, cachedSess.ID, "destroyed")
+	if cacheHours > 0 {
+		minHB := time.Now().Add(-time.Duration(cacheHours) * time.Hour).Unix()
+		if cachedSess, cerr := s.db.FindReusableCachedPreview(ctx, pwdID, primaryShare.FID, minHB); cerr == nil && cachedSess != nil {
+			if hit, ok := cachedSess.ShareFIDMap[primaryShare.FID]; ok && hit.FID != "" {
+				if playResp, perr := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size); perr == nil {
+					sameOwner := (req.UserID > 0 && cachedSess.UserID == req.UserID) ||
+						(req.UserID == 0 && cachedSess.UserID == 0 && cachedSess.VisitorID == req.VisitorID)
+					if sameOwner {
+						_ = s.db.ReactivatePreviewSession(ctx, cachedSess.ID)
+						cachedSess.Status = "active"
+						cachedSess.LastHeartbeat = time.Now().Unix()
+						cachedSess.PrimaryFID = hit.FID
+						return &PrepareResponse{
+							Session:   cachedSess,
+							Play:      playResp,
+							Subtitles: s.buildCloudSubtitles(ctx, cachedSess.Files),
+						}, nil
+					}
+					now := time.Now().Unix()
+					reusedSess := &database.PreviewSession{
+						ID:             uuid.NewString(),
+						UserID:         req.UserID,
+						VisitorID:      req.VisitorID,
+						ShareURL:       req.ShareURL,
+						SharePwd:       req.SharePwd,
+						SharePwdID:     pwdID,
+						QuarkTmpDirFID: cachedSess.QuarkTmpDirFID,
+						PrimaryFID:     hit.FID,
+						FileName:       cachedSess.FileName,
+						Files:          cachedSess.Files,
+						ShareFIDMap:    cachedSess.ShareFIDMap,
+						TotalBytes:     cachedSess.TotalBytes,
+						MediaType:      cachedSess.MediaType,
+						Status:         "active",
+						LastHeartbeat:  now,
+						CreatedAt:      now,
+					}
+					if cerr2 := s.db.CreatePreviewSession(ctx, reusedSess); cerr2 == nil {
+						return &PrepareResponse{
+							Session:   reusedSess,
+							Play:      playResp,
+							Subtitles: s.buildCloudSubtitles(ctx, reusedSess.Files),
+						}, nil
+					}
+				} else {
+					_ = s.db.UpdatePreviewStatus(ctx, cachedSess.ID, "destroyed")
+				}
 			}
 		}
 	}
@@ -313,20 +411,26 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 			break
 		}
 	}
+	shareMap := map[string]database.SavedPreviewFile{}
+	var totalBytes int64
 	var savedFiles []database.SavedPreviewFile
 	if allFlat && len(topFIDs) == len(chosen) {
 		savedFiles = make([]database.SavedPreviewFile, 0, len(chosen))
 		for i, it := range chosen {
-			savedFiles = append(savedFiles, database.SavedPreviewFile{
-				FID:        topFIDs[i],
-				FileName:   it.FileName,
-				Size:       it.Size,
-				IsVideo:    it.IsVideo,
-				IsSubtitle: it.IsSubtitle,
-			})
+			sf := database.SavedPreviewFile{
+				FID:          topFIDs[i],
+				FileName:     it.FileName,
+				RelPath:      it.RelPath,
+				ParentDirFID: sessFolder.ID,
+				Size:         it.Size,
+				IsVideo:      it.IsVideo,
+				IsSubtitle:   it.IsSubtitle,
+			}
+			savedFiles = append(savedFiles, sf)
+			shareMap[it.FID] = sf
 		}
 	} else {
-		savedFiles, err = s.collectSavedFiles(ctx, sessFolder.ID, 0)
+		savedFiles, err = s.collectSavedFiles(ctx, sessFolder.ID, "", 0)
 		if err != nil || len(savedFiles) == 0 {
 			cleanupOnErr()
 			if err != nil {
@@ -357,15 +461,6 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 		return nil, domain.Errorf(domain.CodeNotFound, "转存后未检测到可播放视频文件")
 	}
 
-	mediaType := req.MediaType
-	if mediaType != "tv" && mediaType != "movie" {
-		if len(savedFiles) > 1 || len(items) > 2 {
-			mediaType = "tv"
-		} else {
-			mediaType = "movie"
-		}
-	}
-
 	displayTitle := strings.TrimSpace(req.TitleHint)
 	if displayTitle == "" {
 		displayTitle = strings.TrimSpace(title)
@@ -374,13 +469,23 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 		displayTitle = primary.FileName
 	}
 
-	shareMap := map[string]database.SavedPreviewFile{}
-	var totalBytes int64
-	for i, f := range savedFiles {
-		totalBytes += f.Size
-		if allFlat && i < len(chosen) {
-			shareMap[chosen[i].FID] = f
+	var itemVideoNames []string
+	for _, it := range items {
+		if it.IsVideo {
+			itemVideoNames = append(itemVideoNames, it.FileName)
 		}
+	}
+	if len(itemVideoNames) == 0 {
+		for _, f := range savedFiles {
+			if f.IsVideo {
+				itemVideoNames = append(itemVideoNames, f.FileName)
+			}
+		}
+	}
+	mediaType := inferMediaType(req.MediaType, displayTitle, itemVideoNames, len(itemVideoNames))
+
+	for _, f := range savedFiles {
+		totalBytes += f.Size
 	}
 	if _, ok := shareMap[primaryShare.FID]; !ok {
 		shareMap[primaryShare.FID] = primary
@@ -411,7 +516,7 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 
 	playResp, err := s.play.ResolvePlayWithHint(ctx, primary.FID, req.ClientType, req.UserAgent, primary.FileName, primary.Size)
 	if err != nil {
-		_ = s.DestroyPreview(context.Background(), sessID, 0, "", true)
+		_ = s.DestroyPreview(context.Background(), sessID, 0, "", true, true)
 		return nil, err
 	}
 	return &PrepareResponse{
@@ -421,23 +526,26 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 	}, nil
 }
 
-func (s *Service) collectSavedFiles(ctx context.Context, dirFID string, depth int) ([]database.SavedPreviewFile, error) {
+func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, depth int) ([]database.SavedPreviewFile, error) {
 	items, err := s.quark.ListFiles(ctx, dirFID)
 	if err != nil {
 		return nil, err
 	}
 	var out []database.SavedPreviewFile
 	for _, it := range items {
+		relPath := path.Join(prefix, it.Name)
 		if !it.IsDir {
 			out = append(out, database.SavedPreviewFile{
-				FID:        it.ID,
-				FileName:   it.Name,
-				Size:       it.Size,
-				IsVideo:    quark.IsVideoFilename(it.Name),
-				IsSubtitle: quark.IsSubtitleFilename(it.Name),
+				FID:          it.ID,
+				FileName:     it.Name,
+				RelPath:      relPath,
+				ParentDirFID: dirFID,
+				Size:         it.Size,
+				IsVideo:      quark.IsVideoFilename(it.Name),
+				IsSubtitle:   quark.IsSubtitleFilename(it.Name),
 			})
-		} else if depth < 2 {
-			sub, err := s.collectSavedFiles(ctx, it.ID, depth+1)
+		} else if depth < 4 {
+			sub, err := s.collectSavedFiles(ctx, it.ID, relPath, depth+1)
 			if err == nil {
 				out = append(out, sub...)
 			}
@@ -447,6 +555,9 @@ func (s *Service) collectSavedFiles(ctx context.Context, dirFID string, depth in
 }
 
 func (s *Service) permanentDeleteAsync(fileIDs []string, logTag string) {
+	if s.quark == nil {
+		return
+	}
 	clean := make([]string, 0, len(fileIDs))
 	for _, id := range fileIDs {
 		if id = strings.TrimSpace(id); id != "" {
@@ -465,14 +576,17 @@ func (s *Service) permanentDeleteAsync(fileIDs []string, logTag string) {
 	}()
 }
 
-// ClosePreviewAsync 关闭预览会话并异步清理临时网盘目录，绝不阻塞 HTTP 请求。
-func (s *Service) ClosePreviewAsync(ctx context.Context, sessionID string, actorUserID int64, visitorID string, isAdmin bool) error {
+// ClosePreviewAsync 关闭预览会话并按缓存策略处理临时网盘目录，绝不阻塞 HTTP 请求。
+func (s *Service) ClosePreviewAsync(ctx context.Context, sessionID string, actorUserID int64, visitorID string, isAdmin bool, force bool) error {
 	sess, err := s.db.GetPreviewSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	if sess == nil {
 		return nil
+	}
+	if force && !isAdmin {
+		return domain.Errorf(domain.CodePermissionDenied, "仅管理员可强制销毁预览缓存")
 	}
 	if !isAdmin {
 		if sess.UserID > 0 && sess.UserID != actorUserID {
@@ -482,43 +596,23 @@ func (s *Service) ClosePreviewAsync(ctx context.Context, sessionID string, actor
 			return domain.Errorf(domain.CodePermissionDenied, "无权清理他人预览会话")
 		}
 	}
-	if isAdmin {
-		if err := s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed"); err != nil {
-			return err
-		}
-		if sess.QuarkTmpDirFID != "" {
-			s.permanentDeleteAsync([]string{sess.QuarkTmpDirFID}, "关闭预览异步清理")
-		}
+	if sess.Status == "promoted" || sess.Status == "destroyed" {
 		return nil
 	}
-	if sess.Status == "active" {
-		_ = s.db.UpdatePreviewStatus(ctx, sessionID, "cached")
-	}
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		s.SweepExpired(bg)
-	}()
-	return nil
-}
-
-func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUserID int64, visitorID string, forceAdmin bool) error {
-	sess, err := s.db.GetPreviewSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if sess == nil {
-		return nil
-	}
-	if !forceAdmin {
-		if sess.UserID > 0 && sess.UserID != actorUserID {
-			return domain.Errorf(domain.CodePermissionDenied, "无权清理他人预览会话")
+	if !force {
+		cacheHours, _ := s.cachePolicy(ctx)
+		if cacheHours == 0 {
+			if err := s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed"); err != nil {
+				return err
+			}
+			if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
+				used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sess.ID)
+				if uerr == nil && !used {
+					s.permanentDeleteAsync([]string{dirFID}, "关闭预览即播即焚异步清理")
+				}
+			}
+			return nil
 		}
-		if sess.UserID == 0 && sess.VisitorID != "" && sess.VisitorID != visitorID && actorUserID == 0 {
-			return domain.Errorf(domain.CodePermissionDenied, "无权清理他人预览会话")
-		}
-	}
-	if !forceAdmin {
 		if sess.Status == "active" {
 			_ = s.db.UpdatePreviewStatus(ctx, sessionID, "cached")
 		}
@@ -529,16 +623,70 @@ func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUse
 		}()
 		return nil
 	}
-	if (sess.Status == "active" || sess.Status == "cached") && sess.QuarkTmpDirFID != "" {
-		if err := s.quark.PermanentDelete(ctx, []string{sess.QuarkTmpDirFID}); err != nil {
-			msg := strings.ToLower(err.Error())
-			if strings.Contains(msg, "23004") || strings.Contains(msg, "文件已经删除") || strings.Contains(msg, "not found") || strings.Contains(msg, "不存在") {
-				return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
+	if err := s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed"); err != nil {
+		return err
+	}
+	if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
+		used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sess.ID)
+		if uerr == nil && !used {
+			s.permanentDeleteAsync([]string{dirFID}, "强制关闭预览异步清理")
+		}
+	}
+	return nil
+}
+
+func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUserID int64, visitorID string, isAdmin bool, force bool) error {
+	sess, err := s.db.GetPreviewSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if sess == nil {
+		return nil
+	}
+	if force && !isAdmin {
+		return domain.Errorf(domain.CodePermissionDenied, "仅管理员可强制销毁预览缓存")
+	}
+	if !isAdmin {
+		if sess.UserID > 0 && sess.UserID != actorUserID {
+			return domain.Errorf(domain.CodePermissionDenied, "无权清理他人预览会话")
+		}
+		if sess.UserID == 0 && sess.VisitorID != "" && sess.VisitorID != visitorID && actorUserID == 0 {
+			return domain.Errorf(domain.CodePermissionDenied, "无权清理他人预览会话")
+		}
+	}
+	if sess.Status == "promoted" || sess.Status == "destroyed" {
+		return nil
+	}
+	if !force {
+		cacheHours, _ := s.cachePolicy(ctx)
+		if cacheHours > 0 {
+			if sess.Status == "active" {
+				_ = s.db.UpdatePreviewStatus(ctx, sessionID, "cached")
 			}
-			if s.log != nil {
-				s.log.Warn("清理临时预览目录失败", "session", sessionID, "dir_fid", sess.QuarkTmpDirFID, "err", err)
+			go func() {
+				bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				s.SweepExpired(bg)
+			}()
+			return nil
+		}
+	}
+	if (sess.Status == "active" || sess.Status == "cached") && strings.TrimSpace(sess.QuarkTmpDirFID) != "" {
+		used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, sess.QuarkTmpDirFID, sess.ID)
+		if uerr != nil {
+			return uerr
+		}
+		if !used && s.quark != nil {
+			if err := s.quark.PermanentDelete(ctx, []string{sess.QuarkTmpDirFID}); err != nil {
+				msg := strings.ToLower(err.Error())
+				if strings.Contains(msg, "23004") || strings.Contains(msg, "文件已经删除") || strings.Contains(msg, "not found") || strings.Contains(msg, "不存在") {
+					return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
+				}
+				if s.log != nil {
+					s.log.Warn("清理临时预览目录失败", "session", sessionID, "dir_fid", sess.QuarkTmpDirFID, "err", err)
+				}
+				return err
 			}
-			return err
 		}
 	}
 	return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
@@ -618,16 +766,174 @@ func sessionHistoryLastWatchAt(sess database.PreviewSession, protected *database
 	return latest
 }
 
-func (s *Service) SweepExpired(ctx context.Context) {
-	cacheHours, maxBytes := s.cachePolicy(ctx)
-	now := time.Now()
-	cutoff := now.Add(-time.Duration(cacheHours) * time.Hour).Unix()
-	historyCutoff := now.Add(-historyProtectDuration).Unix()
+type PreviewCachePoolStats struct {
+	TotalBytes         int64 `json:"total_bytes"`
+	MaxBytes           int64 `json:"max_bytes"`
+	CacheHours         int   `json:"cache_hours"`
+	ActiveCount        int   `json:"active_count"`
+	NormalCachedCount  int   `json:"normal_cached_count"`
+	NormalCachedBytes  int64 `json:"normal_cached_bytes"`
+	HistoryCachedCount int   `json:"history_cached_count"`
+	HistoryCachedBytes int64 `json:"history_cached_bytes"`
+}
 
-	protected, err := s.db.ListRecentHistoryProtectedKeys(ctx, historyCutoff)
+func previewSessionDirKey(sess database.PreviewSession) string {
+	if fid := strings.TrimSpace(sess.QuarkTmpDirFID); fid != "" {
+		return "dir:" + fid
+	}
+	return "sess:" + sess.ID
+}
+
+func (s *Service) GetPreviewCachePoolStats(ctx context.Context) PreviewCachePoolStats {
+	cacheHours, maxBytes := s.cachePolicy(ctx)
+	stats := PreviewCachePoolStats{
+		MaxBytes:   maxBytes,
+		CacheHours: cacheHours,
+	}
+	if s.db == nil {
+		return stats
+	}
+	all, err := s.db.ListCachedOrActivePreviews(ctx)
+	if err != nil {
+		return stats
+	}
+	protected, _ := s.db.ListRecentHistoryProtectedKeys(ctx, 0)
+
+	type dirGroup struct {
+		bytes            int64
+		hasActive        bool
+		hasHistoryCached bool
+		hasNormalCached  bool
+	}
+	groups := make(map[string]*dirGroup)
+	for _, sess := range all {
+		dk := previewSessionDirKey(sess)
+		g, ok := groups[dk]
+		if !ok {
+			g = &dirGroup{}
+			groups[dk] = g
+		}
+		if sess.TotalBytes > g.bytes {
+			g.bytes = sess.TotalBytes
+		}
+		if sess.Status == "active" {
+			stats.ActiveCount++
+			g.hasActive = true
+			continue
+		}
+		if sess.Status == "cached" {
+			if sessionHistoryLastWatchAt(sess, protected) > 0 {
+				stats.HistoryCachedCount++
+				g.hasHistoryCached = true
+			} else {
+				stats.NormalCachedCount++
+				g.hasNormalCached = true
+			}
+		}
+	}
+	for _, g := range groups {
+		stats.TotalBytes += g.bytes
+		if g.hasActive {
+			continue
+		}
+		if g.hasHistoryCached {
+			stats.HistoryCachedBytes += g.bytes
+		} else if g.hasNormalCached {
+			stats.NormalCachedBytes += g.bytes
+		}
+	}
+	return stats
+}
+
+func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
+	if s.quark == nil || s.db == nil {
+		return
+	}
+	now := time.Now()
+	s.orphanMu.Lock()
+	if !force && !s.lastOrphanSweepAt.IsZero() && now.Sub(s.lastOrphanSweepAt) < 6*time.Hour {
+		s.orphanMu.Unlock()
+		return
+	}
+	s.lastOrphanSweepAt = now
+	s.orphanMu.Unlock()
+
+	tmpRootID, err := s.quark.EnsureDirPath(ctx, s.TmpRootPath(ctx))
+	if err != nil {
+		return
+	}
+	items, err := s.quark.ListFiles(ctx, tmpRootID)
+	if err != nil {
+		return
+	}
+	actives, err := s.db.ListCachedOrActivePreviews(ctx)
+	if err != nil {
+		return
+	}
+	known := make(map[string]struct{}, len(actives))
+	for _, sess := range actives {
+		if fid := strings.TrimSpace(sess.QuarkTmpDirFID); fid != "" {
+			known[fid] = struct{}{}
+		}
+	}
+
+	presentDirs := make(map[string]struct{}, len(items))
+	var toDelete []string
+
+	s.orphanMu.Lock()
+	if s.orphanFirstSeen == nil {
+		s.orphanFirstSeen = make(map[string]time.Time)
+	}
+	for _, it := range items {
+		if !it.IsDir || strings.TrimSpace(it.ID) == "" {
+			continue
+		}
+		presentDirs[it.ID] = struct{}{}
+		if _, ok := known[it.ID]; ok {
+			delete(s.orphanFirstSeen, it.ID)
+			continue
+		}
+		if !it.ModTime.IsZero() {
+			if now.Sub(it.ModTime) >= 2*time.Hour {
+				toDelete = append(toDelete, it.ID)
+			}
+			continue
+		}
+		seenAt, ok := s.orphanFirstSeen[it.ID]
+		if !ok {
+			s.orphanFirstSeen[it.ID] = now
+		} else if now.Sub(seenAt) >= 2*time.Hour {
+			toDelete = append(toDelete, it.ID)
+			delete(s.orphanFirstSeen, it.ID)
+		}
+	}
+	for id := range s.orphanFirstSeen {
+		if _, ok := presentDirs[id]; !ok {
+			delete(s.orphanFirstSeen, id)
+		}
+	}
+	s.orphanMu.Unlock()
+
+	if len(toDelete) > 0 {
+		if err := s.quark.PermanentDelete(ctx, toDelete); err != nil && s.log != nil {
+			s.log.Warn("清理孤儿临时预览目录失败", "count", len(toDelete), "err", err)
+		} else if s.log != nil {
+			s.log.Info("已清理孤儿临时预览目录", "count", len(toDelete))
+		}
+	}
+}
+
+func (s *Service) SweepExpired(ctx context.Context) {
+	now := time.Now()
+	_, _ = s.db.DowngradeStaleActivePreviews(ctx, now.Add(-15*time.Minute).Unix())
+
+	cacheHours, maxBytes := s.cachePolicy(ctx)
+	cutoff := now.Add(-time.Duration(cacheHours) * time.Hour).Unix()
+
+	protected, err := s.db.ListRecentHistoryProtectedKeys(ctx, 0)
 	if err != nil {
 		if s.log != nil {
-			s.log.Warn("查询近期观看历史保护名单失败，跳过本次临时缓存清理", "err", err)
+			s.log.Warn("查询观看历史时间戳失败，跳过本次临时缓存清理", "err", err)
 		}
 		return
 	}
@@ -640,78 +946,143 @@ func (s *Service) SweepExpired(ctx context.Context) {
 	type trackedSession struct {
 		sess        database.PreviewSession
 		lastWatchAt int64
-		protected   bool
+		dirKey      string
 	}
 
 	var retained []trackedSession
-	var retainedBytes int64
+	dirBytes := make(map[string]int64)
+	dirRefCount := make(map[string]int)
+
 	for _, sess := range all {
 		lastWatchAt := sessionHistoryLastWatchAt(sess, protected)
-		isProtected := lastWatchAt >= historyCutoff || (lastWatchAt > 0 && sess.LastHeartbeat >= historyCutoff)
-		tooOld := !isProtected && sess.LastHeartbeat < cutoff
-		if tooOld {
-			if derr := s.DestroyPreview(ctx, sess.ID, 0, "", true); derr == nil && s.log != nil {
-				s.log.Info("异步淘汰临时预览缓存", "session", sess.ID, "reason", "超过保留时长", "file", sess.FileName)
+		if sess.Status == "cached" {
+			tooOld := false
+			if cacheHours == 0 {
+				tooOld = true
+			} else {
+				effectiveLast := sess.LastHeartbeat
+				if lastWatchAt > effectiveLast {
+					effectiveLast = lastWatchAt
+				}
+				tooOld = effectiveLast < cutoff
 			}
-			continue
+			if tooOld {
+				if derr := s.DestroyPreview(ctx, sess.ID, 0, "", true, true); derr == nil && s.log != nil {
+					s.log.Info("异步淘汰临时预览缓存", "session", sess.ID, "reason", "超过保留时长", "file", sess.FileName)
+				}
+				continue
+			}
+		}
+		dk := previewSessionDirKey(sess)
+		dirRefCount[dk]++
+		if sess.TotalBytes > dirBytes[dk] {
+			dirBytes[dk] = sess.TotalBytes
 		}
 		retained = append(retained, trackedSession{
 			sess:        sess,
 			lastWatchAt: lastWatchAt,
-			protected:   isProtected,
+			dirKey:      dk,
 		})
-		retainedBytes += sess.TotalBytes
 	}
 
-	if retainedBytes <= maxBytes {
-		return
+	var retainedBytes int64
+	for _, b := range dirBytes {
+		retainedBytes += b
 	}
 
-	// 超出容量上限时：优先淘汰非历史缓存（按最久未心跳优先），再淘汰最老的受保护历史缓存。
-	var nonHistory []trackedSession
-	var historyCached []trackedSession
-	for _, item := range retained {
-		if item.sess.Status != "cached" || item.sess.TotalBytes <= 0 {
-			continue
+	capacityEvicted := false
+	if retainedBytes > maxBytes {
+		// 超出容量上限时按去重 dirKey 分组淘汰：跳过含 active 会话的目录；
+		// Tier 1 无任何观看历史关联的缓存目录（按最久未心跳优先），Tier 2 有观看历史的缓存目录（按 max(心跳, 观看时间) 最久优先）。
+		type evictGroup struct {
+			dirKey       string
+			sessions     []trackedSession
+			bytes        int64
+			hasActive    bool
+			hasHistory   bool
+			maxHeartbeat int64
+			maxEffective int64
 		}
-		if item.protected {
-			historyCached = append(historyCached, item)
-		} else {
-			nonHistory = append(nonHistory, item)
-		}
-	}
-
-	sort.Slice(nonHistory, func(i, j int) bool {
-		return nonHistory[i].sess.LastHeartbeat < nonHistory[j].sess.LastHeartbeat
-	})
-	sort.Slice(historyCached, func(i, j int) bool {
-		ti := historyCached[i].lastWatchAt
-		if historyCached[i].sess.LastHeartbeat > ti {
-			ti = historyCached[i].sess.LastHeartbeat
-		}
-		tj := historyCached[j].lastWatchAt
-		if historyCached[j].sess.LastHeartbeat > tj {
-			tj = historyCached[j].sess.LastHeartbeat
-		}
-		return ti < tj
-	})
-
-	evictCandidates := append(nonHistory, historyCached...)
-	for _, item := range evictCandidates {
-		if retainedBytes <= maxBytes {
-			break
-		}
-		if derr := s.DestroyPreview(ctx, item.sess.ID, 0, "", true); derr == nil {
-			retainedBytes -= item.sess.TotalBytes
-			if s.log != nil {
-				reason := "超出临时缓存容量上限"
-				if item.protected {
-					reason = "超出临时缓存容量上限（淘汰最老历史缓存）"
+		groupMap := make(map[string]*evictGroup)
+		for _, item := range retained {
+			g, ok := groupMap[item.dirKey]
+			if !ok {
+				g = &evictGroup{
+					dirKey: item.dirKey,
+					bytes:  dirBytes[item.dirKey],
 				}
-				s.log.Info("异步淘汰临时预览缓存", "session", item.sess.ID, "reason", reason, "file", item.sess.FileName)
+				groupMap[item.dirKey] = g
+			}
+			g.sessions = append(g.sessions, item)
+			if item.sess.Status == "active" {
+				g.hasActive = true
+			}
+			if item.sess.LastHeartbeat > g.maxHeartbeat {
+				g.maxHeartbeat = item.sess.LastHeartbeat
+			}
+			eff := item.sess.LastHeartbeat
+			if item.lastWatchAt > 0 {
+				g.hasHistory = true
+				if item.lastWatchAt > eff {
+					eff = item.lastWatchAt
+				}
+			}
+			if eff > g.maxEffective {
+				g.maxEffective = eff
+			}
+		}
+
+		var tier1 []*evictGroup
+		var tier2 []*evictGroup
+		for _, g := range groupMap {
+			if g.hasActive || g.bytes <= 0 {
+				continue
+			}
+			if !g.hasHistory {
+				tier1 = append(tier1, g)
+			} else {
+				tier2 = append(tier2, g)
+			}
+		}
+
+		sort.Slice(tier1, func(i, j int) bool {
+			return tier1[i].maxHeartbeat < tier1[j].maxHeartbeat
+		})
+		sort.Slice(tier2, func(i, j int) bool {
+			return tier2[i].maxEffective < tier2[j].maxEffective
+		})
+
+		evictGroups := append(tier1, tier2...)
+		for _, g := range evictGroups {
+			if retainedBytes <= maxBytes {
+				break
+			}
+			evictedAll := true
+			for _, item := range g.sessions {
+				if item.sess.Status != "cached" {
+					continue
+				}
+				if derr := s.DestroyPreview(ctx, item.sess.ID, 0, "", true, true); derr == nil {
+					capacityEvicted = true
+					dirRefCount[item.dirKey]--
+					if s.log != nil {
+						reason := "超出临时缓存容量上限"
+						if g.hasHistory {
+							reason = "超出临时缓存容量上限（淘汰最老历史缓存）"
+						}
+						s.log.Info("异步淘汰临时预览缓存", "session", item.sess.ID, "reason", reason, "file", item.sess.FileName)
+					}
+				} else {
+					evictedAll = false
+				}
+			}
+			if evictedAll || dirRefCount[g.dirKey] <= 0 {
+				retainedBytes -= g.bytes
 			}
 		}
 	}
+
+	s.reconcileOrphanTmpDirs(ctx, capacityEvicted)
 }
 
 func (s *Service) StartSweeper(ctx context.Context) {
@@ -828,21 +1199,26 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		return nil, domain.Errorf(domain.CodePermissionDenied, "无权收藏其他访客的预览会话")
 	}
 
-	mediaType := req.MediaType
-	if mediaType != "tv" && mediaType != "movie" {
-		mediaType = sess.MediaType
-	}
-	if mediaType != "tv" && mediaType != "movie" {
-		mediaType = "movie"
-	}
-
 	titleHint := strings.TrimSpace(req.Title)
 	if titleHint == "" {
 		titleHint = sess.FileName
 	}
 	var fileNames []string
+	var videoNames []string
 	for _, f := range sess.Files {
 		fileNames = append(fileNames, f.FileName)
+		if f.IsVideo {
+			videoNames = append(videoNames, f.FileName)
+		}
+	}
+
+	mediaType := req.MediaType
+	if mediaType != "tv" && mediaType != "movie" {
+		if (mediaType == "" || mediaType == "auto") && (sess.MediaType == "tv" || sess.MediaType == "movie") {
+			mediaType = sess.MediaType
+		} else {
+			mediaType = inferMediaType(req.MediaType, titleHint, videoNames, len(videoNames))
+		}
 	}
 
 	meta := instantMetaFromHint(titleHint, fileNames, mediaType)
@@ -861,13 +1237,17 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 
 	if existingSelf, _ := s.db.GetUserMediaItemByQuarkDir(ctx, userID, targetDirFID); existingSelf != nil && existingSelf.EpisodeCount > 0 {
 		_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
-		s.permanentDeleteAsync([]string{sess.QuarkTmpDirFID}, "重复收藏复用后清理临时预览")
+		if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
+			if used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sessionID); uerr == nil && !used {
+				s.permanentDeleteAsync([]string{dirFID}, "重复收藏复用后清理临时预览")
+			}
+		}
 		return &CollectResult{MediaItem: existingSelf}, nil
 	}
 
 	// 若夸克目标目录已有其他用户转存过的完整视频文件，则直接复用（网盘只存一份），跳过重复移动/转存。
 	reusedExistingCloud := false
-	if existingFiles, _ := s.collectSavedFiles(ctx, targetDirFID, 0); len(existingFiles) > 0 {
+	if existingFiles, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0); len(existingFiles) > 0 {
 		for _, ef := range existingFiles {
 			if ef.IsVideo {
 				reusedExistingCloud = true
@@ -946,7 +1326,11 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	}
 
 	_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
-	s.permanentDeleteAsync([]string{sess.QuarkTmpDirFID}, "收藏后清理临时预览")
+	if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
+		if used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sessionID); uerr == nil && !used {
+			s.permanentDeleteAsync([]string{dirFID}, "收藏后清理临时预览")
+		}
+	}
 
 	item := &database.MediaItem{
 		UserID:        userID,
@@ -971,37 +1355,82 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	}
 	go s.asyncScrapeMediaItem(itemID, titleHint, fileNames, mediaType, req.TMDBID)
 
-	savedAfterMove, _ := s.collectSavedFiles(ctx, targetDirFID, 0)
+	savedAfterMove, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0)
 	if len(savedAfterMove) == 0 {
-		savedAfterMove = sess.Files
+		savedAfterMove = make([]database.SavedPreviewFile, len(sess.Files))
+		copy(savedAfterMove, sess.Files)
+		for i := range savedAfterMove {
+			if savedAfterMove[i].ParentDirFID == "" || savedAfterMove[i].ParentDirFID == sess.QuarkTmpDirFID {
+				savedAfterMove[i].ParentDirFID = targetDirFID
+			}
+		}
+	} else {
+		relByFID := make(map[string]string, len(sess.Files))
+		relByName := make(map[string]string, len(sess.Files))
+		for _, sf := range sess.Files {
+			if sf.RelPath != "" {
+				if sf.FID != "" {
+					relByFID[sf.FID] = sf.RelPath
+				}
+				if _, ok := relByName[sf.FileName]; !ok {
+					relByName[sf.FileName] = sf.RelPath
+				}
+			}
+		}
+		for i := range savedAfterMove {
+			d := path.Dir(strings.Trim(strings.ReplaceAll(savedAfterMove[i].RelPath, "\\", "/"), "/"))
+			if d == "" || d == "." {
+				if rel := relByFID[savedAfterMove[i].FID]; rel != "" {
+					savedAfterMove[i].RelPath = rel
+				} else if rel := relByName[savedAfterMove[i].FileName]; rel != "" {
+					savedAfterMove[i].RelPath = rel
+				}
+			}
+		}
 	}
 	idx := 1
 	for _, f := range savedAfterMove {
 		if !f.IsVideo {
 			continue
 		}
-		season, epNum := scraper.ParseEpisodeNumbers(f.FileName)
+		parentDirFID := targetDirFID
+		var season, epNum int
+		var epTitle string
 		if mediaType == "movie" {
 			season, epNum = 1, 1
-		} else if epNum == 0 {
-			epNum = idx
-		}
-		epTitle := strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName))
-		if mediaType == "tv" && epNum > 0 {
-			epTitle = fmt.Sprintf("第 %d 集", epNum)
+			epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
+		} else {
+			var isSpecial bool
+			season, epNum, isSpecial = parseSeasonAndEpisode(f.RelPath, f.FileName)
+			if isSpecial {
+				epNum = 0
+				epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
+			} else {
+				if epNum == 0 {
+					epNum = idx
+				}
+				idx++
+				epTitle = fmt.Sprintf("第%d集", epNum)
+			}
 		}
 		ep := &database.MediaEpisode{
-			MediaItemID: itemID,
-			SeasonNum:   season,
-			EpisodeNum:  epNum,
-			Title:       epTitle,
-			QuarkFID:    f.FID,
-			FileName:    f.FileName,
-			FileSize:    f.Size,
+			MediaItemID:  itemID,
+			SeasonNum:    season,
+			EpisodeNum:   epNum,
+			Title:        epTitle,
+			QuarkFID:     f.FID,
+			ParentDirFID: parentDirFID,
+			FileName:     f.FileName,
+			FileSize:     f.Size,
 		}
 		_, _ = s.db.InsertMediaEpisode(ctx, ep)
 		item.Episodes = append(item.Episodes, *ep)
-		idx++
+	}
+	if mediaType == "tv" {
+		_ = s.db.NormalizeTVEpisodeTitles(ctx, itemID)
+		if refreshed, rerr := s.db.ListMediaEpisodes(ctx, itemID); rerr == nil && len(refreshed) > 0 {
+			item.Episodes = refreshed
+		}
 	}
 	item.EpisodeCount = len(item.Episodes)
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfterMove)
@@ -1110,7 +1539,7 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 			IsVideo:  true,
 		}
 	} else {
-		allNow, lerr := s.collectSavedFiles(ctx, sess.QuarkTmpDirFID, 0)
+		allNow, lerr := s.collectSavedFiles(ctx, sess.QuarkTmpDirFID, "", 0)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -1226,7 +1655,7 @@ func (s *Service) ListDirSubtitles(ctx context.Context, dirFID string) []CloudSu
 
 	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	files, err := s.collectSavedFiles(subCtx, cleanID, 0)
+	files, err := s.collectSavedFiles(subCtx, cleanID, "", 0)
 	if err != nil {
 		return nil
 	}
@@ -1288,18 +1717,11 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 			fileNames = append(fileNames, it.FileName)
 		}
 	}
-	mediaType := req.MediaType
-	if mediaType != "tv" && mediaType != "movie" {
-		if videoCount > 1 {
-			mediaType = "tv"
-		} else {
-			mediaType = "movie"
-		}
-	}
 	titleHint := strings.TrimSpace(req.Title)
 	if titleHint == "" {
 		titleHint = strings.TrimSpace(title)
 	}
+	mediaType := inferMediaType(req.MediaType, titleHint, fileNames, videoCount)
 	meta := instantMetaFromHint(titleHint, fileNames, mediaType)
 
 	subType := "Movies"
@@ -1319,7 +1741,7 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	}
 
 	reusedExistingCloud := false
-	savedAfter, err := s.collectSavedFiles(ctx, targetDirFID, 0)
+	savedAfter, err := s.collectSavedFiles(ctx, targetDirFID, "", 0)
 	if err == nil {
 		for _, ef := range savedAfter {
 			if ef.IsVideo {
@@ -1332,9 +1754,23 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		if _, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, chosen); err != nil {
 			return nil, err
 		}
-		savedAfter, err = s.collectSavedFiles(ctx, targetDirFID, 0)
+		savedAfter, err = s.collectSavedFiles(ctx, targetDirFID, "", 0)
 		if err != nil {
 			return nil, err
+		}
+	}
+	shareRelByName := make(map[string]string, len(chosen))
+	for _, it := range chosen {
+		if it.RelPath != "" {
+			if _, ok := shareRelByName[it.FileName]; !ok {
+				shareRelByName[it.FileName] = it.RelPath
+			}
+		}
+	}
+	for i := range savedAfter {
+		d := path.Dir(strings.Trim(strings.ReplaceAll(savedAfter[i].RelPath, "\\", "/"), "/"))
+		if (d == "" || d == ".") && shareRelByName[savedAfter[i].FileName] != "" {
+			savedAfter[i].RelPath = shareRelByName[savedAfter[i].FileName]
 		}
 	}
 
@@ -1366,28 +1802,44 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		if !f.IsVideo {
 			continue
 		}
-		season, epNum := scraper.ParseEpisodeNumbers(f.FileName)
+		parentDirFID := targetDirFID
+		var season, epNum int
+		var epTitle string
 		if mediaType == "movie" {
 			season, epNum = 1, 1
-		} else if epNum == 0 {
-			epNum = idx
-		}
-		epTitle := strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName))
-		if mediaType == "tv" && epNum > 0 {
-			epTitle = fmt.Sprintf("第 %d 集", epNum)
+			epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
+		} else {
+			var isSpecial bool
+			season, epNum, isSpecial = parseSeasonAndEpisode(f.RelPath, f.FileName)
+			if isSpecial {
+				epNum = 0
+				epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
+			} else {
+				if epNum == 0 {
+					epNum = idx
+				}
+				idx++
+				epTitle = fmt.Sprintf("第%d集", epNum)
+			}
 		}
 		ep := &database.MediaEpisode{
-			MediaItemID: itemID,
-			SeasonNum:   season,
-			EpisodeNum:  epNum,
-			Title:       epTitle,
-			QuarkFID:    f.FID,
-			FileName:    f.FileName,
-			FileSize:    f.Size,
+			MediaItemID:  itemID,
+			SeasonNum:    season,
+			EpisodeNum:   epNum,
+			Title:        epTitle,
+			QuarkFID:     f.FID,
+			ParentDirFID: parentDirFID,
+			FileName:     f.FileName,
+			FileSize:     f.Size,
 		}
 		_, _ = s.db.InsertMediaEpisode(ctx, ep)
 		item.Episodes = append(item.Episodes, *ep)
-		idx++
+	}
+	if mediaType == "tv" {
+		_ = s.db.NormalizeTVEpisodeTitles(ctx, itemID)
+		if refreshed, rerr := s.db.ListMediaEpisodes(ctx, itemID); rerr == nil && len(refreshed) > 0 {
+			item.Episodes = refreshed
+		}
 	}
 	item.EpisodeCount = len(item.Episodes)
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfter)

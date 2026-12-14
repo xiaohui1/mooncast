@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"mooncast/internal/database"
 	"mooncast/internal/quark"
@@ -256,4 +257,67 @@ func TestQuarkInvalidateDirCache(t *testing.T) {
 	c.InvalidateDirCache("/MoonCast_Library/TV/测试剧集")
 	c.InvalidateDirCache("MoonCast_Library/TV/测试剧集/")
 	c.InvalidateDirCache("")
+}
+
+func TestDedupeTrackCandidatesMultiSeasonAndSpecial(t *testing.T) {
+	candidates := []quark.ShareFileItem{
+		{FID: "s1e1", RelPath: "Season 1/01.mp4", FileName: "01.mp4", IsVideo: true, Size: 2 << 30},
+		{FID: "s2e1", RelPath: "Season 2/01.mp4", FileName: "01.mp4", IsVideo: true, Size: 2 << 30},
+		{FID: "s2e1_unique", RelPath: "Season 2/E01.mp4", FileName: "E01.mp4", IsVideo: true, Size: 2 << 30},
+		{FID: "sp_pilot", RelPath: "Season 1/先导片.mp4", FileName: "先导片.mp4", IsVideo: true, Size: 500 << 20},
+		{FID: "sp_bts", RelPath: "Season 1/花絮SP01.mp4", FileName: "花絮SP01.mp4", IsVideo: true, Size: 400 << 20},
+		{FID: "s1e1_named", RelPath: "Season 1/Show.S01E01.mp4", FileName: "Show.S01E01.mp4", IsVideo: true, Size: 1 << 30},
+	}
+
+	// s1e1 and s1e1_named share S01E01; s2e1 has same filename "01.mp4" so existingNames skips it,
+	// while s2e1_unique ("E01.mp4" under Season 2) has key S02E01 so it does NOT collide with S01E01!
+	// sp_pilot and sp_bts have ep=0 so they do NOT collide with S01E01 or each other.
+	got := dedupeTrackCandidates(candidates, nil, nil)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 candidates (s1e1, s2e1_unique, sp_pilot, sp_bts), got %d (%+v)", len(got), got)
+	}
+	if got[0].FID != "s1e1" || got[1].FID != "s2e1_unique" || got[2].FID != "sp_pilot" || got[3].FID != "sp_bts" {
+		t.Fatalf("unexpected candidates: %+v", got)
+	}
+
+	// If S02E01 already exists in library, Season 2/E01.mp4 is skipped while Season 1/E01.mp4 is kept
+	existingEpKeys := map[string]struct{}{"S02E01": {}}
+	got2 := dedupeTrackCandidates([]quark.ShareFileItem{
+		{FID: "s2", RelPath: "Season 2/E01.mp4", FileName: "E01.mp4", IsVideo: true},
+		{FID: "s1", RelPath: "Season 1/E01.mp4", FileName: "E01.mp4", IsVideo: true},
+	}, nil, existingEpKeys)
+	if len(got2) != 1 || got2[0].FID != "s1" {
+		t.Fatalf("expected only Season 1 E01 kept, got %+v", got2)
+	}
+}
+
+func TestShouldRunNowRespectsEnabledFlag(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	sched := NewScheduler(db, nil, nil, nil)
+	matchTime := time.Date(2026, 5, 1, 3, 0, 0, 0, time.Local)
+
+	if !sched.shouldRunNow(ctx, matchTime) {
+		t.Fatalf("expected default track_schedule_enabled=1 to allow 03:00 run")
+	}
+
+	_ = db.SetSetting(ctx, "track_schedule_enabled", "0")
+	if sched.shouldRunNow(ctx, matchTime) {
+		t.Fatalf("expected track_schedule_enabled=0 to disable run")
+	}
+
+	_ = db.SetSetting(ctx, "track_schedule_enabled", "false")
+	if sched.shouldRunNow(ctx, matchTime) {
+		t.Fatalf("expected track_schedule_enabled=false to disable run")
+	}
+
+	_ = db.SetSetting(ctx, "track_schedule_enabled", "1")
+	if !sched.shouldRunNow(ctx, matchTime) {
+		t.Fatalf("expected track_schedule_enabled=1 to re-enable run")
+	}
 }

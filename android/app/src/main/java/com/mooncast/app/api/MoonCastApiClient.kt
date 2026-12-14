@@ -161,24 +161,30 @@ class MoonCastApiClient(
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                add(
-                    WatchHistoryItem(
-                        id = o.optLong("id", 0),
-                        mediaKey = o.optString("media_key", ""),
-                        title = o.optString("title", ""),
-                        posterPath = resolveAbsoluteUrl(o.optString("poster_path", "")),
-                        quarkFid = o.optString("quark_fid", ""),
-                        shareUrl = o.optString("share_url", ""),
-                        sharePwd = o.optString("share_pwd", ""),
-                        tmdbId = o.optLong("tmdb_id", 0),
-                        episodeName = o.optString("episode_name", ""),
-                        positionSec = o.optDouble("position_sec", 0.0),
-                        durationSec = o.optDouble("duration_sec", 0.0),
-                        updatedAt = o.optLong("updated_at", 0)
-                    )
-                )
+                add(parseWatchHistoryItem(o))
             }
         }
+    }
+
+    suspend fun resumeHistory(
+        historyId: Long,
+        clientType: String,
+        timeoutSeconds: Long = 90L
+    ): ResumeHistoryResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("history_id", historyId)
+            put("client_type", clientType)
+        }
+        val obj = requestJson("POST", "/api/v1/history/resume", body, timeoutSeconds) as? JSONObject
+            ?: JSONObject()
+        ResumeHistoryResponse(
+            mode = obj.optString("mode", ""),
+            history = obj.optJSONObject("history")?.let { parseWatchHistoryItem(it) },
+            play = obj.optJSONObject("play")?.let { parsePlayInfo(it) },
+            session = obj.optJSONObject("session")?.let { parsePreviewSession(it) },
+            subtitles = parseCloudSubtitles(obj.optJSONArray("subtitles") ?: JSONArray()),
+            libraryItemId = obj.optLong("library_item_id", 0L)
+        )
     }
 
     suspend fun upsertHistory(
@@ -188,7 +194,10 @@ class MoonCastApiClient(
         episodeName: String,
         positionSec: Double,
         durationSec: Double,
-        posterPath: String = ""
+        posterPath: String = "",
+        shareUrl: String = "",
+        sharePwd: String = "",
+        shareFid: String = ""
     ) = withContext(Dispatchers.IO) {
         if (mediaKey.isBlank()) return@withContext
         val body = JSONObject().apply {
@@ -199,6 +208,9 @@ class MoonCastApiClient(
             put("position_sec", positionSec)
             put("duration_sec", durationSec)
             if (posterPath.isNotBlank()) put("poster_path", posterPath)
+            if (shareUrl.isNotBlank()) put("share_url", shareUrl)
+            if (sharePwd.isNotBlank()) put("share_pwd", sharePwd)
+            if (shareFid.isNotBlank()) put("share_fid", shareFid)
         }
         runCatching { requestJson("PUT", "/api/v1/history", body) }
             .onFailure { err ->
@@ -355,6 +367,15 @@ class MoonCastApiClient(
         if (sessionId.isBlank()) return@withContext
         runCatching {
             requestJson("POST", "/api/v1/preview/${encode(sessionId)}/heartbeat", JSONObject())
+        }
+    }
+
+    suspend fun destroyPreview(sessionId: String) = withContext(Dispatchers.IO) {
+        if (sessionId.isBlank()) return@withContext
+        runCatching {
+            requestJson("DELETE", "/api/v1/preview/${encode(sessionId)}")
+        }.onFailure { err ->
+            DiagnosticLog.w("preview", "destroyPreview failed sid=$sessionId: ${err.message}")
         }
     }
 
@@ -558,6 +579,61 @@ class MoonCastApiClient(
         )
     }
 
+    private fun parseWatchHistoryItem(o: JSONObject): WatchHistoryItem = WatchHistoryItem(
+        id = o.optLong("id", 0),
+        mediaKey = o.optString("media_key", ""),
+        title = o.optString("title", ""),
+        posterPath = resolveAbsoluteUrl(o.optString("poster_path", "")),
+        quarkFid = o.optString("quark_fid", ""),
+        shareUrl = o.optString("share_url", ""),
+        sharePwd = o.optString("share_pwd", ""),
+        tmdbId = o.optLong("tmdb_id", 0),
+        episodeName = o.optString("episode_name", ""),
+        positionSec = o.optDouble("position_sec", 0.0),
+        durationSec = o.optDouble("duration_sec", 0.0),
+        updatedAt = o.optLong("updated_at", 0),
+        shareFid = o.optString("share_fid", "")
+    )
+
+    private fun parseSavedPreviewFile(o: JSONObject): SavedPreviewFile = SavedPreviewFile(
+        fid = o.optString("fid", ""),
+        fileName = o.optString("file_name", ""),
+        relPath = o.optString("rel_path", ""),
+        size = o.optLong("size", 0L),
+        isVideo = o.optBoolean("is_video", true),
+        isSubtitle = o.optBoolean("is_subtitle", false)
+    )
+
+    private fun parsePreviewSession(o: JSONObject): PreviewSessionInfo {
+        val filesArr = o.optJSONArray("files") ?: JSONArray()
+        val files = buildList {
+            for (i in 0 until filesArr.length()) {
+                val f = filesArr.optJSONObject(i) ?: continue
+                add(parseSavedPreviewFile(f))
+            }
+        }
+        val mapObj = o.optJSONObject("share_fid_map")
+        val shareFidMap = linkedMapOf<String, SavedPreviewFile>()
+        if (mapObj != null) {
+            mapObj.keys().forEach { key ->
+                val f = mapObj.optJSONObject(key)
+                if (f != null && key.isNotBlank()) {
+                    shareFidMap[key] = parseSavedPreviewFile(f)
+                }
+            }
+        }
+        return PreviewSessionInfo(
+            id = o.optString("id", ""),
+            primaryFid = o.optString("primary_fid", ""),
+            fileName = o.optString("file_name", ""),
+            mediaType = o.optString("media_type", ""),
+            shareUrl = o.optString("share_url", ""),
+            sharePwd = o.optString("share_pwd", ""),
+            files = files,
+            shareFidMap = shareFidMap
+        )
+    }
+
     private fun parseCloudSubtitles(arr: JSONArray): List<CloudSubtitle> {
         return buildList {
             for (i in 0 until arr.length()) {
@@ -627,9 +703,11 @@ class MoonCastApiClient(
                 "$method ${DiagnosticLog.redact(path)} -> ${resp.code} ${elapsed}ms bytes=${raw.length}"
             )
             if (!resp.isSuccessful) {
-                val fallbackCode = parsed?.optString("err_code", "http_error") ?: "http_error"
-                val errCode = parsed?.optString("errCode", fallbackCode) ?: "http_error"
-                val msg = parsed?.optString("message", "请求失败 (${resp.code})")
+                val fallbackCode = nonBlankJsonString(parsed, "err_code")
+                    ?: nonBlankJsonString(parsed, "error")
+                    ?: "http_error"
+                val errCode = nonBlankJsonString(parsed, "errCode") ?: fallbackCode
+                val msg = nonBlankJsonString(parsed, "message")
                     ?: "请求失败 (${resp.code})"
                 DiagnosticLog.e("api", "$method ${DiagnosticLog.redact(path)} fail $errCode $msg")
                 throw ApiException(resp.code, errCode, msg)
@@ -655,6 +733,11 @@ class MoonCastApiClient(
             }
         }
         return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun nonBlankJsonString(obj: JSONObject?, key: String): String? {
+        if (obj == null || obj.isNull(key)) return null
+        return obj.optString(key, "").takeIf { it.isNotBlank() }
     }
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")

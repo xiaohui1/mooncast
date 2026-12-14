@@ -2,6 +2,14 @@ import { api } from '../api';
 import type { TheaterInput } from '../components/PreviewTheater';
 import type { CloudSubtitle, MediaEpisode, ShareFileItem, WatchHistoryItem } from '../types';
 
+export function isHistoryFinished(h: WatchHistoryItem): boolean {
+  return (
+    h.duration_sec > 0 &&
+    (h.position_sec / h.duration_sec >= 0.95 ||
+      (h.duration_sec - h.position_sec <= 120 && h.position_sec > 60))
+  );
+}
+
 function parentDirOf(rel?: string): string {
   const clean = (rel || '').replace(/^\/+/, '');
   const idx = clean.lastIndexOf('/');

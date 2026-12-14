@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
-	"regexp"
 	"errors"
 	"io"
 	"log/slog"
@@ -709,8 +708,9 @@ func (h *Handler) destroyPreview(w http.ResponseWriter, r *http.Request) {
 		uid = claims.UserID
 		isAdmin = claims.Role == "admin"
 	}
+	force := isAdmin && r.URL.Query().Get("force") == "1"
 	vid := GetVisitorID(r.Context())
-	if err := h.lifecycle.ClosePreviewAsync(r.Context(), id, uid, vid, isAdmin); err != nil {
+	if err := h.lifecycle.ClosePreviewAsync(r.Context(), id, uid, vid, isAdmin, force); err != nil {
 		writeAppErr(w, err)
 		return
 	}
@@ -1178,45 +1178,77 @@ func (h *Handler) runAllSubscriptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"checked": checked, "added_count": added})
 }
 
+func isTrackScheduleEnabledVal(v string) bool {
+	s := strings.TrimSpace(v)
+	return s != "0" && !strings.EqualFold(s, "false")
+}
+
 func (h *Handler) getTrackSchedule(w http.ResponseWriter, r *http.Request) {
+	enRaw, _ := h.db.GetSetting(r.Context(), "track_schedule_enabled")
 	raw, _ := h.db.GetSetting(r.Context(), "track_schedules_json")
 	var schedules []tracker.TrackSchedule
 	_ = json.Unmarshal([]byte(raw), &schedules)
 	if len(schedules) == 0 {
 		schedules = []tracker.TrackSchedule{{Mode: "daily", Time: "03:00"}}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":   isTrackScheduleEnabledVal(enRaw),
+		"schedules": schedules,
+	})
 }
 
 func (h *Handler) updateTrackSchedule(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		Enabled   *bool                   `json:"enabled"`
 		Schedules []tracker.TrackSchedule `json:"schedules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
 	}
+	if body.Enabled != nil {
+		val := "1"
+		if !*body.Enabled {
+			val = "0"
+		}
+		if err := h.db.SetSetting(r.Context(), "track_schedule_enabled", val); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
 	var clean []tracker.TrackSchedule
-	for _, sc := range body.Schedules {
-		t := strings.TrimSpace(sc.Time)
-		if len(t) != 5 || t[2] != ':' {
-			continue
+	if len(body.Schedules) > 0 || body.Enabled == nil {
+		for _, sc := range body.Schedules {
+			t := strings.TrimSpace(sc.Time)
+			if len(t) != 5 || t[2] != ':' {
+				continue
+			}
+			mode := "daily"
+			if sc.Mode == "weekly" {
+				mode = "weekly"
+			}
+			clean = append(clean, tracker.TrackSchedule{Mode: mode, Days: sc.Days, Time: t})
 		}
-		mode := "daily"
-		if sc.Mode == "weekly" {
-			mode = "weekly"
+		if len(clean) == 0 {
+			clean = []tracker.TrackSchedule{{Mode: "daily", Time: "03:00"}}
 		}
-		clean = append(clean, tracker.TrackSchedule{Mode: mode, Days: sc.Days, Time: t})
+		raw, _ := json.Marshal(clean)
+		if err := h.db.SetSetting(r.Context(), "track_schedules_json", string(raw)); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	} else {
+		raw, _ := h.db.GetSetting(r.Context(), "track_schedules_json")
+		_ = json.Unmarshal([]byte(raw), &clean)
+		if len(clean) == 0 {
+			clean = []tracker.TrackSchedule{{Mode: "daily", Time: "03:00"}}
+		}
 	}
-	if len(clean) == 0 {
-		clean = []tracker.TrackSchedule{{Mode: "daily", Time: "03:00"}}
-	}
-	raw, _ := json.Marshal(clean)
-	if err := h.db.SetSetting(r.Context(), "track_schedules_json", string(raw)); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": clean})
+	enRaw, _ := h.db.GetSetting(r.Context(), "track_schedule_enabled")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":   isTrackScheduleEnabledVal(enRaw),
+		"schedules": clean,
+	})
 }
 
 func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
@@ -1276,7 +1308,107 @@ func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	if item.MediaType == "tv" {
+		if target, merr := h.db.FindMergeTargetTV(r.Context(), claims.UserID, item.TMDBID, item.Title, item.ID); merr == nil && target != nil {
+			mergedItem, merr2 := h.db.MergeMediaItemInto(r.Context(), item.ID, target.ID)
+			if merr2 != nil {
+				writeJSONError(w, http.StatusInternalServerError, "internal", merr2.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, struct {
+				*database.MediaItem
+				Merged bool `json:"merged"`
+			}{
+				MediaItem: mergedItem,
+				Merged:    true,
+			})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) splitLibrarySeason(w http.ResponseWriter, r *http.Request) {
+	claims := GetClaims(r.Context())
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "validation", "无效 ID")
+		return
+	}
+	item, err := h.db.GetMediaItem(r.Context(), id)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	if item == nil {
+		writeJSONError(w, http.StatusNotFound, "not_found", "影视条目不存在")
+		return
+	}
+	if item.UserID != claims.UserID {
+		writeJSONError(w, http.StatusForbidden, "forbidden", "无权操作他人影库条目")
+		return
+	}
+	var body struct {
+		SeasonNum int    `json:"season_num"`
+		Title     string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SeasonNum <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "validation", "请提供有效的季号 (season_num)")
+		return
+	}
+	newItem, err := h.db.SplitSeasonToNewMediaItem(r.Context(), item.ID, body.SeasonNum, body.Title)
+	if err != nil {
+		if errors.Is(err, database.ErrSplitValidation) {
+			writeJSONError(w, http.StatusBadRequest, "validation", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	if newItem == nil {
+		writeJSONError(w, http.StatusNotFound, "not_found", "影视条目不存在")
+		return
+	}
+	scrapeTitle := strings.TrimSpace(body.Title)
+	if scrapeTitle == "" {
+		scrapeTitle = newItem.Title
+	}
+	if h.scraper != nil && scrapeTitle != "" {
+		if meta, serr := h.scraper.Scrape(r.Context(), scrapeTitle, nil, "tv", 0); serr == nil && meta != nil {
+			if meta.TMDBID > 0 {
+				newItem.TMDBID = meta.TMDBID
+			}
+			if strings.TrimSpace(meta.Title) != "" {
+				newItem.Title = meta.Title
+			}
+			if strings.TrimSpace(meta.OriginalTitle) != "" {
+				newItem.OriginalTitle = meta.OriginalTitle
+			}
+			if strings.TrimSpace(meta.Year) != "" {
+				newItem.Year = meta.Year
+			}
+			if strings.TrimSpace(meta.Overview) != "" {
+				newItem.Overview = meta.Overview
+			}
+			if strings.TrimSpace(meta.PosterPath) != "" {
+				newItem.PosterPath = meta.PosterPath
+			}
+			if strings.TrimSpace(meta.BackdropPath) != "" {
+				newItem.BackdropPath = meta.BackdropPath
+			}
+			if meta.Rating > 0 {
+				newItem.Rating = meta.Rating
+			}
+			if strings.TrimSpace(meta.Genres) != "" {
+				newItem.Genres = meta.Genres
+			}
+			_ = h.db.UpdateMediaItem(r.Context(), newItem)
+		}
+	}
+	if fresh, ferr := h.db.GetMediaItem(r.Context(), newItem.ID); ferr == nil && fresh != nil {
+		newItem = fresh
+	}
+	writeJSON(w, http.StatusOK, newItem)
 }
 
 func (h *Handler) deleteLibraryItem(w http.ResponseWriter, r *http.Request) {
@@ -1300,15 +1432,41 @@ func (h *Handler) deleteLibraryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = h.db.DeleteSubscriptionByMediaItem(r.Context(), claims.UserID, id)
-	if item.QuarkDirFID != "" && r.URL.Query().Get("delete_cloud") != "0" {
-		stillUsed, refErr := h.db.HasOtherMediaItemByQuarkDir(r.Context(), item.QuarkDirFID, id)
-		if refErr == nil && !stillUsed {
-			dirFID := item.QuarkDirFID
-			go func() {
+	deleteQuark := r.URL.Query().Get("delete_cloud") != "0"
+	if deleteQuark {
+		seen := make(map[string]struct{})
+		var candidates []string
+		addFID := func(fid string) {
+			fid = strings.TrimSpace(fid)
+			if fid == "" || fid == "0" {
+				return
+			}
+			if _, ok := seen[fid]; ok {
+				return
+			}
+			seen[fid] = struct{}{}
+			candidates = append(candidates, fid)
+		}
+		for _, ep := range item.Episodes {
+			addFID(ep.ParentDirFID)
+		}
+		addFID(item.QuarkDirFID)
+
+		var toDelete []string
+		for _, fid := range candidates {
+			stillUsed, refErr := h.db.HasOtherMediaItemByQuarkDir(r.Context(), fid, id)
+			if refErr == nil && !stillUsed {
+				toDelete = append(toDelete, fid)
+			}
+		}
+		if len(toDelete) > 0 && h.quark != nil {
+			go func(fids []string) {
 				bg, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				_ = h.quark.PermanentDelete(bg, []string{dirFID})
-			}()
+				for _, fid := range fids {
+					_ = h.quark.PermanentDelete(bg, []string{fid})
+				}
+			}(toDelete)
 		}
 	}
 	if err := h.db.DeleteMediaItem(r.Context(), id); err != nil {
@@ -1779,30 +1937,27 @@ func (h *Handler) backfillHistoryPosters(w http.ResponseWriter, r *http.Request)
 }
 
 
-var epNumRx = regexp.MustCompile(`(?i)(?:S\d{1,2}E|EP?|第\s*|\b)(\d{1,3})(?:\s*集|\b|\.|_)`)
-
 func extractEpisodeNum(name string) int {
-	if name == "" {
-		return 0
+	if _, ep := scraper.ParseEpisodeNumbers(name); ep > 0 {
+		return ep
 	}
-	m := epNumRx.FindStringSubmatch(name)
-	if len(m) >= 2 {
-		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 2000 {
-			return n
-		}
-	}
-	return 0
+	return extractEpisodeNumber(name)
 }
 
 func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 	claims := GetClaims(r.Context())
 	var body struct {
-		HistoryID int64  `json:"history_id"`
-		MediaKey  string `json:"media_key"`
+		HistoryID  int64  `json:"history_id"`
+		MediaKey   string `json:"media_key"`
+		ClientType string `json:"client_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
+	}
+	clientType := strings.TrimSpace(body.ClientType)
+	if clientType == "" {
+		clientType = "web"
 	}
 	var item *database.WatchHistoryItem
 	var err error
@@ -1818,7 +1973,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 
 	// 1. 优先尝试直接用记录里的 quark_fid 播放（影库文件或未过期临时缓存）
 	if item.QuarkFID != "" {
-		if playResp, perr := h.play.ResolvePlay(r.Context(), item.QuarkFID, "web", r.UserAgent()); perr == nil {
+		if playResp, perr := h.play.ResolvePlay(r.Context(), item.QuarkFID, clientType, r.UserAgent()); perr == nil {
 			var subs []lifecycle.CloudSubtitle
 			var matchedSession *database.PreviewSession
 			var libID int64
@@ -1868,6 +2023,9 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 				"subtitles": subs,
 			}
 			if matchedSession != nil {
+				_ = h.db.ReactivatePreviewSession(r.Context(), matchedSession.ID)
+				matchedSession.Status = "active"
+				matchedSession.LastHeartbeat = time.Now().Unix()
 				resp["session"] = matchedSession
 			}
 			if libID > 0 {
@@ -1926,7 +2084,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 			SharePwd:   sharePwd,
 			FileIDs:    fileIDs,
 			TitleHint:  item.Title,
-			ClientType: "web",
+			ClientType: clientType,
 			UserAgent:  r.UserAgent(),
 			UserID:     claims.UserID,
 			VisitorID:  GetVisitorID(r.Context()),
@@ -2484,7 +2642,6 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"tmdb_image_host":        all["tmdb_image_host"],
 		"tmdb_language":          all["tmdb_language"],
 		"tmdb_proxy_url":         all["tmdb_proxy_url"],
-		"preview_ttl_minutes":    all["preview_ttl_minutes"],
 		"log_retention_days":     func() string { if v := strings.TrimSpace(all["log_retention_days"]); v != "" { return v }; return "14" }(),
 		"pansou_proxy":           all["pansou_proxy"],
 		"pansou_stats":           psStats,
@@ -2501,7 +2658,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		TMDBImageHost        *string  `json:"tmdb_image_host"`
 		TMDBLanguage         *string  `json:"tmdb_language"`
 		TMDBProxyURL         *string  `json:"tmdb_proxy_url"`
-		PreviewTTLMinutes    *string  `json:"preview_ttl_minutes"`
 		LogRetentionDays     *string  `json:"log_retention_days"`
 		PanSouProxy          *string  `json:"pansou_proxy"`
 		PanSouEnabledPlugins []string `json:"pansou_enabled_plugins"`
@@ -2535,9 +2691,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.TMDBProxyURL != nil {
 		kv["tmdb_proxy_url"] = strings.TrimSpace(*body.TMDBProxyURL)
 	}
-	if body.PreviewTTLMinutes != nil {
-		kv["preview_ttl_minutes"] = strings.TrimSpace(*body.PreviewTTLMinutes)
-	}
 	if body.LogRetentionDays != nil {
 		if n, err := strconv.Atoi(strings.TrimSpace(*body.LogRetentionDays)); err == nil {
 			if n < 1 {
@@ -2560,6 +2713,14 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["guest_max_resolution"] = r
 		}
 	}
+	if body.PreviewCacheHours != nil {
+		n, err := strconv.Atoi(strings.TrimSpace(*body.PreviewCacheHours))
+		if err != nil || n < 0 || n > 720 {
+			writeJSONError(w, http.StatusBadRequest, "validation", "预览缓存时长必须为 0~720 之间的整数（小时）")
+			return
+		}
+		kv["preview_cache_hours"] = strconv.Itoa(n)
+	}
 	for _, pair := range []struct {
 		key string
 		val *string
@@ -2567,7 +2728,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		{"guest_hourly_limit", body.GuestHourlyLimit},
 		{"guest_daily_limit", body.GuestDailyLimit},
 		{"guest_max_concurrent", body.GuestMaxConcurrent},
-		{"preview_cache_hours", body.PreviewCacheHours},
 		{"preview_cache_max_gb", body.PreviewCacheMaxGB},
 	} {
 		if pair.val != nil {
@@ -3167,9 +3327,14 @@ func (h *Handler) buildCacheStatsPayload() map[string]any {
 	if h.subtitle != nil {
 		subBytes, subFiles, subRecords = h.subtitle.CacheStats(context.Background())
 	}
+	var previewPool lifecycle.PreviewCachePoolStats
+	if h.lifecycle != nil {
+		previewPool = h.lifecycle.GetPreviewCachePoolStats(context.Background())
+	}
 
 	return map[string]any{
-		"search": searchStat,
+		"search":       searchStat,
+		"preview_pool": previewPool,
 		"douban": map[string]any{
 			"disk_bytes": dbBytes,
 			"disk_files": dbFiles,

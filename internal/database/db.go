@@ -277,22 +277,32 @@ func (d *DB) migrate() error {
 	if err := d.ensureColumn("tv_subscriptions", "share_sub_path", `TEXT NOT NULL DEFAULT ""`); err != nil {
 		return err
 	}
+	if err := d.ensureColumn("media_episodes", "parent_dir_fid", `TEXT NOT NULL DEFAULT ""`); err != nil {
+		return err
+	}
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_media_user ON media_items(user_id, updated_at DESC)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_sub_user ON tv_subscriptions(user_id, id DESC)`)
 	defaults := map[string]string{
-		"tmp_quark_path":       "/_MoonCast_Tmp",
-		"library_quark_path":   "/MoonCast_Library",
-		"guest_hourly_limit":   "3",
-		"guest_daily_limit":    "8",
-		"guest_max_concurrent": "1",
-		"guest_max_resolution": "4k",
-		"track_schedules_json": `[{"mode":"daily","days":[],"time":"03:00"}]`,
-		"preview_cache_hours":  "12",
-		"preview_cache_max_gb": "500",
+		"tmp_quark_path":         "/_MoonCast_Tmp",
+		"library_quark_path":     "/MoonCast_Library",
+		"guest_hourly_limit":     "3",
+		"guest_daily_limit":      "8",
+		"guest_max_concurrent":   "1",
+		"guest_max_resolution":   "4k",
+		"track_schedules_json":   `[{"mode":"daily","days":[],"time":"03:00"}]`,
+		"track_schedule_enabled": "1",
+		"preview_cache_hours":    "72",
+		"preview_cache_max_gb":   "500",
 	}
 	now := time.Now().Unix()
 	for k, v := range defaults {
 		_, _ = d.sql.Exec(`INSERT OR IGNORE INTO app_settings(key, value, updated_at) VALUES(?,?,?)`, k, v, now)
+	}
+	var v163PreviewMig string
+	_ = d.sql.QueryRow(`SELECT value FROM app_settings WHERE key='preview_cache_hours_v163_migrated'`).Scan(&v163PreviewMig)
+	if v163PreviewMig != "1" {
+		_, _ = d.sql.Exec(`INSERT INTO app_settings(key, value, updated_at) VALUES('preview_cache_hours','72',?) ON CONFLICT(key) DO UPDATE SET value='72', updated_at=excluded.updated_at`, now)
+		_, _ = d.sql.Exec(`INSERT INTO app_settings(key, value, updated_at) VALUES('preview_cache_hours_v163_migrated','1',?) ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at`, now)
 	}
 	var v1Done string
 	_ = d.sql.QueryRow(`SELECT value FROM app_settings WHERE key='v1_reg_closed'`).Scan(&v1Done)
@@ -488,11 +498,13 @@ func (d *DB) DeleteUser(ctx context.Context, id int64) error {
 // ---- Preview Sessions ----
 
 type SavedPreviewFile struct {
-	FID        string `json:"fid"`
-	FileName   string `json:"file_name"`
-	Size       int64  `json:"size"`
-	IsVideo    bool   `json:"is_video"`
-	IsSubtitle bool   `json:"is_subtitle,omitempty"`
+	FID          string `json:"fid"`
+	FileName     string `json:"file_name"`
+	RelPath      string `json:"rel_path,omitempty"`
+	ParentDirFID string `json:"parent_dir_fid,omitempty"`
+	Size         int64  `json:"size"`
+	IsVideo      bool   `json:"is_video"`
+	IsSubtitle   bool   `json:"is_subtitle,omitempty"`
 }
 
 type PreviewSession struct {
@@ -708,6 +720,41 @@ func (d *DB) ListActivePreviews(ctx context.Context) ([]PreviewSession, error) {
 	return d.ListExpiredActivePreviews(ctx, time.Now().Unix()+86400*365)
 }
 
+func (d *DB) HasOtherActiveOrCachedPreviewByDirFID(ctx context.Context, dirFID, excludeSessionID string) (bool, error) {
+	dirFID = strings.TrimSpace(dirFID)
+	if dirFID == "" {
+		return false, nil
+	}
+	var cnt int
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM preview_sessions WHERE quark_tmp_dir_fid=? AND id<>? AND status IN ('active','cached')`,
+		dirFID, excludeSessionID,
+	).Scan(&cnt)
+	if err != nil {
+		return false, err
+	}
+	return cnt > 0, nil
+}
+
+func (d *DB) DowngradeStaleActivePreviews(ctx context.Context, staleBeforeUnix int64) (int64, error) {
+	res, err := d.sql.ExecContext(ctx,
+		`UPDATE preview_sessions SET status='cached' WHERE status='active' AND last_heartbeat_at < ?`,
+		staleBeforeUnix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (d *DB) ReactivatePreviewSession(ctx context.Context, sessionID string) error {
+	_, err := d.sql.ExecContext(ctx,
+		`UPDATE preview_sessions SET status='active', last_heartbeat_at=? WHERE id=?`,
+		time.Now().Unix(), sessionID,
+	)
+	return err
+}
+
 // ---- Library & Episodes (User-Isolated) ----
 
 type MediaItem struct {
@@ -735,17 +782,18 @@ type MediaItem struct {
 }
 
 type MediaEpisode struct {
-	ID          int64  `json:"id"`
-	MediaItemID int64  `json:"media_item_id"`
-	SeasonNum   int    `json:"season_num"`
-	EpisodeNum  int    `json:"episode_num"`
-	Title       string `json:"title"`
-	Overview    string `json:"overview"`
-	StillPath   string `json:"still_path"`
-	QuarkFID    string `json:"quark_fid"`
-	FileName    string `json:"file_name"`
-	FileSize    int64  `json:"file_size"`
-	CreatedAt   int64  `json:"created_at"`
+	ID           int64  `json:"id"`
+	MediaItemID  int64  `json:"media_item_id"`
+	SeasonNum    int    `json:"season_num"`
+	EpisodeNum   int    `json:"episode_num"`
+	Title        string `json:"title"`
+	Overview     string `json:"overview"`
+	StillPath    string `json:"still_path"`
+	QuarkFID     string `json:"quark_fid"`
+	ParentDirFID string `json:"parent_dir_fid,omitempty"`
+	FileName     string `json:"file_name"`
+	FileSize     int64  `json:"file_size"`
+	CreatedAt    int64  `json:"created_at"`
 }
 
 func (d *DB) InsertMediaItem(ctx context.Context, m *MediaItem) (int64, error) {
@@ -858,9 +906,9 @@ func (d *DB) InsertMediaEpisode(ctx context.Context, ep *MediaEpisode) (int64, e
 		ep.CreatedAt = time.Now().Unix()
 	}
 	res, err := d.sql.ExecContext(ctx,
-		`INSERT INTO media_episodes(media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, file_name, file_size, created_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		ep.MediaItemID, ep.SeasonNum, ep.EpisodeNum, ep.Title, ep.Overview, ep.StillPath, ep.QuarkFID, ep.FileName, ep.FileSize, ep.CreatedAt)
+		`INSERT INTO media_episodes(media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, file_name, file_size, created_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		ep.MediaItemID, ep.SeasonNum, ep.EpisodeNum, ep.Title, ep.Overview, ep.StillPath, ep.QuarkFID, ep.ParentDirFID, ep.FileName, ep.FileSize, ep.CreatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -928,7 +976,7 @@ func (d *DB) GetMediaItem(ctx context.Context, id int64) (*MediaItem, error) {
 
 func (d *DB) ListMediaEpisodes(ctx context.Context, mediaItemID int64) ([]MediaEpisode, error) {
 	rows, err := d.sql.QueryContext(ctx,
-		`SELECT id, media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, file_name, file_size, created_at
+		`SELECT id, media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, file_name, file_size, created_at
 		 FROM media_episodes WHERE media_item_id=? ORDER BY season_num ASC, episode_num ASC, id ASC`, mediaItemID)
 	if err != nil {
 		return nil, err
@@ -937,7 +985,7 @@ func (d *DB) ListMediaEpisodes(ctx context.Context, mediaItemID int64) ([]MediaE
 	var out []MediaEpisode
 	for rows.Next() {
 		var e MediaEpisode
-		if err := rows.Scan(&e.ID, &e.MediaItemID, &e.SeasonNum, &e.EpisodeNum, &e.Title, &e.Overview, &e.StillPath, &e.QuarkFID, &e.FileName, &e.FileSize, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.MediaItemID, &e.SeasonNum, &e.EpisodeNum, &e.Title, &e.Overview, &e.StillPath, &e.QuarkFID, &e.ParentDirFID, &e.FileName, &e.FileSize, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -974,18 +1022,368 @@ func (d *DB) GetUserMediaItemByQuarkDir(ctx context.Context, userID int64, dirFI
 }
 
 func (d *DB) HasOtherMediaItemByQuarkDir(ctx context.Context, dirFID string, excludeID int64) (bool, error) {
-	if strings.TrimSpace(dirFID) == "" {
+	dirFID = strings.TrimSpace(dirFID)
+	if dirFID == "" {
 		return false, nil
 	}
-	var cnt int
+	var exists int
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM media_items WHERE quark_dir_fid=? AND id<>?`,
-		dirFID, excludeID,
-	).Scan(&cnt)
+		`SELECT CASE
+			WHEN EXISTS(SELECT 1 FROM media_items WHERE quark_dir_fid=? AND id<>?)
+			  OR EXISTS(SELECT 1 FROM media_episodes WHERE parent_dir_fid=? AND media_item_id<>?)
+			THEN 1 ELSE 0
+		END`,
+		dirFID, excludeID, dirFID, excludeID,
+	).Scan(&exists)
 	if err != nil {
 		return false, err
 	}
-	return cnt > 0, nil
+	return exists == 1, nil
+}
+
+type sqlExecQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func normalizeTVEpisodeTitlesExec(ctx context.Context, eq sqlExecQuerier, mediaItemID int64) error {
+	rows, err := eq.QueryContext(ctx,
+		`SELECT id, season_num, episode_num FROM media_episodes WHERE media_item_id=? ORDER BY season_num ASC, episode_num ASC, id ASC`,
+		mediaItemID,
+	)
+	if err != nil {
+		return err
+	}
+	type epRow struct {
+		id     int64
+		season int
+		epNum  int
+	}
+	var eps []epRow
+	seasons := make(map[int]struct{})
+	maxSeason := 0
+	for rows.Next() {
+		var r epRow
+		if err := rows.Scan(&r.id, &r.season, &r.epNum); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		eps = append(eps, r)
+		if r.epNum > 0 {
+			se := r.season
+			if se <= 0 {
+				se = 1
+			}
+			seasons[se] = struct{}{}
+			if se > maxSeason {
+				maxSeason = se
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	multiSeason := len(seasons) > 1 || maxSeason > 1
+	for _, ep := range eps {
+		if ep.epNum <= 0 {
+			continue
+		}
+		se := ep.season
+		if se <= 0 {
+			se = 1
+		}
+		var title string
+		if multiSeason {
+			title = fmt.Sprintf("第%d季 第%d集", se, ep.epNum)
+		} else {
+			title = fmt.Sprintf("第%d集", ep.epNum)
+		}
+		if _, err := eq.ExecContext(ctx, `UPDATE media_episodes SET title=? WHERE id=?`, title, ep.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *DB) NormalizeTVEpisodeTitles(ctx context.Context, mediaItemID int64) error {
+	if mediaItemID <= 0 {
+		return nil
+	}
+	return normalizeTVEpisodeTitlesExec(ctx, d.sql, mediaItemID)
+}
+
+func (d *DB) FindMergeTargetTV(ctx context.Context, userID int64, tmdbID int, title string, excludeID int64) (*MediaItem, error) {
+	if userID <= 0 {
+		return nil, nil
+	}
+	if tmdbID > 0 {
+		var id int64
+		err := d.sql.QueryRowContext(ctx,
+			`SELECT id FROM media_items WHERE user_id=? AND media_type='tv' AND id<>? AND tmdb_id=? ORDER BY updated_at DESC, id DESC LIMIT 1`,
+			userID, excludeID, tmdbID,
+		).Scan(&id)
+		if err == nil && id > 0 {
+			return d.GetMediaItem(ctx, id)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	trimmed := strings.TrimSpace(title)
+	if trimmed != "" {
+		var id int64
+		err := d.sql.QueryRowContext(ctx,
+			`SELECT id FROM media_items WHERE user_id=? AND media_type='tv' AND id<>? AND LOWER(TRIM(title))=LOWER(?) ORDER BY updated_at DESC, id DESC LIMIT 1`,
+			userID, excludeID, trimmed,
+		).Scan(&id)
+		if err == nil && id > 0 {
+			return d.GetMediaItem(ctx, id)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func (d *DB) MergeMediaItemInto(ctx context.Context, fromID, targetID int64) (*MediaItem, error) {
+	if fromID <= 0 || targetID <= 0 {
+		return nil, errors.New("invalid media item id")
+	}
+	if fromID == targetID {
+		return d.GetMediaItem(ctx, targetID)
+	}
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var fromQuarkDirFID string
+	if err := tx.QueryRowContext(ctx, `SELECT quark_dir_fid FROM media_items WHERE id=?`, fromID).Scan(&fromQuarkDirFID); err != nil {
+		return nil, err
+	}
+	var targetExists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM media_items WHERE id=?`, targetID).Scan(&targetExists); err != nil {
+		return nil, err
+	}
+
+	seenFID := make(map[string]bool)
+	tRows, err := tx.QueryContext(ctx, `SELECT quark_fid FROM media_episodes WHERE media_item_id=?`, targetID)
+	if err != nil {
+		return nil, err
+	}
+	for tRows.Next() {
+		var qfid string
+		if err := tRows.Scan(&qfid); err != nil {
+			_ = tRows.Close()
+			return nil, err
+		}
+		if qfid = strings.TrimSpace(qfid); qfid != "" {
+			seenFID[qfid] = true
+		}
+	}
+	if err := tRows.Err(); err != nil {
+		_ = tRows.Close()
+		return nil, err
+	}
+	_ = tRows.Close()
+
+	type moveEp struct {
+		id           int64
+		quarkFID     string
+		parentDirFID string
+	}
+	var fromEps []moveEp
+	fRows, err := tx.QueryContext(ctx, `SELECT id, quark_fid, parent_dir_fid FROM media_episodes WHERE media_item_id=? ORDER BY id ASC`, fromID)
+	if err != nil {
+		return nil, err
+	}
+	for fRows.Next() {
+		var ep moveEp
+		if err := fRows.Scan(&ep.id, &ep.quarkFID, &ep.parentDirFID); err != nil {
+			_ = fRows.Close()
+			return nil, err
+		}
+		fromEps = append(fromEps, ep)
+	}
+	if err := fRows.Err(); err != nil {
+		_ = fRows.Close()
+		return nil, err
+	}
+	_ = fRows.Close()
+
+	for _, ep := range fromEps {
+		qfid := strings.TrimSpace(ep.quarkFID)
+		if qfid != "" && seenFID[qfid] {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM media_episodes WHERE id=?`, ep.id); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if qfid != "" {
+			seenFID[qfid] = true
+		}
+		pdir := strings.TrimSpace(ep.parentDirFID)
+		if pdir == "" {
+			pdir = strings.TrimSpace(fromQuarkDirFID)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE media_episodes SET media_item_id=?, parent_dir_fid=? WHERE id=?`, targetID, pdir, ep.id); err != nil {
+			return nil, err
+		}
+	}
+
+	var targetSubCount int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM tv_subscriptions WHERE media_item_id=?`, targetID).Scan(&targetSubCount); err != nil {
+		return nil, err
+	}
+	if targetSubCount > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tv_subscriptions WHERE media_item_id=?`, fromID); err != nil {
+			return nil, err
+		}
+	} else {
+		var keepSubID int64
+		_ = tx.QueryRowContext(ctx, `SELECT id FROM tv_subscriptions WHERE media_item_id=? ORDER BY id DESC LIMIT 1`, fromID).Scan(&keepSubID)
+		if keepSubID > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE tv_subscriptions SET media_item_id=? WHERE id=?`, targetID, keepSubID); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM tv_subscriptions WHERE media_item_id=?`, fromID); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_items WHERE id=?`, fromID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE media_items SET updated_at=? WHERE id=?`, time.Now().Unix(), targetID); err != nil {
+		return nil, err
+	}
+	if err := normalizeTVEpisodeTitlesExec(ctx, tx, targetID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return d.GetMediaItem(ctx, targetID)
+}
+
+var ErrSplitValidation = errors.New("split validation failed")
+
+func (d *DB) SplitSeasonToNewMediaItem(ctx context.Context, srcItemID int64, seasonNum int, newTitle string) (*MediaItem, error) {
+	if srcItemID <= 0 {
+		return nil, fmt.Errorf("%w: invalid media item id", ErrSplitValidation)
+	}
+	targetSeason := seasonNum
+	if targetSeason <= 0 {
+		targetSeason = 1
+	}
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var src MediaItem
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, user_id, tmdb_id, media_type, title, original_title, year, overview, poster_path, backdrop_path, rating, genres, quark_dir_fid, share_url, share_pwd, share_sub_path
+		 FROM media_items WHERE id=?`, srcItemID,
+	).Scan(&src.ID, &src.UserID, &src.TMDBID, &src.MediaType, &src.Title, &src.OriginalTitle, &src.Year, &src.Overview, &src.PosterPath, &src.BackdropPath, &src.Rating, &src.Genres, &src.QuarkDirFID, &src.ShareURL, &src.SharePwd, &src.ShareSubPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	type srcEp struct {
+		id           int64
+		seasonNum    int
+		parentDirFID string
+	}
+	var allEps []srcEp
+	rows, err := tx.QueryContext(ctx, `SELECT id, season_num, parent_dir_fid FROM media_episodes WHERE media_item_id=? ORDER BY id ASC`, srcItemID)
+	if err != nil {
+		return nil, err
+	}
+	seasons := make(map[int]struct{})
+	var toMove []srcEp
+	for rows.Next() {
+		var e srcEp
+		if err := rows.Scan(&e.id, &e.seasonNum, &e.parentDirFID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		allEps = append(allEps, e)
+		eff := e.seasonNum
+		if eff <= 0 {
+			eff = 1
+		}
+		seasons[eff] = struct{}{}
+		if eff == targetSeason {
+			toMove = append(toMove, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+
+	if len(seasons) < 2 {
+		return nil, fmt.Errorf("%w: 该作品不足两个季，无法拆季", ErrSplitValidation)
+	}
+	if len(toMove) == 0 || len(toMove) == len(allEps) {
+		return nil, fmt.Errorf("%w: 第 %d 季无可拆分剧集", ErrSplitValidation, targetSeason)
+	}
+
+	title := strings.TrimSpace(newTitle)
+	if title == "" {
+		title = fmt.Sprintf("%s 第%d季", strings.TrimSpace(src.Title), targetSeason)
+	}
+	now := time.Now().Unix()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO media_items(user_id, tmdb_id, media_type, title, original_title, year, overview, poster_path, backdrop_path, rating, genres, quark_dir_fid, share_url, share_pwd, share_sub_path, created_at, updated_at)
+		 VALUES(?,0,'tv',?,'','','','','',0,'',?,'','','',?,?)`,
+		src.UserID, title, src.QuarkDirFID, now, now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	newID, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+
+	for _, ep := range toMove {
+		pdir := strings.TrimSpace(ep.parentDirFID)
+		if pdir == "" {
+			pdir = strings.TrimSpace(src.QuarkDirFID)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE media_episodes SET media_item_id=?, season_num=1, parent_dir_fid=? WHERE id=?`,
+			newID, pdir, ep.id,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE media_items SET updated_at=? WHERE id=?`, now, srcItemID); err != nil {
+		return nil, err
+	}
+	if err := normalizeTVEpisodeTitlesExec(ctx, tx, srcItemID); err != nil {
+		return nil, err
+	}
+	if err := normalizeTVEpisodeTitlesExec(ctx, tx, newID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return d.GetMediaItem(ctx, newID)
 }
 
 // ---- TV Subscriptions (User-Isolated) ----

@@ -159,22 +159,74 @@ func ParseEpisodeNumbers(filename string) (season, episode int) {
 }
 
 var (
-	reCleanupHint   = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|4k|hdr|dv|dolby|web-dl|webrip|bluray|remux|x265|x264|h265|h264|aac|ddp|atmos|hevc|hq|ddp5\.1)\b.*`)
-	rePrefixNoise   = regexp.MustCompile(`(?i)(?:更新至|更至|全)\s*\d+\s*[集话期]?|杜比视界|高码率|高码|超清|国语中字|中字|内封中字|连载|完结`)
-	reBracketNoise  = regexp.MustCompile(`[【\[][^】\]]*(?:更新|更至|4K|1080|HDR|DV|高码|超清|国语|中字|剧情|古装|动作|悬疑|喜剧|爱情|豆瓣|评分)[^】\]]*[】\]]`)
-	reEmojiSymbols  = regexp.MustCompile(`[\p{So}\p{Sk}]+`)
-	reYearExtract   = regexp.MustCompile(`(?:19|20)\d{2}`)
+	reCleanupHint       = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|4k|hdr|dv|dolby|web-dl|webrip|bluray|remux|x265|x264|h265|h264|aac|ddp|atmos|hevc|hq|ddp5\.1)\b.*`)
+	rePrefixNoise       = regexp.MustCompile(`(?i)(?:更新至|更至|全)\s*\d+\s*(?:[集话話期季部]|$|[^0-9A-Za-z])|杜比视界|高码率|高码|超清|国语中字|中字|内封中字|连载|完结`)
+	reBracketNoise      = regexp.MustCompile(`[【\[][^】\]]*(?:更新|更至|4K|1080|HDR|DV|高码|超清|国语|中字|剧情|古装|动作|悬疑|喜剧|爱情|豆瓣|评分)[^】\]]*[】\]]`)
+	reDoubanScoreNoise  = regexp.MustCompile(`豆瓣评分\s*[：:]\s*[\d.]+\s*分?`)
+	reQualityEditionZH  = regexp.MustCompile(`蓝光珍藏版?|全\s*(?:\d+(?:\s*[-~～至到]\s*\d+)?|[一二三四五六七八九十百]+(?:\s*[-~～至到]\s*[一二三四五六七八九十百]+)?)\s*部`)
+	reSeasonCountNoise  = regexp.MustCompile(`(^|[^0-9A-Za-z第全\-~～至到])((?:(?:第|全)\s*(?:\d+(?:\s*[-~～至到]\s*\d+)?|[一二三四五六七八九十百]+(?:\s*[-~～至到]\s*[一二三四五六七八九十百]+)?)|(?:\d+(?:\s*[-~～至到]\s*\d+)?))\s*季)($|[^度])`)
+	reSizeSuffixNoise   = regexp.MustCompile(`(?i)(^|[^0-9A-Za-z])(\d+(?:\.\d+)?(?:\s*[GT]B|G))($|[^0-9A-Za-z])`)
+	reLeadingAlphaIndex = regexp.MustCompile(`^[A-Z]\s+([\p{Han}])`)
+	reEmptyParens       = regexp.MustCompile(`\(\s*\)|（\s*）`)
+	reStandaloneYear    = regexp.MustCompile(`\b(?:19|20)\d{2}\b`)
+	reEmojiSymbols      = regexp.MustCompile(`[\p{So}\p{Sk}]+`)
+	reYearExtract       = regexp.MustCompile(`(?:19|20)\d{2}`)
 )
+
+func isSoftDelimiterByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '.' || c == '_' || c == '-'
+}
+
+func stripNoiseTokenWithBoundaries(s string, re *regexp.Regexp, shouldSkip func(token string) bool) string {
+	var b strings.Builder
+	pos := 0
+	for pos < len(s) {
+		loc := re.FindStringSubmatchIndex(s[pos:])
+		if loc == nil {
+			b.WriteString(s[pos:])
+			break
+		}
+		tokenStart := pos + loc[4]
+		tokenEnd := pos + loc[5]
+		token := s[tokenStart:tokenEnd]
+		if shouldSkip != nil && shouldSkip(token) {
+			b.WriteString(s[pos:tokenEnd])
+			pos = tokenEnd
+			continue
+		}
+		prefix := s[pos:tokenStart]
+		if len(prefix) > 0 && isSoftDelimiterByte(prefix[len(prefix)-1]) {
+			prefix = strings.TrimRight(prefix, " \t._-")
+		}
+		b.WriteString(prefix)
+		b.WriteByte(' ')
+		nextPos := tokenEnd
+		if nextPos < len(s) && isSoftDelimiterByte(s[nextPos]) {
+			nextPos++
+		}
+		pos = nextPos
+	}
+	return b.String()
+}
 
 func sanitizeTitleHint(raw string) string {
 	s := reEmojiSymbols.ReplaceAllString(raw, " ")
 	s = reBracketNoise.ReplaceAllString(s, " ")
+	s = reDoubanScoreNoise.ReplaceAllString(s, " ")
+	s = reQualityEditionZH.ReplaceAllString(s, " ")
+	s = stripNoiseTokenWithBoundaries(s, reSeasonCountNoise, nil)
+	s = stripNoiseTokenWithBoundaries(s, reSizeSuffixNoise, func(token string) bool {
+		return strings.EqualFold(strings.TrimSpace(token), "5G")
+	})
 	s = rePrefixNoise.ReplaceAllString(s, " ")
 	s = reCleanupHint.ReplaceAllString(s, " ")
-	s = regexp.MustCompile(`\b(?:19|20)\d{2}\b`).ReplaceAllString(s, " ")
+	s = reStandaloneYear.ReplaceAllString(s, " ")
+	s = reEmptyParens.ReplaceAllString(s, " ")
 	s = strings.NewReplacer("【", " ", "】", " ", "[", " ", "]", " ", "《", " ", "》", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
-	return strings.Trim(s, " ._-()（）")
+	s = strings.Trim(s, " ._-()（）")
+	s = reLeadingAlphaIndex.ReplaceAllString(s, "$1")
+	return strings.Trim(strings.Join(strings.Fields(s), " "), " ._-()（）")
 }
 
 func ExtractTitleAndYear(hint string, filenames []string) (string, *int) {

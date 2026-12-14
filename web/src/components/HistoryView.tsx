@@ -5,7 +5,7 @@ import { api, ApiError } from '../api';
 import type { WatchHistoryItem } from '../types';
 import type { TheaterInput } from './PreviewTheater';
 import { fmtClock } from '../utils/playerMetrics';
-import { resolveHistoryTheaterInput } from '../utils/historyPlay';
+import { isHistoryFinished, resolveHistoryTheaterInput } from '../utils/historyPlay';
 import { MacButton } from './MacControls';
 
 interface HistoryViewProps {
@@ -135,6 +135,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <div className="space-y-2.5">
           {items.map((h, idx) => {
             const pct = h.duration_sec > 0 ? Math.min(100, (h.position_sec / h.duration_sec) * 100) : 0;
+            const finished = isHistoryFinished(h);
             return (
               <motion.div
                 key={h.id}
@@ -157,7 +158,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </div>
                   )}
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="text-[14px] font-semibold truncate">{h.title}</div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="text-[14px] font-semibold truncate">{h.title}</div>
+                      {finished && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0">
+                          已看完
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[11px] text-[var(--text-tertiary)] truncate">
                       {h.episode_name} · 已看 {fmtClock(h.position_sec)}
                       {h.duration_sec > 0 ? ` / ${fmtClock(h.duration_sec)}` : ''}

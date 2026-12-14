@@ -93,7 +93,8 @@ data class WatchHistoryItem(
     val episodeName: String,
     val positionSec: Double,
     val durationSec: Double,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val shareFid: String = ""
 )
 
 data class SearchItem(
@@ -212,4 +213,33 @@ data class PreparePreviewResult(
     val mediaType: String,
     val play: PlayInfo,
     val subtitles: List<CloudSubtitle>
+)
+
+data class SavedPreviewFile(
+    val fid: String,
+    val fileName: String,
+    val relPath: String = "",
+    val size: Long = 0L,
+    val isVideo: Boolean = true,
+    val isSubtitle: Boolean = false
+)
+
+data class PreviewSessionInfo(
+    val id: String,
+    val primaryFid: String = "",
+    val fileName: String = "",
+    val mediaType: String = "",
+    val shareUrl: String = "",
+    val sharePwd: String = "",
+    val files: List<SavedPreviewFile> = emptyList(),
+    val shareFidMap: Map<String, SavedPreviewFile> = emptyMap()
+)
+
+data class ResumeHistoryResponse(
+    val mode: String,
+    val history: WatchHistoryItem? = null,
+    val play: PlayInfo? = null,
+    val session: PreviewSessionInfo? = null,
+    val subtitles: List<CloudSubtitle> = emptyList(),
+    val libraryItemId: Long = 0L
 )

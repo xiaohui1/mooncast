@@ -19,10 +19,10 @@ import com.mooncast.app.update.UpdateDialog
 import kotlinx.coroutines.launch
 
 /**
- * 电视主界面：左侧竖向导航栏（发现 / 影库 / 搜索 / 设置）+ 全屏内容区。
+ * 电视主界面：顶部导航栏（发现 / 影库 / 历史 / 搜索 / 设置）+ 全屏内容区。
  *
  * 启动静默走 [com.mooncast.app.api.EndpointResolver]，全部线路失败才弹极简兜底框；
- * 未登录则进入双二维码配对页。首页与影库用 Fragment 切换，搜片/设置开独立 Activity。
+ * 未登录则进入双二维码配对页。首页、影库与历史用 Fragment 切换，搜片/设置开独立 Activity。
  */
 class TvMainActivity : AppCompatActivity(), TvHost {
 
@@ -35,17 +35,21 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     private lateinit var fragmentHost: View
     private lateinit var railHome: View
     private lateinit var railLibrary: View
+    private lateinit var railHistory: View
     private lateinit var railSearch: View
     private lateinit var railSettings: View
 
-    /** 导航栏项，顺序与 selectRail 分支一致。 */
-    private val railItems: List<View> get() = listOf(railHome, railLibrary, railSearch, railSettings)
+    /** 导航栏项，顺序与 TvRail.TAB_* 常量一致。 */
+    private val railItems: List<View>
+        get() = listOf(railHome, railLibrary, railHistory, railSearch, railSettings)
 
     private lateinit var home: TvHomeFragment
     private lateinit var library: TvLibraryFragment
+    private lateinit var history: TvHistoryFragment
 
     private var tabsReady = false
-    private var showingLibrary = false
+    private var activeTab = TvRail.TAB_HOME
+    private var pendingInitialTab = -1
     /** 本次启动自动订阅是否失败，用于配对页是否展开局域网推送。 */
     private var autoSubscribeFailed = false
     private var pairingInFlight = false
@@ -79,6 +83,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         fragmentHost = findViewById(R.id.tv_fragment_host)
         railHome = findViewById(R.id.rail_home)
         railLibrary = findViewById(R.id.rail_library)
+        railHistory = findViewById(R.id.rail_history)
         railSearch = findViewById(R.id.rail_search)
         railSettings = findViewById(R.id.rail_settings)
 
@@ -86,8 +91,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // 返回键弹层级：影库先回首页，首页再退出
-                if (showingLibrary) {
+                // 返回键弹层级：非首页先回首页，首页再退出
+                if (activeTab != TvRail.TAB_HOME) {
                     showHome()
                     railHome.requestFocus()
                 } else {
@@ -99,7 +104,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         val restoredHome = supportFragmentManager.findFragmentByTag(TAG_HOME) as? TvHomeFragment
         if (restoredHome != null) {
             home = restoredHome
-            // 进程重建时 TAG_LIBRARY 理论上存在，但不要假设它一定在，避免强转崩溃
+            // 进程重建时 TAG_LIBRARY / TAG_HISTORY 理论上存在，但不要假设一定在，避免强转崩溃
             library = supportFragmentManager.findFragmentByTag(TAG_LIBRARY) as? TvLibraryFragment
                 ?: TvLibraryFragment().also { newLib ->
                     supportFragmentManager.beginTransaction()
@@ -107,22 +112,44 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                         .hide(newLib)
                         .commitNowAllowingStateLoss()
                 }
-            showingLibrary = savedInstanceState?.getBoolean(KEY_SHOWING_LIBRARY, false) ?: false
+            history = supportFragmentManager.findFragmentByTag(TAG_HISTORY) as? TvHistoryFragment
+                ?: TvHistoryFragment().also { newHistory ->
+                    supportFragmentManager.beginTransaction()
+                        .add(R.id.tv_fragment_host, newHistory, TAG_HISTORY)
+                        .hide(newHistory)
+                        .commitNowAllowingStateLoss()
+                }
+            val savedTab = savedInstanceState?.getInt(KEY_ACTIVE_TAB, TvRail.TAB_HOME) ?: TvRail.TAB_HOME
+            activeTab = if (savedTab == TvRail.TAB_LIBRARY || savedTab == TvRail.TAB_HISTORY) {
+                savedTab
+            } else {
+                TvRail.TAB_HOME
+            }
             tabsReady = true
             connecting.visibility = View.GONE
             content.visibility = View.VISIBLE
-            switchFragment(if (showingLibrary) library else home)
-            highlightRail(if (showingLibrary) 1 else 0)
+            val targetFragment: Fragment = when (activeTab) {
+                TvRail.TAB_LIBRARY -> library
+                TvRail.TAB_HISTORY -> history
+                else -> home
+            }
+            switchFragment(targetFragment)
+            highlightRail(activeTab)
             return
+        }
+        val requestedTab = intent.getIntExtra(EXTRA_TAB, -1)
+        if (requestedTab == TvRail.TAB_HOME || requestedTab == TvRail.TAB_LIBRARY || requestedTab == TvRail.TAB_HISTORY) {
+            pendingInitialTab = requestedTab
         }
         home = TvHomeFragment()
         library = TvLibraryFragment()
+        history = TvHistoryFragment()
         resolveAndEnter()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_SHOWING_LIBRARY, showingLibrary)
+        outState.putInt(KEY_ACTIVE_TAB, activeTab)
     }
 
     override fun onDestroy() {
@@ -134,7 +161,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     override fun onResume() {
         super.onResume()
         if (!tabsReady) return
-        highlightRail(if (showingLibrary) 1 else 0)
+        highlightRail(activeTab)
+        if (activeTab == TvRail.TAB_HISTORY) {
+            history.reload(force = true)
+        }
         if (!services.hasSession() && !pairingInFlight) {
             launchPairing(showLanManual = autoSubscribeFailed)
         }
@@ -206,36 +236,61 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         if (tabsReady) {
             home.reload()
             library.reload(force = true)
+            history.reload(force = true)
             return
         }
         supportFragmentManager.beginTransaction()
             .add(R.id.tv_fragment_host, home, TAG_HOME)
             .add(R.id.tv_fragment_host, library, TAG_LIBRARY)
+            .add(R.id.tv_fragment_host, history, TAG_HISTORY)
             .hide(library)
+            .hide(history)
             .commitNowAllowingStateLoss()
         tabsReady = true
-        showHome()
-        railHome.requestFocus()
+        val initialTab = pendingInitialTab
+        pendingInitialTab = -1
+        when (initialTab) {
+            TvRail.TAB_LIBRARY -> {
+                showLibrary()
+                railLibrary.requestFocus()
+            }
+            TvRail.TAB_HISTORY -> {
+                showHistory()
+                railHistory.requestFocus()
+            }
+            else -> {
+                showHome()
+                railHome.requestFocus()
+            }
+        }
     }
 
     private fun showHome() {
         if (!tabsReady) return
-        showingLibrary = false
+        activeTab = TvRail.TAB_HOME
         switchFragment(home)
-        highlightRail(0)
+        highlightRail(TvRail.TAB_HOME)
     }
 
     private fun showLibrary() {
         if (!tabsReady) return
-        showingLibrary = true
+        activeTab = TvRail.TAB_LIBRARY
         switchFragment(library)
-        highlightRail(1)
+        highlightRail(TvRail.TAB_LIBRARY)
         library.reload()
+    }
+
+    private fun showHistory() {
+        if (!tabsReady) return
+        activeTab = TvRail.TAB_HISTORY
+        switchFragment(history)
+        highlightRail(TvRail.TAB_HISTORY)
+        history.reload(force = true)
     }
 
     private fun switchFragment(target: Fragment) {
         val tx = supportFragmentManager.beginTransaction()
-        listOf(home, library).forEach { f ->
+        listOf(home, library, history).forEach { f ->
             if (f.isAdded) {
                 if (f === target) tx.show(f) else tx.hide(f)
             }
@@ -253,7 +308,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         }
     }
 
-    /** 导航栏：上下循环切换项，右键进入内容区，中间键选中。 */
+    /** 导航栏：左右循环切换项，下键进入内容区，中间键选中。 */
     private fun bindRail() {
         railItems.forEachIndexed { index, item ->
             item.setOnClickListener { selectRail(index) }
@@ -292,10 +347,11 @@ class TvMainActivity : AppCompatActivity(), TvHost {
 
     private fun selectRail(index: Int) {
         when (index) {
-            0 -> showHome()
-            1 -> showLibrary()
-            2 -> openSearch("")
-            3 -> openSettings()
+            TvRail.TAB_HOME -> showHome()
+            TvRail.TAB_LIBRARY -> showLibrary()
+            TvRail.TAB_HISTORY -> showHistory()
+            TvRail.TAB_SEARCH -> openSearch("")
+            TvRail.TAB_SETTINGS -> openSettings()
         }
     }
 
@@ -303,7 +359,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         railItems.forEachIndexed { i, item -> item.isSelected = i == index }
     }
 
-    /** 把焦点交给内容区的第一个可聚焦项（Hero / 筛选栏）。 */
+    /** 把焦点交给内容区的第一个可聚焦项（Hero / 筛选栏 / 历史刷新）。 */
     private fun enterContent() {
         if (!fragmentHost.requestFocus()) {
             fragmentHost.focusSearch(View.FOCUS_FORWARD)?.requestFocus()
@@ -321,7 +377,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
 
     /**
      * 内容区最左列按左键时，系统找不到焦点会「吃掉」按键。
-     * 这里兜底把焦点送回左侧导航栏，避免遥控器在左边卡住。
+     * 这里兜底把焦点送回顶部导航栏当前页对应项，避免遥控器在左边卡住。
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -330,7 +386,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                 if (focused != null && content.visibility == View.VISIBLE && !isInsideRail(focused)) {
                     val next = focused.focusSearch(View.FOCUS_LEFT)
                     if (next == null || next === focused) {
-                        val target = railItems.getOrNull(if (showingLibrary) 1 else 0) ?: railHome
+                        val target = railItems.getOrNull(activeTab) ?: railHome
                         target.requestFocus()
                         return true
                     }
@@ -343,15 +399,20 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     /** 从搜索页/设置页的导航栏跳回来时，直接落到目标 Tab。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         val tab = intent.getIntExtra(EXTRA_TAB, -1)
         // 只处理「回到内容页」的跳转，搜索/设置有自己的 Activity
-        if (tab != TvRail.TAB_HOME && tab != TvRail.TAB_LIBRARY) return
-        highlightRail(tab)
-        if (tabsReady) selectRail(tab)
+        if (tab != TvRail.TAB_HOME && tab != TvRail.TAB_LIBRARY && tab != TvRail.TAB_HISTORY) return
+        if (tabsReady) {
+            selectRail(tab)
+            railItems.getOrNull(tab)?.requestFocus()
+        } else {
+            pendingInitialTab = tab
+        }
     }
 
     override fun openSearch(keyword: String) {
-        highlightRail(2)
+        highlightRail(TvRail.TAB_SEARCH)
         TvSearchActivity.start(this, keyword)
     }
 
@@ -360,7 +421,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     }
 
     override fun openSettings() {
-        highlightRail(3)
+        highlightRail(TvRail.TAB_SETTINGS)
         TvSettingsActivity.start(this)
     }
 
@@ -376,7 +437,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     companion object {
         private const val TAG_HOME = "tv_home"
         private const val TAG_LIBRARY = "tv_library"
-        private const val KEY_SHOWING_LIBRARY = "tv_showing_library"
+        private const val TAG_HISTORY = "tv_history"
+        private const val KEY_ACTIVE_TAB = "tv_active_tab"
         const val EXTRA_TAB = "tv_extra_tab"
         /** 页面切换淡入时长（MarcoMovie DURATION_TV_PAGE_FADE_MS） */
         const val PAGE_FADE_MS = 180L

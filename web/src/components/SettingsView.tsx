@@ -16,6 +16,20 @@ function formatCacheBytes(bytes?: number): string {
   return bytes > 0 ? formatBytes(bytes) : '0 B';
 }
 
+const PREVIEW_CACHE_HOUR_PRESETS = ['0', '12', '24', '72', '168'] as const;
+
+function formatPoolGB(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 GB';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb < 0.01) {
+    return formatBytes(bytes);
+  }
+  if (gb >= 0.5 && Math.abs(gb - Math.round(gb)) < 0.005) {
+    return `${Math.round(gb)} GB`;
+  }
+  return `${gb.toFixed(gb >= 10 ? 1 : 2)} GB`;
+}
+
 function formatCacheUpdatedAt(ts?: number): string {
   if (!ts || ts <= 0) return '';
   const ms = ts > 1e12 ? ts : ts * 1000;
@@ -52,7 +66,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [testingTmdb, setTestingTmdb] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
   const [pansouProxy, setPansouProxy] = useState('');
-  const [ttlMin, setTtlMin] = useState('30');
   const [logRetentionDays, setLogRetentionDays] = useState('14');
   const [allowRegister, setAllowRegister] = useState(false);
   const [tmpQuarkPath, setTmpQuarkPath] = useState('/_MoonCast_Tmp');
@@ -61,7 +74,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [guestDailyLimit, setGuestDailyLimit] = useState('8');
   const [guestMaxConcurrent, setGuestMaxConcurrent] = useState('1');
   const [guestMaxResolution, setGuestMaxResolution] = useState('4k');
-  const [previewCacheHours, setPreviewCacheHours] = useState('12');
+  const [previewCacheHours, setPreviewCacheHours] = useState('72');
+  const [previewCacheCustomMode, setPreviewCacheCustomMode] = useState(false);
   const [previewCacheMaxGB, setPreviewCacheMaxGB] = useState('500');
   const [savingSys, setSavingSys] = useState(false);
 
@@ -142,7 +156,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       setTmdbLanguage(s.tmdb_language || 'zh-CN');
       setTmdbProxy(s.tmdb_proxy_url || '');
       setPansouProxy(s.pansou_proxy || '');
-      setTtlMin(s.preview_ttl_minutes || '30');
       setLogRetentionDays(s.log_retention_days || '14');
       setAllowRegister(s.allow_register);
       setTmpQuarkPath(s.tmp_quark_path || '/_MoonCast_Tmp');
@@ -151,7 +164,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       setGuestDailyLimit(s.guest_daily_limit || '8');
       setGuestMaxConcurrent(s.guest_max_concurrent || '1');
       setGuestMaxResolution(s.guest_max_resolution || '4k');
-      setPreviewCacheHours(s.preview_cache_hours || '12');
+      const rawHoursTrimmed =
+        s.preview_cache_hours == null ? '' : String(s.preview_cache_hours).trim();
+      const rawHours = rawHoursTrimmed !== '' ? rawHoursTrimmed : '72';
+      const isPresetHours = (PREVIEW_CACHE_HOUR_PRESETS as readonly string[]).includes(rawHours);
+      setPreviewCacheHours(rawHours);
+      setPreviewCacheCustomMode(!isPresetHours);
       setPreviewCacheMaxGB(s.preview_cache_max_gb || '500');
       setUsers(uList || []);
       if (s.has_quark_cookie) {
@@ -411,6 +429,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
 
   const handleSaveSys = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedHours = Number(previewCacheHours);
+    const normalizedPreviewHours =
+      previewCacheHours.trim() !== '' && Number.isFinite(parsedHours)
+        ? String(Math.max(0, Math.min(720, Math.round(parsedHours))))
+        : '72';
     setSavingSys(true);
     try {
       await api.updateSettings({
@@ -420,7 +443,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         tmdb_language: tmdbLanguage,
         tmdb_proxy_url: tmdbProxy,
         pansou_proxy: pansouProxy,
-        preview_ttl_minutes: ttlMin,
         log_retention_days: logRetentionDays,
         allow_register: allowRegister,
         tmp_quark_path: tmpQuarkPath,
@@ -429,7 +451,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         guest_daily_limit: guestDailyLimit,
         guest_max_concurrent: guestMaxConcurrent,
         guest_max_resolution: guestMaxResolution,
-        preview_cache_hours: previewCacheHours,
+        preview_cache_hours: normalizedPreviewHours,
         preview_cache_max_gb: previewCacheMaxGB,
       });
       onNotify('系统配置已保存');
@@ -445,6 +467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
     try {
       const res = await api.cleanupTmp();
       onNotify(`已彻底清理 ${res.cleaned} 项临时预览文件（含回收站）`);
+      void loadCacheStats(false);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '清理失败', 'error');
     }
@@ -933,16 +956,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                   />
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时缓存保留时长（小时）</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={720}
-                    value={previewCacheHours}
-                    onChange={(e) => setPreviewCacheHours(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时缓存保留时长</label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={previewCacheCustomMode ? 'custom' : previewCacheHours}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === 'custom') {
+                          setPreviewCacheCustomMode(true);
+                        } else {
+                          setPreviewCacheCustomMode(false);
+                          setPreviewCacheHours(v);
+                        }
+                      }}
+                      className="w-full sm:w-auto sm:flex-1 min-w-0 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                    >
+                      <option value="0">即播即焚 (0 小时，关闭即删)</option>
+                      <option value="12">12 小时</option>
+                      <option value="24">1 天 (24 小时)</option>
+                      <option value="72">3 天 (72 小时 · 推荐)</option>
+                      <option value="168">7 天 (168 小时)</option>
+                      <option value="custom">自定义</option>
+                    </select>
+                    {previewCacheCustomMode && (
+                      <div className="flex items-center gap-1.5 sm:w-36 shrink-0">
+                        <input
+                          type="number"
+                          min={0}
+                          max={720}
+                          value={previewCacheHours}
+                          onChange={(e) => setPreviewCacheHours(e.target.value)}
+                          placeholder="0~720"
+                          className="w-full min-w-0 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none tabular-nums"
+                        />
+                        <span className="text-[12px] text-[var(--text-secondary)] shrink-0">小时</span>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-tertiary)] mt-1.5 leading-relaxed">
+                    所有非收藏临时缓存（含观看历史）最长保留此时长；设为 0 则关闭预览后立即删除云盘文件，后续点击历史仍可自动重转存。
+                  </p>
                 </div>
                 <div>
                   <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时目录容量上限（GB）</label>
@@ -952,15 +1006,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                     max={5000}
                     value={previewCacheMaxGB}
                     onChange={(e) => setPreviewCacheMaxGB(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none tabular-nums"
                   />
                 </div>
-                <div className="sm:col-span-2 flex items-end justify-end">
-                  <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
+                <div className="flex items-end justify-end">
+                  <MacButton type="submit" variant="primary" size="sm" disabled={savingSys} className="w-full sm:w-auto">
                     {savingSys ? '保存中...' : '保存路径与缓存设置'}
                   </MacButton>
                 </div>
               </form>
+
+              {cacheStats?.preview_pool && (() => {
+                const pool = cacheStats.preview_pool;
+                const pct =
+                  pool.max_bytes > 0
+                    ? Math.min(100, Math.max(0, (pool.total_bytes / pool.max_bytes) * 100))
+                    : 0;
+                return (
+                  <div className="subtle-chip rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <span className="font-semibold text-[var(--text-primary)]">夸克临时缓存池实时占用</span>
+                      <span className="font-medium tabular-nums text-[var(--text-secondary)]">
+                        {formatPoolGB(pool.total_bytes)} / {pool.max_bytes > 0 ? formatPoolGB(pool.max_bytes) : '不限'}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-[#2563EB] rounded-full transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
+                        {`活跃播放中 ${pool.active_count}`}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-medium whitespace-nowrap">
+                        {`历史关联缓存 ${pool.history_cached_count} (${formatCacheBytes(pool.history_cached_bytes)})`}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap">
+                        {`普通临时缓存 ${pool.normal_cached_count} (${formatCacheBytes(pool.normal_cached_bytes)})`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
 
             {/* 5. 游客防风控与注册权限 */}

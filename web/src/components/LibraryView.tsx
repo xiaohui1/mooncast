@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
@@ -8,6 +8,7 @@ import {
   FolderCheck,
   Link2,
   Loader2,
+  Scissors,
   MoreHorizontal,
   Play,
   Search,
@@ -73,10 +74,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [searchingMatch, setSearchingMatch] = useState(false);
   const [selectedHit, setSelectedHit] = useState<TMDBSearchHit | null>(null);
   const [applyingMatch, setApplyingMatch] = useState(false);
+  const [selectedSeason, setSelectedSeason] = useState<'all' | number>('all');
+  const [splitModal, setSplitModal] = useState<{
+    item: MediaItem;
+    seasonNum: number;
+    title: string;
+  } | null>(null);
+  const [splittingSeason, setSplittingSeason] = useState(false);
+  const [mergedNotice, setMergedNotice] = useState<string | null>(null);
 
   useBackHandler(Boolean(detail), () => setDetail(null));
   useBackHandler(Boolean(matchModalItem), () => setMatchModalItem(null));
   useBackHandler(Boolean(replaceSourceItem), () => setReplaceSourceItem(null));
+  useBackHandler(Boolean(splitModal), () => {
+    if (!splittingSeason) setSplitModal(null);
+  });
 
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -98,7 +110,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useEffect(() => {
     setOverviewExpanded(false);
     setOverviewCanExpand(false);
+    setSelectedSeason('all');
+    if (!detail) {
+      setMergedNotice(null);
+    }
   }, [detail?.id]);
+
+  const seasons = useMemo(() => {
+    const eps = detail?.episodes || [];
+    const set = new Set<number>();
+    for (const ep of eps) {
+      set.add(ep.season_num > 0 ? ep.season_num : 1);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [detail?.episodes]);
+
+  useEffect(() => {
+    if (selectedSeason !== 'all' && !seasons.includes(selectedSeason)) {
+      setSelectedSeason('all');
+    }
+  }, [seasons, selectedSeason]);
+
+  const displayedEpisodes = useMemo(() => {
+    const eps = detail?.episodes || [];
+    if (selectedSeason === 'all' || seasons.length <= 1) return eps;
+    return eps.filter((ep) => (ep.season_num > 0 ? ep.season_num : 1) === selectedSeason);
+  }, [detail?.episodes, selectedSeason, seasons.length]);
 
   useEffect(() => {
     const el = overviewRef.current;
@@ -118,13 +155,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     };
   }, [detail?.id, detail?.overview, overviewExpanded]);
 
-  const openDetail = async (id: number) => {
+  const openDetail = async (id: number, notice?: string | null) => {
     try {
       const [full, subs, hist] = await Promise.all([
         api.getLibraryItem(id),
         api.getLibrarySubtitles(id).catch(() => [] as CloudSubtitle[]),
         api.getHistory(`lib:${id}`).catch(() => null),
       ]);
+      setMergedNotice(notice ?? null);
       setDetail(full);
       setDetailSubs(subs || []);
       setDetailHistory(hist);
@@ -318,16 +356,56 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ? selectedHit.media_type
           : matchModalItem.media_type) as 'movie' | 'tv',
       });
-      onNotify(`已匹配《${updated.title}》海报与元数据`);
-      if (detail && detail.id === updated.id) {
-        setDetail(updated);
+      if (updated.merged) {
+        const msg = `已自动合并至现有剧集《${updated.title}》`;
+        onNotify(msg);
+        setMatchModalItem(null);
+        if (detail) {
+          await openDetail(updated.id, msg);
+        }
+      } else {
+        onNotify(`已匹配《${updated.title}》海报与元数据`);
+        if (detail && detail.id === updated.id) {
+          setDetail(updated);
+          setMergedNotice(null);
+        }
+        setMatchModalItem(null);
       }
-      setMatchModalItem(null);
       load();
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '应用匹配失败', 'error');
     } finally {
       setApplyingMatch(false);
+    }
+  };
+
+  const handleSplitSeason = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!splitModal || splittingSeason) return;
+    const trimmedTitle = splitModal.title.trim();
+    if (!trimmedTitle) {
+      onNotify('请输入拆分后的独立剧集名称', 'error');
+      return;
+    }
+    setSplittingSeason(true);
+    try {
+      const created = await api.splitLibrarySeason(splitModal.item.id, {
+        season_num: splitModal.seasonNum,
+        title: trimmedTitle,
+      });
+      setSplitModal(null);
+      setSelectedSeason('all');
+      onNotify(`已拆分出独立剧集《${created.title}》`);
+      load(true);
+      if (created?.id) {
+        await openDetail(created.id);
+      } else {
+        await openDetail(splitModal.item.id);
+      }
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '拆分剧集失败', 'error');
+    } finally {
+      setSplittingSeason(false);
     }
   };
 
@@ -503,10 +581,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               exit={{ opacity: 0, scale: 0.96, y: 14 }}
               transition={{ type: 'spring', stiffness: 360, damping: 32 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-3xl max-h-[88dvh] rounded-3xl glass-sheet overflow-hidden flex flex-col"
+              className="w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] rounded-3xl glass-sheet overflow-hidden flex flex-col"
             >
               {/* 1. Fixed Banner Header */}
-              <div className="relative h-44 sm:h-56 bg-slate-900 shrink-0">
+              <div className="relative h-40 sm:h-52 [@media(max-height:500px)]:h-28 bg-slate-900 shrink-0">
                 {(detail.backdrop_path || detail.poster_path) &&
                   !brokenImages[detail.backdrop_path || detail.poster_path] && (
                     <img
@@ -551,6 +629,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
               {/* 2. Single Adaptive Scroll Area (No nested double scrollbar!) */}
               <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-4">
+                {mergedNotice && (
+                  <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/25 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] text-emerald-700 dark:text-emerald-300">
+                    <span className="font-medium">{mergedNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setMergedNotice(null)}
+                      className="p-1 rounded-full hover:bg-emerald-500/15 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {detail.overview && (
                   <div>
                     <p
@@ -602,17 +693,73 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
-                    云端片源 ({detail.episodes?.length || 0})
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
+                      云端片源 (
+                      {selectedSeason === 'all' || seasons.length <= 1
+                        ? detail.episodes?.length || 0
+                        : `${displayedEpisodes.length} / ${detail.episodes?.length || 0}`}
+                      )
+                    </div>
+                    {seasons.length >= 2 && selectedSeason !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSplitModal({
+                            item: detail,
+                            seasonNum: selectedSeason,
+                            title: `${detail.title} 第${selectedSeason}季`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[#2563EB] dark:text-[#60A5FA] border border-[#2563EB]/25 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Scissors className="w-3 h-3 shrink-0" />
+                        {`拆分第${selectedSeason}季为独立剧集`}
+                      </button>
+                    )}
                   </div>
+
+                  {seasons.length > 1 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSeason('all')}
+                        className={`px-3 py-1 rounded-full text-[11.5px] font-medium shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                          selectedSeason === 'all'
+                            ? 'bg-[#2563EB] text-white shadow-sm'
+                            : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {`全部 (${seasons.length}季)`}
+                      </button>
+                      {seasons.map((sn) => {
+                        const active = selectedSeason === sn;
+                        return (
+                          <button
+                            key={sn}
+                            type="button"
+                            onClick={() => setSelectedSeason(sn)}
+                            className={`px-3 py-1 rounded-full text-[11.5px] font-medium shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#2563EB] text-white shadow-sm'
+                                : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {`第${sn}季`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div
                     ref={detailEpScrollRef}
                     className={`space-y-1.5 relative ${
-                      (detail.episodes?.length || 0) > 6 ? 'max-h-[360px] overflow-y-auto pr-1' : ''
+                      displayedEpisodes.length > 6 ? 'max-h-[360px] overflow-y-auto pr-1' : ''
                     }`}
                   >
-                    {(detail.episodes || []).map((ep) => {
+                    {displayedEpisodes.map((ep) => {
                       const isLastWatched = Boolean(
                         detailHistory &&
                           ((detailHistory.quark_fid && ep.quark_fid === detailHistory.quark_fid) ||
@@ -748,9 +895,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               exit={{ scale: 0.96, opacity: 0, y: 8 }}
               transition={{ type: 'spring', stiffness: 420, damping: 32 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl rounded-3xl glass-sheet border border-[var(--border-hairline)] p-5 sm:p-6 space-y-4 shadow-2xl"
+              className="w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-3xl glass-sheet border border-[var(--border-hairline)] p-4 sm:p-6 gap-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3 shrink-0">
                 <h3 className="text-[16px] font-bold">重新匹配元数据</h3>
                 <button
                   type="button"
@@ -761,12 +908,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
               </div>
 
-              <div className="rounded-2xl subtle-chip px-3.5 py-2.5 text-[12px]">
+              <div className="rounded-2xl subtle-chip px-3.5 py-2.5 text-[12px] shrink-0">
                 <div className="text-[var(--text-tertiary)] text-[11px]">当前作品</div>
                 <div className="font-semibold truncate mt-0.5">{matchModalItem.title}</div>
               </div>
 
-              <form onSubmit={runMatchSearch} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <form onSubmit={runMatchSearch} className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
                 <select
                   value={matchType}
                   onChange={(e) => setMatchType(e.target.value as 'all' | 'movie' | 'tv')}
@@ -788,7 +935,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </MacButton>
               </form>
 
-              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              <div className="flex-1 min-h-0 max-h-72 overflow-y-auto space-y-2 pr-1">
                 {searchingMatch ? (
                   <div className="py-10 text-center text-[12px] text-[var(--text-tertiary)] flex items-center justify-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
@@ -851,7 +998,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-hairline)] shrink-0">
                 <MacButton size="sm" onClick={() => setMatchModalItem(null)}>
                   取消
                 </MacButton>
@@ -869,6 +1016,87 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+      <AnimatePresence>
+        {splitModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => {
+              if (!splittingSeason) setSplitModal(null);
+            }}
+          >
+            <motion.form
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 8 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSplitSeason}
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl glass-sheet border border-[var(--border-hairline)] p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
+                    <Scissors className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-[15px] font-bold truncate">
+                    {`拆分第${splitModal.seasonNum}季为独立剧集`}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={splittingSeason}
+                  onClick={() => setSplitModal(null)}
+                  className="w-7 h-7 rounded-full subtle-chip flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-45"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                将第 {splitModal.seasonNum} 季的全部片源拆分为独立剧集条目，方便单独刮削封面或管理追更。
+              </p>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] text-[var(--text-tertiary)] block">独立剧集名称</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={splitModal.title}
+                  onChange={(e) =>
+                    setSplitModal((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                  }
+                  placeholder="输入新剧集名称..."
+                  className="w-full min-w-0 subtle-chip rounded-xl px-3.5 py-2.5 text-[13px] outline-none border border-[var(--border-hairline)] focus:border-[#2563EB]/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <MacButton
+                  type="button"
+                  size="sm"
+                  disabled={splittingSeason}
+                  onClick={() => setSplitModal(null)}
+                >
+                  取消
+                </MacButton>
+                <MacButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={splittingSeason || !splitModal.title.trim()}
+                >
+                  {splittingSeason && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {splittingSeason ? '拆分中...' : '确认拆分'}
+                </MacButton>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <ReplaceSourceModal
         open={Boolean(replaceSourceItem)}
         targetType="library"
