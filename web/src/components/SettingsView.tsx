@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, Search, ChevronDown, Copy, Check, Database } from 'lucide-react';
+import { Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, Search, ChevronDown, ChevronRight, Copy, Check, Database } from 'lucide-react';
 import { api, formatBytes } from '../api';
-import type { AdminCacheStats, AdminUser, CacheClearScope, LogDaySummary, LogLevel, LogLevelCounts, LogRecord, QuarkProfile, SettingsResponse } from '../types';
+import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, LogDaySummary, LogLevel, LogLevelCounts, LogRecord, QuarkProfile, SettingsResponse } from '../types';
 import { copyToClipboard } from '../utils/clipboard';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
 import { AdminResetPasswordModal } from './PasswordModals';
@@ -111,6 +111,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [loadingCacheStats, setLoadingCacheStats] = useState(false);
   const [clearingScope, setClearingScope] = useState<CacheClearScope | null>(null);
   const [confirmClearScope, setConfirmClearScope] = useState<CacheClearScope | null>(null);
+
+  const [detailScope, setDetailScope] = useState<AdminStorageScope | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [previewDetails, setPreviewDetails] = useState<AdminPreviewSessionDetail[]>([]);
+  const [libraryDetails, setLibraryDetails] = useState<AdminLibraryStorageItem[]>([]);
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'movie' | 'tv'>('all');
+  const [destroyingSid, setDestroyingSid] = useState<string | null>(null);
+
+  const openStorageDetail = async (scope: AdminStorageScope) => {
+    setDetailScope(scope);
+    if (scope === 'library') {
+      setLibraryFilter('all');
+    }
+    setDetailLoading(true);
+    try {
+      const res = await api.getAdminStorageDetails(scope);
+      if (scope === 'library') {
+        setLibraryDetails((res.items || []) as AdminLibraryStorageItem[]);
+      } else {
+        setPreviewDetails((res.items || []) as AdminPreviewSessionDetail[]);
+      }
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '获取明细失败', 'error');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleForceDestroySession = async (sessionId: string) => {
+    setDestroyingSid(sessionId);
+    try {
+      await api.forceDestroyPreview(sessionId);
+      setPreviewDetails((prev) => prev.filter((item) => item.id !== sessionId));
+      onNotify('已强制清理该缓存会话');
+      void loadCacheStats(false);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '强制清理失败', 'error');
+    } finally {
+      setDestroyingSid(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!detailScope) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetailScope(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailScope]);
 
   const loadCacheStats = async (notifyOnError = false) => {
     setLoadingCacheStats(true);
@@ -1037,15 +1087,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
-                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
-                        {`活跃播放中 ${pool.active_count}`}
+                      <button
+                        type="button"
+                        onClick={() => openStorageDetail('active')}
+                        title="点击查看活跃播放明细"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
+                      >
+                        <span>{`活跃播放中 ${pool.active_count}`}</span>
+                        <ChevronRight className="w-3 h-3 opacity-70" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStorageDetail('history_cached')}
+                        title="点击查看历史关联缓存明细"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
+                      >
+                        <span>{`历史关联缓存 ${pool.history_cached_count} (${formatCacheBytes(pool.history_cached_bytes)})`}</span>
+                        <ChevronRight className="w-3 h-3 opacity-70" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStorageDetail('normal_cached')}
+                        title="点击查看普通临时缓存明细"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
+                      >
+                        <span>{`普通临时缓存 ${pool.normal_cached_count} (${formatCacheBytes(pool.normal_cached_bytes)})`}</span>
+                        <ChevronRight className="w-3 h-3 opacity-70" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {cacheStats?.library_pool && (() => {
+                const lib = cacheStats.library_pool;
+                const totalBytes = profile?.total_bytes ?? 0;
+                const usedBytes = profile?.used_bytes ?? 0;
+                const pct = totalBytes > 0 ? Math.min(100, Math.max(0, (lib.total_bytes / totalBytes) * 100)) : 0;
+                const formatPct = (num: number, den: number) => {
+                  if (den <= 0 || num <= 0) return '0.0';
+                  const ratio = (num / den) * 100;
+                  return ratio < 0.1 ? '<0.1' : ratio.toFixed(1);
+                };
+                const pctLabel = formatPct(lib.total_bytes, totalBytes);
+                const usedPctLabel = formatPct(lib.total_bytes, usedBytes);
+                return (
+                  <div className="subtle-chip rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <span className="font-semibold text-[var(--text-primary)]">夸克收藏库占总网盘容量</span>
+                      <span className="font-medium tabular-nums text-[var(--text-secondary)]">
+                        {totalBytes > 0
+                          ? `${formatPoolGB(lib.total_bytes)} / ${formatPoolGB(totalBytes)}（${pctLabel}%）`
+                          : `${formatPoolGB(lib.total_bytes)}（待绑定夸克获取总容量）`}
                       </span>
-                      <span className="px-2.5 py-1 rounded-full bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-medium whitespace-nowrap">
-                        {`历史关联缓存 ${pool.history_cached_count} (${formatCacheBytes(pool.history_cached_bytes)})`}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap">
-                        {`普通临时缓存 ${pool.normal_cached_count} (${formatCacheBytes(pool.normal_cached_bytes)})`}
-                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-500 rounded-full transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => openStorageDetail('library')}
+                        title="点击查看收藏库影视详情"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
+                      >
+                        <span>{`影视 ${lib.item_count} 部（电影 ${lib.movie_count} · 剧集 ${lib.tv_count}）`}</span>
+                        <ChevronRight className="w-3 h-3 opacity-70" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStorageDetail('library')}
+                        title="点击查看云端文件与收藏明细"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
+                      >
+                        <span>{`云端去重文件 ${lib.unique_files} 个`}</span>
+                        <ChevronRight className="w-3 h-3 opacity-70" />
+                      </button>
+                      {usedBytes > 0 && (
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
+                          {`占夸克已用 ${usedPctLabel}%`}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -1875,6 +2000,265 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         onClose={() => setResetPwdUser(null)}
         onNotify={onNotify}
       />
+
+      <AnimatePresence>
+        {detailScope && (() => {
+          const isLibrary = detailScope === 'library';
+          const dirCounts = new Map<string, number>();
+          if (isLibrary) {
+            for (const it of libraryDetails) {
+              const fid = (it.quark_dir_fid || '').trim();
+              if (fid) dirCounts.set(fid, (dirCounts.get(fid) || 0) + 1);
+            }
+          }
+          const filteredLib = libraryDetails.filter((it) =>
+            libraryFilter === 'all' ? true : it.media_type === libraryFilter
+          );
+          const totalDisplayBytes = isLibrary
+            ? filteredLib.reduce((sum, it) => sum + (it.total_bytes || 0), 0)
+            : previewDetails.reduce((sum, it) => sum + (it.total_bytes || 0), 0);
+          const itemCount = isLibrary ? filteredLib.length : previewDetails.length;
+          const totalQuarkBytes = profile?.total_bytes ?? 0;
+
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={() => setDetailScope(null)}
+            >
+              <motion.div
+                initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 24, scale: 0.98 }}
+                transition={{ duration: 0.18 }}
+                onClick={(e) => e.stopPropagation()}
+                className="bento-card w-full sm:max-w-xl max-h-[85dvh] [@media(max-height:500px)]:max-h-[92dvh] rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden shadow-2xl"
+              >
+                {/* 固定头部 */}
+                <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3 border-b border-black/5 dark:border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                        {isLibrary ? '夸克收藏库影视明细' : '夸克临时缓存池明细'}
+                      </h3>
+                      <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5 tabular-nums">
+                        {`共 ${itemCount} 条记录 · 合计 ${formatPoolGB(totalDisplayBytes)}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailScope(null)}
+                      className="w-8 h-8 rounded-full subtle-chip flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                      aria-label="关闭弹窗"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* 快捷切换栏（移动端横向滑动不折行） */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none]">
+                    {isLibrary ? (
+                      <>
+                        {(
+                          [
+                            ['all', `全部 (${libraryDetails.length})`],
+                            ['movie', `电影 (${libraryDetails.filter((i) => i.media_type === 'movie').length})`],
+                            ['tv', `剧集 (${libraryDetails.filter((i) => i.media_type === 'tv').length})`],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setLibraryFilter(key)}
+                            className={`px-3 py-1 rounded-full text-[11px] font-medium transition shrink-0 cursor-pointer ${
+                              libraryFilter === key
+                                ? 'bg-[#2563EB] text-white'
+                                : 'subtle-chip text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        {(
+                          [
+                            ['active', '活跃播放中'],
+                            ['history_cached', '历史关联缓存'],
+                            ['normal_cached', '普通临时缓存'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => openStorageDetail(key)}
+                            className={`px-3 py-1 rounded-full text-[11px] font-medium transition shrink-0 cursor-pointer ${
+                              detailScope === key
+                                ? 'bg-[#2563EB] text-white'
+                                : 'subtle-chip text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* 可滚动内容区 */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-2.5">
+                  {detailLoading ? (
+                    <div className="py-12 flex flex-col items-center justify-center gap-2 text-[var(--text-tertiary)] text-[12px]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                      <span>正在读取云端存储明细...</span>
+                    </div>
+                  ) : itemCount === 0 ? (
+                    <div className="py-12 text-center text-[12px] text-[var(--text-tertiary)]">
+                      当前分类暂无记录
+                    </div>
+                  ) : isLibrary ? (
+                    filteredLib.map((it) => {
+                      const shared = Boolean(it.quark_dir_fid && (dirCounts.get(it.quark_dir_fid) || 0) > 1);
+                      const pctStr =
+                        totalQuarkBytes > 0 && it.total_bytes > 0
+                          ? (() => {
+                              const r = (it.total_bytes / totalQuarkBytes) * 100;
+                              return r < 0.1 ? '<0.1%' : `${r.toFixed(1)}%`;
+                            })()
+                          : '';
+                      return (
+                        <div
+                          key={it.id}
+                          className="subtle-chip rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-start sm:items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
+                                  it.media_type === 'tv'
+                                    ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300'
+                                    : 'bg-sky-500/12 text-sky-600 dark:text-sky-300'
+                                }`}
+                              >
+                                {it.media_type === 'tv' ? '剧集' : '电影'}
+                              </span>
+                              <span className="text-[13px] font-medium text-[var(--text-primary)] break-words line-clamp-2">
+                                {it.title}
+                              </span>
+                              {it.year && (
+                                <span className="text-[11px] text-[var(--text-tertiary)] shrink-0">
+                                  {`(${it.year})`}
+                                </span>
+                              )}
+                              {shared && (
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  同源共享
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                              <span>{`用户：${it.username}`}</span>
+                              <span>{`分集：${it.episode_count} 集`}</span>
+                              {it.updated_at > 0 && <span>{`更新：${formatCacheUpdatedAt(it.updated_at)}`}</span>}
+                            </div>
+                          </div>
+                          <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 tabular-nums border-t sm:border-t-0 border-black/5 dark:border-white/5 pt-2 sm:pt-0">
+                            <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                              {formatCacheBytes(it.total_bytes)}
+                            </span>
+                            {pctStr && (
+                              <span className="text-[11px] text-[var(--text-tertiary)]">{`占总盘 ${pctStr}`}</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    previewDetails.map((sess) => {
+                      const isDestroying = destroyingSid === sess.id;
+                      return (
+                        <div
+                          key={sess.id}
+                          className="subtle-chip rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 space-y-1 flex-1">
+                            <div className="flex items-start sm:items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
+                                  sess.category === 'active'
+                                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                    : sess.category === 'history_cached'
+                                      ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
+                                      : 'bg-black/8 dark:bg-white/10 text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {sess.category === 'active'
+                                  ? '播放中'
+                                  : sess.category === 'history_cached'
+                                    ? '历史缓存'
+                                    : '普通缓存'}
+                              </span>
+                              <span className="text-[13px] font-medium text-[var(--text-primary)] break-words line-clamp-2">
+                                {sess.file_name || '未命名影片'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                              <span>{`用户：${sess.username}`}</span>
+                              <span>{`体积：${formatCacheBytes(sess.total_bytes)}`}</span>
+                              <span>{`文件数：${sess.file_count}`}</span>
+                              {sess.last_heartbeat_at > 0 && (
+                                <span>{`活跃：${formatCacheUpdatedAt(sess.last_heartbeat_at)}`}</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-end shrink-0 border-t sm:border-t-0 border-black/5 dark:border-white/5 pt-2 sm:pt-0">
+                            <MacButton
+                              type="button"
+                              size="sm"
+                              variant="danger"
+                              disabled={isDestroying}
+                              onClick={() => handleForceDestroySession(sess.id)}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              {isDestroying ? '清理中...' : '强制清理'}
+                            </MacButton>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* 固定底部 */}
+                <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-black/5 dark:border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-tertiary)] truncate">
+                    {isLibrary ? '注：同源共享文件在云端只占一份空间' : '强制清理会立刻删除该临时网盘目录'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <MacButton
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={detailLoading}
+                      onClick={() => openStorageDetail(detailScope)}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${detailLoading ? 'animate-spin' : ''}`} />
+                      刷新
+                    </MacButton>
+                    <MacButton type="button" size="sm" variant="primary" onClick={() => setDetailScope(null)}>
+                      关闭
+                    </MacButton>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
     </div>
   );
 };

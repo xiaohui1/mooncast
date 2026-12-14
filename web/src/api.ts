@@ -1,5 +1,8 @@
 import type {
   AdminCacheStats,
+  AdminLibraryStorageItem,
+  AdminPreviewSessionDetail,
+  AdminStorageScope,
   AdminUser,
   AdoptedSubtitle,
   CacheClearScope,
@@ -161,8 +164,8 @@ export const api = {
   heartbeatPreview: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/preview/${encodeURIComponent(id)}/heartbeat`, { method: 'POST' }),
 
-  destroyPreview: (id: string, keepalive = false) =>
-    fetch(`/api/v1/preview/${encodeURIComponent(id)}`, {
+  destroyPreview: (id: string, keepalive = false, force = false) =>
+    fetch(`/api/v1/preview/${encodeURIComponent(id)}${force ? '?force=1' : ''}`, {
       method: 'DELETE',
       credentials: 'include',
       keepalive,
@@ -532,6 +535,14 @@ export const api = {
     request<{ removed: number; retention_days: number }>('/api/v1/admin/logs/cleanup', { method: 'POST' }),
 
   getAdminCacheStats: () => request<AdminCacheStats>('/api/v1/admin/cache-stats'),
+  getAdminStorageDetails: <T = AdminPreviewSessionDetail | AdminLibraryStorageItem>(scope: AdminStorageScope) =>
+    request<{ scope: AdminStorageScope; items: T[] }>(
+      `/api/v1/admin/storage-details?scope=${encodeURIComponent(scope)}`
+    ),
+  forceDestroyPreview: (id: string) =>
+    request<{ destroyed: boolean }>(`/api/v1/preview/${encodeURIComponent(id)}?force=1`, {
+      method: 'DELETE',
+    }),
   clearAdminCache: (scope: CacheClearScope) =>
     request<{ scope: string; stats: AdminCacheStats }>('/api/v1/admin/cache-clear', {
       method: 'POST',

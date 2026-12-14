@@ -29,6 +29,37 @@ export interface AdminUser {
 
 export type CacheClearScope = 'search' | 'douban' | 'posters' | 'subtitles';
 
+export type AdminStorageScope = 'active' | 'history_cached' | 'normal_cached' | 'library';
+
+export interface AdminPreviewSessionDetail {
+  id: string;
+  user_id: number;
+  username: string;
+  file_name: string;
+  media_type: string;
+  status: string;
+  category: 'active' | 'history_cached' | 'normal_cached';
+  total_bytes: number;
+  file_count: number;
+  last_heartbeat_at: number;
+  last_watch_at: number;
+  created_at: number;
+  quark_tmp_dir_fid: string;
+}
+
+export interface AdminLibraryStorageItem {
+  id: number;
+  user_id: number;
+  username: string;
+  title: string;
+  media_type: 'movie' | 'tv' | string;
+  year: string;
+  episode_count: number;
+  total_bytes: number;
+  quark_dir_fid: string;
+  updated_at: number;
+}
+
 export interface PreviewPoolStats {
   total_bytes: number;
   max_bytes: number;
@@ -38,6 +69,14 @@ export interface PreviewPoolStats {
   normal_cached_bytes: number;
   history_cached_count: number;
   history_cached_bytes: number;
+}
+
+export interface LibraryPoolStats {
+  total_bytes: number;
+  item_count: number;
+  movie_count: number;
+  tv_count: number;
+  unique_files: number;
 }
 
 export interface AdminCacheStats {
@@ -65,6 +104,7 @@ export interface AdminCacheStats {
     record_count: number;
   };
   preview_pool?: PreviewPoolStats;
+  library_pool?: LibraryPoolStats;
 }
 
 export type CacheStats = AdminCacheStats;

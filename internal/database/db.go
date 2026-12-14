@@ -1386,6 +1386,85 @@ func (d *DB) SplitSeasonToNewMediaItem(ctx context.Context, srcItemID int64, sea
 	return d.GetMediaItem(ctx, newID)
 }
 
+type LibraryPoolStats struct {
+	TotalBytes  int64 `json:"total_bytes"`
+	ItemCount   int   `json:"item_count"`
+	MovieCount  int   `json:"movie_count"`
+	TVCount     int   `json:"tv_count"`
+	UniqueFiles int   `json:"unique_files"`
+}
+
+func (d *DB) GetLibraryPoolStats(ctx context.Context) (LibraryPoolStats, error) {
+	var stats LibraryPoolStats
+	if err := d.sql.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(file_size), 0), COUNT(*) FROM (
+			SELECT quark_fid, MAX(file_size) AS file_size
+			FROM media_episodes
+			WHERE TRIM(COALESCE(quark_fid, '')) != ''
+			GROUP BY quark_fid
+		)`,
+	).Scan(&stats.TotalBytes, &stats.UniqueFiles); err != nil {
+		return stats, err
+	}
+	if err := d.sql.QueryRowContext(ctx,
+		`SELECT COUNT(*),
+			COALESCE(SUM(CASE WHEN media_type='movie' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN media_type='tv' THEN 1 ELSE 0 END), 0)
+		FROM media_items`,
+	).Scan(&stats.ItemCount, &stats.MovieCount, &stats.TVCount); err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
+
+type AdminLibraryStorageItem struct {
+	ID           int64  `json:"id"`
+	UserID       int64  `json:"user_id"`
+	Username     string `json:"username"`
+	Title        string `json:"title"`
+	MediaType    string `json:"media_type"`
+	Year         string `json:"year"`
+	EpisodeCount int    `json:"episode_count"`
+	TotalBytes   int64  `json:"total_bytes"`
+	QuarkDirFID  string `json:"quark_dir_fid"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+func (d *DB) ListAllMediaStorageDetails(ctx context.Context) ([]AdminLibraryStorageItem, error) {
+	rows, err := d.sql.QueryContext(ctx,
+		`SELECT m.id, m.user_id,
+			COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), '用户#' || m.user_id) AS uname,
+			m.title, m.media_type, m.year,
+			COALESCE(ep.ep_cnt, 0) AS ep_cnt,
+			COALESCE(ep.total_bytes, 0) AS total_bytes,
+			m.quark_dir_fid, m.updated_at
+		 FROM media_items m
+		 LEFT JOIN users u ON u.id = m.user_id
+		 LEFT JOIN (
+			SELECT media_item_id, COUNT(*) AS ep_cnt, COALESCE(SUM(file_size), 0) AS total_bytes
+			FROM media_episodes
+			GROUP BY media_item_id
+		 ) ep ON ep.media_item_id = m.id
+		 ORDER BY total_bytes DESC, m.updated_at DESC, m.id DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AdminLibraryStorageItem, 0)
+	for rows.Next() {
+		var it AdminLibraryStorageItem
+		if err := rows.Scan(
+			&it.ID, &it.UserID, &it.Username, &it.Title, &it.MediaType,
+			&it.Year, &it.EpisodeCount, &it.TotalBytes, &it.QuarkDirFID, &it.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // ---- TV Subscriptions (User-Isolated) ----
 
 type TVSubscription struct {

@@ -845,6 +845,110 @@ func (s *Service) GetPreviewCachePoolStats(ctx context.Context) PreviewCachePool
 	return stats
 }
 
+type PreviewSessionDetail struct {
+	ID             string `json:"id"`
+	UserID         int64  `json:"user_id"`
+	Username       string `json:"username"`
+	FileName       string `json:"file_name"`
+	MediaType      string `json:"media_type"`
+	Status         string `json:"status"`
+	Category       string `json:"category"` // "active" | "history_cached" | "normal_cached"
+	TotalBytes     int64  `json:"total_bytes"`
+	FileCount      int    `json:"file_count"`
+	LastHeartbeat  int64  `json:"last_heartbeat_at"`
+	LastWatchAt    int64  `json:"last_watch_at"`
+	CreatedAt      int64  `json:"created_at"`
+	QuarkTmpDirFID string `json:"quark_tmp_dir_fid"`
+}
+
+func (s *Service) ListPreviewSessionDetails(ctx context.Context, category string) ([]PreviewSessionDetail, error) {
+	if s.db == nil {
+		return []PreviewSessionDetail{}, nil
+	}
+	all, err := s.db.ListCachedOrActivePreviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	protected, _ := s.db.ListRecentHistoryProtectedKeys(ctx, 0)
+	users, _ := s.db.ListUsers(ctx)
+	userNames := make(map[int64]string, len(users))
+	for _, u := range users {
+		name := strings.TrimSpace(u.DisplayName)
+		if name == "" {
+			name = strings.TrimSpace(u.Username)
+		}
+		if name != "" {
+			userNames[u.ID] = name
+		}
+	}
+
+	catFilter := strings.TrimSpace(category)
+	if catFilter == "all" {
+		catFilter = ""
+	}
+	out := make([]PreviewSessionDetail, 0)
+	for _, sess := range all {
+		var cat string
+		var lastWatch int64
+		if sess.Status == "active" {
+			cat = "active"
+			lastWatch = sessionHistoryLastWatchAt(sess, protected)
+		} else if sess.Status == "cached" {
+			lastWatch = sessionHistoryLastWatchAt(sess, protected)
+			if lastWatch > 0 {
+				cat = "history_cached"
+			} else {
+				cat = "normal_cached"
+			}
+		} else {
+			continue
+		}
+		if catFilter != "" && cat != catFilter {
+			continue
+		}
+		uname := "游客"
+		if sess.UserID > 0 {
+			if n, ok := userNames[sess.UserID]; ok {
+				uname = n
+			} else {
+				uname = fmt.Sprintf("用户#%d", sess.UserID)
+			}
+		}
+		fc := len(sess.Files)
+		if fc == 0 && sess.PrimaryFID != "" {
+			fc = 1
+		}
+		out = append(out, PreviewSessionDetail{
+			ID:             sess.ID,
+			UserID:         sess.UserID,
+			Username:       uname,
+			FileName:       sess.FileName,
+			MediaType:      sess.MediaType,
+			Status:         sess.Status,
+			Category:       cat,
+			TotalBytes:     sess.TotalBytes,
+			FileCount:      fc,
+			LastHeartbeat:  sess.LastHeartbeat,
+			LastWatchAt:    lastWatch,
+			CreatedAt:      sess.CreatedAt,
+			QuarkTmpDirFID: sess.QuarkTmpDirFID,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if catFilter == "active" {
+			if out[i].LastHeartbeat != out[j].LastHeartbeat {
+				return out[i].LastHeartbeat > out[j].LastHeartbeat
+			}
+			return out[i].TotalBytes > out[j].TotalBytes
+		}
+		if out[i].TotalBytes != out[j].TotalBytes {
+			return out[i].TotalBytes > out[j].TotalBytes
+		}
+		return out[i].LastHeartbeat > out[j].LastHeartbeat
+	})
+	return out, nil
+}
+
 func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 	if s.quark == nil || s.db == nil {
 		return

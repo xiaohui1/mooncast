@@ -335,3 +335,72 @@ func TestRescrapeAutoMergeAndSplitSeasonHandlers(t *testing.T) {
 		t.Fatalf("deleteLibraryItem failed: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAdminStorageDetailsEndpoint(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)
+	now := time.Now().Unix()
+
+	_ = db.CreatePreviewSession(ctx, &database.PreviewSession{
+		ID: "s-active", UserID: 0, VisitorID: "v1", FileName: "活跃大片.mp4",
+		ShareURL: "https://pan.quark.cn/s/act", QuarkTmpDirFID: "tmp_act",
+		PrimaryFID: "fid_act", TotalBytes: 2 << 30, Status: "active", LastHeartbeat: now, CreatedAt: now,
+	})
+	_ = db.CreatePreviewSession(ctx, &database.PreviewSession{
+		ID: "s-hist", UserID: 1, FileName: "历史剧集.mp4",
+		ShareURL: "https://pan.quark.cn/s/hist", QuarkTmpDirFID: "tmp_hist",
+		PrimaryFID: "fid_hist", TotalBytes: 4 << 30, Status: "cached", LastHeartbeat: now - 100, CreatedAt: now - 100,
+	})
+	_ = db.CreatePreviewSession(ctx, &database.PreviewSession{
+		ID: "s-norm", UserID: 2, FileName: "普通缓存.mp4",
+		ShareURL: "https://pan.quark.cn/s/norm", QuarkTmpDirFID: "tmp_norm",
+		PrimaryFID: "fid_norm", TotalBytes: 1 << 30, Status: "cached", LastHeartbeat: now - 200, CreatedAt: now - 200,
+	})
+	_ = db.UpsertWatchHistory(ctx, &database.WatchHistoryItem{
+		UserID: 1, MediaKey: "share:https://pan.quark.cn/s/hist", Title: "历史剧集",
+		QuarkFID: "fid_hist", ShareURL: "https://pan.quark.cn/s/hist", PositionSec: 120, DurationSec: 2400,
+	})
+	m1, _ := db.InsertMediaItem(ctx, &database.MediaItem{
+		UserID: 1, MediaType: "movie", Title: "星际穿越", Year: "2014", QuarkDirFID: "lib_d1",
+	})
+	_, _ = db.InsertMediaEpisode(ctx, &database.MediaEpisode{
+		MediaItemID: m1, SeasonNum: 1, EpisodeNum: 1, Title: "正片", QuarkFID: "lib_f1", FileName: "interstellar.mp4", FileSize: 5 << 30,
+	})
+
+	// Non-admin -> 403
+	rec := doJSONReq(router, http.MethodGet, "/api/v1/admin/storage-details?scope=active", userTok, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin, got %d", rec.Code)
+	}
+
+	// Bad scope -> 400
+	rec = doJSONReq(router, http.MethodGet, "/api/v1/admin/storage-details?scope=unknown", adminTok, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid scope, got %d", rec.Code)
+	}
+
+	for _, tc := range []struct {
+		scope     string
+		wantCount int
+	}{
+		{"active", 1},
+		{"history_cached", 1},
+		{"normal_cached", 1},
+		{"library", 1},
+	} {
+		rec = doJSONReq(router, http.MethodGet, "/api/v1/admin/storage-details?scope="+tc.scope, adminTok, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("scope=%s status=%d body=%s", tc.scope, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Data struct {
+				Scope string `json:"scope"`
+				Items []any  `json:"items"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if resp.Data.Scope != tc.scope || len(resp.Data.Items) != tc.wantCount {
+			t.Fatalf("scope=%s unexpected items: got %+v", tc.scope, resp.Data)
+		}
+	}
+}

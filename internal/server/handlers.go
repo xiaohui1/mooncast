@@ -3331,10 +3331,15 @@ func (h *Handler) buildCacheStatsPayload() map[string]any {
 	if h.lifecycle != nil {
 		previewPool = h.lifecycle.GetPreviewCachePoolStats(context.Background())
 	}
+	var libraryPool database.LibraryPoolStats
+	if h.db != nil {
+		libraryPool, _ = h.db.GetLibraryPoolStats(context.Background())
+	}
 
 	return map[string]any{
 		"search":       searchStat,
 		"preview_pool": previewPool,
+		"library_pool": libraryPool,
 		"douban": map[string]any{
 			"disk_bytes": dbBytes,
 			"disk_files": dbFiles,
@@ -3357,6 +3362,41 @@ func (h *Handler) buildCacheStatsPayload() map[string]any {
 
 func (h *Handler) adminCacheStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.buildCacheStatsPayload())
+}
+
+func (h *Handler) adminStorageDetails(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	switch scope {
+	case "library":
+		items, err := h.db.ListAllMediaStorageDetails(r.Context())
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"scope": "library",
+			"items": items,
+		})
+	case "active", "history_cached", "normal_cached":
+		if h.lifecycle == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"scope": scope,
+				"items": []lifecycle.PreviewSessionDetail{},
+			})
+			return
+		}
+		items, err := h.lifecycle.ListPreviewSessionDetails(r.Context(), scope)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"scope": scope,
+			"items": items,
+		})
+	default:
+		writeJSONError(w, http.StatusBadRequest, "validation", "不支持的明细类型 (scope)")
+	}
 }
 
 func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {

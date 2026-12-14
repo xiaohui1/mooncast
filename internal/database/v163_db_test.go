@@ -317,3 +317,59 @@ func TestPreviewStaleReactivateAndDirRef(t *testing.T) {
 		t.Fatalf("expected s1 reactivated, got %+v", s1After)
 	}
 }
+
+func TestGetLibraryPoolStatsDeduplicated(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer db.Close()
+
+	m1, err := db.InsertMediaItem(ctx, &MediaItem{
+		UserID: 1, MediaType: "movie", Title: "Movie A", QuarkDirFID: "dir_m1",
+	})
+	if err != nil {
+		t.Fatalf("insert m1: %v", err)
+	}
+	_, _ = db.InsertMediaEpisode(ctx, &MediaEpisode{
+		MediaItemID: m1, SeasonNum: 1, EpisodeNum: 1, Title: "正片", QuarkFID: "fid_movie_1", FileName: "m1.mp4", FileSize: 2 << 30,
+	})
+
+	tv1, _ := db.InsertMediaItem(ctx, &MediaItem{
+		UserID: 1, MediaType: "tv", Title: "Show 1", QuarkDirFID: "dir_tv1",
+	})
+	tv2, _ := db.InsertMediaItem(ctx, &MediaItem{
+		UserID: 2, MediaType: "tv", Title: "Show 1", QuarkDirFID: "dir_tv1",
+	})
+	// Shared quark_fid across User 1 and User 2 must only be counted once.
+	_, _ = db.InsertMediaEpisode(ctx, &MediaEpisode{
+		MediaItemID: tv1, SeasonNum: 1, EpisodeNum: 1, Title: "第1集", QuarkFID: "fid_shared_ep1", FileName: "ep1.mp4", FileSize: 3 << 30,
+	})
+	_, _ = db.InsertMediaEpisode(ctx, &MediaEpisode{
+		MediaItemID: tv2, SeasonNum: 1, EpisodeNum: 1, Title: "第1集", QuarkFID: "fid_shared_ep1", FileName: "ep1.mp4", FileSize: 3 << 30,
+	})
+	_, _ = db.InsertMediaEpisode(ctx, &MediaEpisode{
+		MediaItemID: tv2, SeasonNum: 1, EpisodeNum: 2, Title: "第2集", QuarkFID: "fid_ep2", FileName: "ep2.mp4", FileSize: 1 << 30,
+	})
+
+	stats, err := db.GetLibraryPoolStats(ctx)
+	if err != nil {
+		t.Fatalf("GetLibraryPoolStats failed: %v", err)
+	}
+	wantBytes := int64(6 << 30)
+	if stats.TotalBytes != wantBytes || stats.UniqueFiles != 3 || stats.ItemCount != 3 || stats.MovieCount != 1 || stats.TVCount != 2 {
+		t.Fatalf("unexpected library pool stats: got=%+v wantBytes=%d", stats, wantBytes)
+	}
+
+	details, err := db.ListAllMediaStorageDetails(ctx)
+	if err != nil {
+		t.Fatalf("ListAllMediaStorageDetails failed: %v", err)
+	}
+	if len(details) != 3 {
+		t.Fatalf("expected 3 library detail rows, got %d", len(details))
+	}
+	if details[0].TotalBytes != int64(4<<30) || details[0].EpisodeCount != 2 || details[0].QuarkDirFID != "dir_tv1" {
+		t.Fatalf("unexpected top library detail row: %+v", details[0])
+	}
+}

@@ -200,6 +200,7 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Get("/admin/logs", h.adminReadLog)
 			adm.Post("/admin/logs/cleanup", h.adminCleanupLogs)
 			adm.Get("/admin/cache-stats", h.adminCacheStats)
+			adm.Get("/admin/storage-details", h.adminStorageDetails)
 			adm.Post("/admin/cache-clear", h.adminCacheClear)
 		})
 	})
