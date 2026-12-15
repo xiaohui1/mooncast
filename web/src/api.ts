@@ -12,7 +12,7 @@ import type {
   DoubanHomeResponse,
   InspectResult,
   LogDaySummary,
-  LogLevel,
+  LogQueryParams,
   LogQueryResponse,
   MediaItem,
   OnlineSubtitleCandidate,
@@ -521,16 +521,20 @@ export const api = {
     request<{ deleted: boolean }>(`/api/v1/admin/users/${id}`, { method: 'DELETE' }),
 
   adminLogDays: () => request<LogDaySummary[]>('/api/v1/admin/logs/days'),
-  adminReadLog: (
-    date: string,
-    category: 'all' | 'player' | 'server' = 'all',
-    level: LogLevel = 'all',
-    q = '',
-    limit = 200
-  ) =>
-    request<LogQueryResponse>(
-      `/api/v1/admin/logs?date=${encodeURIComponent(date)}&category=${encodeURIComponent(category)}&level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}&limit=${limit}`
-    ),
+  adminReadLog: (params: LogQueryParams = {}) => {
+    const qs = new URLSearchParams();
+    if (params.start_date) qs.set('start_date', params.start_date);
+    if (params.end_date) qs.set('end_date', params.end_date);
+    if (params.date) qs.set('date', params.date);
+    if (params.category) qs.set('category', params.category);
+    if (params.level) qs.set('level', params.level);
+    if (params.module) qs.set('module', params.module);
+    if (params.user) qs.set('user', params.user);
+    if (params.q) qs.set('q', params.q);
+    if (typeof params.offset === 'number') qs.set('offset', String(params.offset));
+    if (typeof params.limit === 'number') qs.set('limit', String(params.limit));
+    return request<LogQueryResponse>(`/api/v1/admin/logs?${qs.toString()}`);
+  },
   adminCleanupLogs: () =>
     request<{ removed: number; retention_days: number }>('/api/v1/admin/logs/cleanup', { method: 'POST' }),
 

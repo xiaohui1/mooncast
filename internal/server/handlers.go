@@ -2985,39 +2985,92 @@ func (h *Handler) adminLogDays(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) adminReadLog(w http.ResponseWriter, r *http.Request) {
 	if h.logMgr == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"records": []any{},
-			"counts":  logger.LogLevelCounts{},
+			"date":         "",
+			"start_date":   "",
+			"end_date":     "",
+			"matched_days": 0,
+			"category":     "all",
+			"level":        "all",
+			"total":        0,
+			"offset":       0,
+			"limit":        100,
+			"has_more":     false,
+			"truncated":    false,
+			"counts":       logger.LogLevelCounts{},
+			"facets":       logger.EmptyLogFacets(),
+			"records":      []logger.LogRecord{},
 		})
 		return
 	}
-	date := strings.TrimSpace(r.URL.Query().Get("date"))
-	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	q := r.URL.Query()
+	startDate := strings.TrimSpace(q.Get("start_date"))
+	endDate := strings.TrimSpace(q.Get("end_date"))
+	date := strings.TrimSpace(q.Get("date"))
+	if startDate == "" && endDate == "" && date != "" {
+		startDate = date
+		endDate = date
+	}
+	cat := strings.ToLower(strings.TrimSpace(q.Get("category")))
 	if cat == "" {
 		cat = "all"
 	}
-	lvl := strings.TrimSpace(r.URL.Query().Get("level"))
+	lvl := strings.ToLower(strings.TrimSpace(q.Get("level")))
 	if lvl == "" {
 		lvl = "all"
 	}
-	kw := strings.TrimSpace(r.URL.Query().Get("q"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	mod := strings.TrimSpace(q.Get("module"))
+	user := strings.TrimSpace(q.Get("user"))
+	kw := strings.TrimSpace(q.Get("q"))
+	offset, _ := strconv.Atoi(strings.TrimSpace(q.Get("offset")))
+	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
 	if limit <= 0 {
-		limit, _ = strconv.Atoi(r.URL.Query().Get("tail"))
+		limit, _ = strconv.Atoi(strings.TrimSpace(q.Get("tail")))
 	}
-	records, counts, err := h.logMgr.ReadStructured(date, cat, lvl, kw, limit)
+	res, err := h.logMgr.ReadStructuredRange(logger.LogQueryOptions{
+		StartDate: startDate,
+		EndDate:   endDate,
+		Category:  cat,
+		Level:     lvl,
+		Module:    mod,
+		User:      user,
+		Keyword:   kw,
+		Offset:    offset,
+		Limit:     limit,
+	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", err.Error())
 		return
 	}
+	records := res.Records
 	if records == nil {
 		records = []logger.LogRecord{}
 	}
+	modules := res.Facets.Modules
+	if modules == nil {
+		modules = logger.EmptyLogFacets().Modules
+	}
+	users := res.Facets.Users
+	if users == nil {
+		users = []logger.LogFacetItem{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"date":     date,
-		"category": cat,
-		"level":    lvl,
-		"counts":   counts,
-		"records":  records,
+		"date":         res.EndDate,
+		"start_date":   res.StartDate,
+		"end_date":     res.EndDate,
+		"matched_days": res.MatchedDays,
+		"category":     cat,
+		"level":        lvl,
+		"total":        res.Total,
+		"offset":       res.Offset,
+		"limit":        res.Limit,
+		"has_more":     res.HasMore,
+		"truncated":    res.Truncated,
+		"counts":       res.Counts,
+		"facets": logger.LogFacets{
+			Modules: modules,
+			Users:   users,
+		},
+		"records": records,
 	})
 }
 

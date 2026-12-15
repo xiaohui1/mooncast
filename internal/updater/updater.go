@@ -93,23 +93,49 @@ func isMoonCastBinaryEntry(name string) bool {
 	return base == "mooncast" || strings.HasPrefix(base, "mooncast-linux-")
 }
 
+func parseSemver(raw string) ([3]int, string) {
+	s := strings.TrimSpace(raw)
+	if len(s) > 0 && (s[0] == 'v' || s[0] == 'V') {
+		s = s[1:]
+	}
+	s = strings.SplitN(s, "+", 2)[0]
+	var pre string
+	if parts := strings.SplitN(s, "-", 2); len(parts) == 2 {
+		s = parts[0]
+		pre = parts[1]
+	}
+	var core [3]int
+	segs := strings.Split(s, ".")
+	for i := 0; i < 3 && i < len(segs); i++ {
+		core[i], _ = strconv.Atoi(segs[i])
+	}
+	return core, pre
+}
+
 func compareSemver(a, b string) int {
-	pa := strings.Split(strings.TrimPrefix(strings.TrimSpace(a), "v"), ".")
-	pb := strings.Split(strings.TrimPrefix(strings.TrimSpace(b), "v"), ".")
+	coreA, preA := parseSemver(a)
+	coreB, preB := parseSemver(b)
 	for i := 0; i < 3; i++ {
-		var va, vb int
-		if i < len(pa) {
-			va, _ = strconv.Atoi(pa[i])
-		}
-		if i < len(pb) {
-			vb, _ = strconv.Atoi(pb[i])
-		}
-		if va < vb {
+		if coreA[i] < coreB[i] {
 			return -1
 		}
-		if va > vb {
+		if coreA[i] > coreB[i] {
 			return 1
 		}
+	}
+	if preA == preB {
+		return 0
+	}
+	if preA == "" {
+		return 1
+	}
+	if preB == "" {
+		return -1
+	}
+	if c := strings.Compare(preA, preB); c < 0 {
+		return -1
+	} else if c > 0 {
+		return 1
 	}
 	return 0
 }

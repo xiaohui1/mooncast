@@ -21,6 +21,12 @@ var (
 	defaultRetention   = 14
 	maxLegacyLogBytes  = int64(50 << 20)
 	keepLegacyTailByte = int64(1 << 20)
+
+	KnownModules = []string{
+		"账号鉴权", "预览会话", "影库收藏", "共享房间",
+		"播放诊断", "播放服务", "搜片验活", "剧集追更",
+		"缓存管理", "夸克凭证", "豆瓣发现", "日志运维", "系统服务",
+	}
 )
 
 type PlayerLogEntry struct {
@@ -67,6 +73,43 @@ type LogLevelCounts struct {
 	Action int `json:"action"`
 	Warn   int `json:"warn"`
 	Error  int `json:"error"`
+}
+
+type LogQueryOptions struct {
+	StartDate string
+	EndDate   string
+	Category  string
+	Level     string
+	Module    string
+	User      string
+	Keyword   string
+	Offset    int
+	Limit     int
+}
+
+type LogFacetItem struct {
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
+	IsSystem bool   `json:"is_system,omitempty"`
+}
+
+type LogFacets struct {
+	Modules []LogFacetItem `json:"modules"`
+	Users   []LogFacetItem `json:"users"`
+}
+
+type LogQueryResult struct {
+	StartDate   string         `json:"start_date"`
+	EndDate     string         `json:"end_date"`
+	MatchedDays int            `json:"matched_days"`
+	Total       int            `json:"total"`
+	Offset      int            `json:"offset"`
+	Limit       int            `json:"limit"`
+	HasMore     bool           `json:"has_more"`
+	Truncated   bool           `json:"truncated"`
+	Counts      LogLevelCounts `json:"counts"`
+	Facets      LogFacets      `json:"facets"`
+	Records     []LogRecord    `json:"records"`
 }
 
 type dailyFileWriter struct {
@@ -225,7 +268,8 @@ func (m *Manager) CleanupExpired(retentionDays int) (int, error) {
 	if retentionDays > 365 {
 		retentionDays = 365
 	}
-	cutoff := time.Now().AddDate(0, 0, -retentionDays).Format("2006-01-02")
+	// Inclusive of today: keeping N days means keeping [today-(N-1), today].
+	cutoff := time.Now().AddDate(0, 0, -(retentionDays - 1)).Format("2006-01-02")
 
 	entries, err := os.ReadDir(m.logsDir)
 	if err != nil {
@@ -347,6 +391,411 @@ func (m *Manager) ReadTail(date, category string, maxLines int) ([]string, error
 	return ring, nil
 }
 
+func EmptyLogFacets() LogFacets {
+	mods := make([]LogFacetItem, len(KnownModules))
+	for i, name := range KnownModules {
+		mods[i] = LogFacetItem{Name: name, Count: 0}
+	}
+	return LogFacets{
+		Modules: mods,
+		Users:   []LogFacetItem{},
+	}
+}
+
+func (m *Manager) readTailCapped(date, category string, maxLines int, maxBytes int64) ([]string, bool, error) {
+	d := strings.TrimSpace(date)
+	if !reDateDir.MatchString(d) {
+		return nil, false, fmt.Errorf("无效日期格式")
+	}
+	cat := strings.TrimSpace(category)
+	if cat != "server" && cat != "player" {
+		return nil, false, fmt.Errorf("无效日志分类")
+	}
+	if maxLines <= 0 {
+		maxLines = 5000
+	}
+	if maxBytes <= 0 {
+		maxBytes = 2 << 20
+	}
+
+	fp := filepath.Join(m.logsDir, d, cat+".log")
+	f, err := os.Open(fp)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, false, nil
+		}
+		return nil, false, err
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+
+	truncated := false
+	if st.Size() > maxBytes {
+		truncated = true
+		if _, err := f.Seek(st.Size()-maxBytes, io.SeekStart); err != nil {
+			return nil, false, err
+		}
+	}
+
+	maxTok := int(maxBytes) + 64*1024
+	if maxTok < 4*1024*1024 {
+		maxTok = 4 * 1024 * 1024
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), maxTok)
+
+	if truncated {
+		// Discard partial first line after seeking to byte offset.
+		_ = sc.Scan()
+		if err := sc.Err(); err != nil {
+			return nil, truncated, err
+		}
+	}
+
+	var ring []string
+	head := 0
+	full := false
+	for sc.Scan() {
+		line := sc.Text()
+		if !full {
+			ring = append(ring, line)
+			if len(ring) == maxLines {
+				full = true
+			}
+		} else {
+			truncated = true
+			ring[head] = line
+			head = (head + 1) % maxLines
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, truncated, err
+	}
+	if !full || head == 0 {
+		if ring == nil {
+			ring = []string{}
+		}
+		return ring, truncated, nil
+	}
+	out := make([]string, len(ring))
+	n := copy(out, ring[head:])
+	copy(out[n:], ring[:head])
+	return out, truncated, nil
+}
+
+func appendParsedRecords(dst []LogRecord, date, queryCat, sourceCat string, lines []string) []LogRecord {
+	for i := len(lines) - 1; i >= 0; i-- {
+		var rec LogRecord
+		var ok bool
+		if sourceCat == "player" {
+			rec, ok = parsePlayerLogLine(lines[i])
+		} else {
+			rec, ok = parseServerLogLine(lines[i])
+			if ok && queryCat == "all" && rec.Title == "播放器诊断日志" {
+				continue
+			}
+		}
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(rec.Timestamp) == "" {
+			rec.Timestamp = date + " 00:00:00"
+		}
+		if strings.TrimSpace(rec.User) == "" {
+			rec.User = "system"
+		}
+		dst = append(dst, rec)
+	}
+	return dst
+}
+
+func matchUser(recUser, filterUser string) bool {
+	if filterUser == "" {
+		return true
+	}
+	u := strings.TrimSpace(recUser)
+	if u == "" {
+		u = "system"
+	}
+	if filterUser == "__real__" {
+		return !strings.EqualFold(u, "system")
+	}
+	return strings.EqualFold(u, filterUser)
+}
+
+func matchModule(recMod, filterMod string) bool {
+	if filterMod == "" {
+		return true
+	}
+	return recMod == filterMod
+}
+
+func matchLevel(recLevel, filterLevel string) bool {
+	if filterLevel == "" || filterLevel == "all" {
+		return true
+	}
+	return recLevel == filterLevel
+}
+
+func buildModuleFacets(counts map[string]int) []LogFacetItem {
+	knownOrder := make(map[string]int, len(KnownModules))
+	merged := make(map[string]int, len(KnownModules)+len(counts))
+	for i, name := range KnownModules {
+		knownOrder[name] = i
+		merged[name] = 0
+	}
+	for name, cnt := range counts {
+		if strings.TrimSpace(name) == "" {
+			name = "系统服务"
+		}
+		merged[name] += cnt
+	}
+	items := make([]LogFacetItem, 0, len(merged))
+	for name, cnt := range merged {
+		items = append(items, LogFacetItem{Name: name, Count: cnt})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if (a.Count > 0) != (b.Count > 0) {
+			return a.Count > 0
+		}
+		if a.Count > 0 {
+			if a.Count != b.Count {
+				return a.Count > b.Count
+			}
+			return a.Name < b.Name
+		}
+		oa, okA := knownOrder[a.Name]
+		ob, okB := knownOrder[b.Name]
+		if okA && okB {
+			return oa < ob
+		}
+		if okA != okB {
+			return okA
+		}
+		return a.Name < b.Name
+	})
+	return items
+}
+
+func buildUserFacets(counts map[string]int) []LogFacetItem {
+	items := make([]LogFacetItem, 0, len(counts))
+	for name, cnt := range counts {
+		isSys := strings.EqualFold(name, "system")
+		items = append(items, LogFacetItem{
+			Name:     name,
+			Count:    cnt,
+			IsSystem: isSys,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.IsSystem != b.IsSystem {
+			return !a.IsSystem
+		}
+		if a.Count != b.Count {
+			return a.Count > b.Count
+		}
+		return a.Name < b.Name
+	})
+	return items
+}
+
+func (m *Manager) ReadStructuredRange(opts LogQueryOptions) (*LogQueryResult, error) {
+	startDate := strings.TrimSpace(opts.StartDate)
+	endDate := strings.TrimSpace(opts.EndDate)
+	if startDate != "" && !reDateDir.MatchString(startDate) {
+		return nil, fmt.Errorf("无效日期格式")
+	}
+	if endDate != "" && !reDateDir.MatchString(endDate) {
+		return nil, fmt.Errorf("无效日期格式")
+	}
+	if startDate != "" && endDate == "" {
+		endDate = startDate
+	} else if endDate != "" && startDate == "" {
+		startDate = endDate
+	}
+
+	cat := strings.ToLower(strings.TrimSpace(opts.Category))
+	if cat == "" {
+		cat = "all"
+	}
+	if cat != "all" && cat != "player" && cat != "server" {
+		return nil, fmt.Errorf("无效日志分类")
+	}
+	lvl := strings.ToLower(strings.TrimSpace(opts.Level))
+	if lvl == "" {
+		lvl = "all"
+	}
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	modFilter := strings.TrimSpace(opts.Module)
+	userFilter := strings.TrimSpace(opts.User)
+	kw := strings.ToLower(strings.TrimSpace(opts.Keyword))
+
+	days, err := m.ListDays()
+	if err != nil {
+		return nil, err
+	}
+	if startDate == "" && endDate == "" {
+		if len(days) == 0 {
+			return &LogQueryResult{
+				StartDate:   "",
+				EndDate:     "",
+				MatchedDays: 0,
+				Total:       0,
+				Offset:      offset,
+				Limit:       limit,
+				HasMore:     false,
+				Truncated:   false,
+				Counts:      LogLevelCounts{},
+				Facets:      EmptyLogFacets(),
+				Records:     []LogRecord{},
+			}, nil
+		}
+		startDate = days[0].Date
+		endDate = days[0].Date
+	}
+	if startDate > endDate {
+		return nil, fmt.Errorf("开始日期不能晚于结束日期")
+	}
+
+	var matched []LogDaySummary
+	for _, d := range days {
+		if d.Date >= startDate && d.Date <= endDate {
+			matched = append(matched, d)
+		}
+	}
+
+	truncated := false
+	const maxQueryDays = 60
+	if len(matched) > maxQueryDays {
+		matched = matched[:maxQueryDays]
+		truncated = true
+	}
+
+	var all []LogRecord
+	for _, d := range matched {
+		if cat == "all" || cat == "player" {
+			lines, fileTrunc, err := m.readTailCapped(d.Date, "player", 5000, 2<<20)
+			if err != nil {
+				return nil, err
+			}
+			if fileTrunc {
+				truncated = true
+			}
+			all = appendParsedRecords(all, d.Date, cat, "player", lines)
+		}
+		if cat == "all" || cat == "server" {
+			lines, fileTrunc, err := m.readTailCapped(d.Date, "server", 5000, 2<<20)
+			if err != nil {
+				return nil, err
+			}
+			if fileTrunc {
+				truncated = true
+			}
+			all = appendParsedRecords(all, d.Date, cat, "server", lines)
+		}
+	}
+
+	sort.SliceStable(all, func(i, j int) bool {
+		return all[i].Timestamp > all[j].Timestamp
+	})
+
+	base := all
+	if kw != "" {
+		base = make([]LogRecord, 0, len(all))
+		for _, r := range all {
+			hay := strings.ToLower(r.Title + " " + r.Module + " " + r.User + " " + r.Detail)
+			if strings.Contains(hay, kw) {
+				base = append(base, r)
+			}
+		}
+	}
+
+	var counts LogLevelCounts
+	modCounts := make(map[string]int, len(KnownModules))
+	userCounts := make(map[string]int)
+	filtered := make([]LogRecord, 0, len(base))
+
+	for _, r := range base {
+		mMatch := matchModule(r.Module, modFilter)
+		uMatch := matchUser(r.User, userFilter)
+		lMatch := matchLevel(r.Level, lvl)
+
+		if mMatch && uMatch {
+			counts.All++
+			switch r.Level {
+			case "action":
+				counts.Action++
+			case "warn":
+				counts.Warn++
+			case "error":
+				counts.Error++
+			}
+		}
+		if lMatch && uMatch {
+			mod := r.Module
+			if strings.TrimSpace(mod) == "" {
+				mod = "系统服务"
+			}
+			modCounts[mod]++
+		}
+		if lMatch && mMatch {
+			u := strings.TrimSpace(r.User)
+			if u == "" || strings.EqualFold(u, "system") {
+				u = "system"
+			}
+			userCounts[u]++
+		}
+		if lMatch && mMatch && uMatch {
+			filtered = append(filtered, r)
+		}
+	}
+
+	total := len(filtered)
+	var page []LogRecord
+	if offset >= total {
+		page = []LogRecord{}
+	} else {
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		page = filtered[offset:end]
+	}
+
+	return &LogQueryResult{
+		StartDate:   startDate,
+		EndDate:     endDate,
+		MatchedDays: len(matched),
+		Total:       total,
+		Offset:      offset,
+		Limit:       limit,
+		HasMore:     offset+len(page) < total,
+		Truncated:   truncated,
+		Counts:      counts,
+		Facets: LogFacets{
+			Modules: buildModuleFacets(modCounts),
+			Users:   buildUserFacets(userCounts),
+		},
+		Records: page,
+	}, nil
+}
+
 func (m *Manager) ReadStructured(date, category, levelFilter, keyword string, limit int) ([]LogRecord, LogLevelCounts, error) {
 	if !reDateDir.MatchString(strings.TrimSpace(date)) {
 		return nil, LogLevelCounts{}, fmt.Errorf("无效日期格式")
@@ -376,28 +825,14 @@ func (m *Manager) ReadStructured(date, category, levelFilter, keyword string, li
 		if err != nil {
 			return nil, LogLevelCounts{}, err
 		}
-		for _, ln := range lines {
-			rec, ok := parsePlayerLogLine(ln)
-			if ok {
-				all = append(all, rec)
-			}
-		}
+		all = appendParsedRecords(all, date, cat, "player", lines)
 	}
 	if cat == "all" || cat == "server" {
 		lines, err := m.ReadTail(date, "server", 800)
 		if err != nil {
 			return nil, LogLevelCounts{}, err
 		}
-		for _, ln := range lines {
-			rec, ok := parseServerLogLine(ln)
-			if !ok {
-				continue
-			}
-			if cat == "all" && rec.Title == "播放器诊断日志" {
-				continue
-			}
-			all = append(all, rec)
-		}
+		all = appendParsedRecords(all, date, cat, "server", lines)
 	}
 
 	sort.SliceStable(all, func(i, j int) bool {
@@ -451,17 +886,22 @@ func parsePlayerLogLine(ln string) (LogRecord, bool) {
 	var e PlayerLogEntry
 	if err := json.Unmarshal([]byte(ln), &e); err != nil {
 		return LogRecord{
-			Timestamp: time.Now().Format("2006-01-02 15:04:05"),
+			Timestamp: "",
 			Level:     "error",
 			RawLevel:  "ERROR",
 			Category:  "player",
 			Module:    "播放诊断",
+			User:      "system",
 			Title:     ln,
 		}, true
 	}
 	rawLvl := strings.ToUpper(strings.TrimSpace(e.Level))
 	if rawLvl == "" {
 		rawLvl = "ERROR"
+	}
+	user := strings.TrimSpace(e.User)
+	if user == "" {
+		user = "system"
 	}
 	title := e.ErrorMessage
 	if e.FileName != "" {
@@ -506,7 +946,7 @@ func parsePlayerLogLine(ln string) (LogRecord, bool) {
 		RawLevel:  rawLvl,
 		Category:  "player",
 		Module:    "播放诊断",
-		User:      e.User,
+		User:      user,
 		Title:     title,
 		Detail:    strings.Join(parts, " | "),
 	}, true
@@ -525,6 +965,7 @@ func parseServerLogLine(ln string) (LogRecord, bool) {
 			RawLevel:  "INFO",
 			Category:  "server",
 			Module:    "系统服务",
+			User:      "system",
 			Title:     ln,
 		}, true
 	}
@@ -556,6 +997,10 @@ func parseServerLogLine(ln string) (LogRecord, bool) {
 	if mod == "" {
 		mod = inferModuleFromMsg(msg)
 	}
+	user := strings.TrimSpace(attrs["user"])
+	if user == "" {
+		user = "system"
+	}
 
 	return LogRecord{
 		Timestamp: ts,
@@ -563,7 +1008,7 @@ func parseServerLogLine(ln string) (LogRecord, bool) {
 		RawLevel:  rawLvl,
 		Category:  "server",
 		Module:    mod,
-		User:      attrs["user"],
+		User:      user,
 		Title:     msg,
 		Detail:    strings.Join(extras, " | "),
 	}, true

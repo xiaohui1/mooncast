@@ -11,6 +11,32 @@ import (
 	"testing"
 )
 
+func TestCompareSemver(t *testing.T) {
+	tests := []struct {
+		name string
+		a    string
+		b    string
+		want int
+	}{
+		{"prerelease newer than previous patch", "1.6.3-beta", "1.6.2", 1},
+		{"prerelease older than stable", "1.6.3-beta", "1.6.3", -1},
+		{"stable newer than prerelease", "1.6.3", "1.6.3-beta", 1},
+		{"prerelease lexical order", "1.6.3-beta.1", "1.6.3-beta.2", -1},
+		{"equal stable", "1.6.3", "1.6.3", 0},
+		{"older patch", "1.6.2", "1.6.3", -1},
+		{"prefixes and build metadata ignored", " v1.6.3+build.42 ", "V1.6.3+meta", 0},
+		{"prerelease with build metadata older than stable", "v1.6.3-beta+meta", "1.6.3", -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := compareSemver(tt.a, tt.b); got != tt.want {
+				t.Fatalf("compareSemver(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestIsMoonCastBinaryEntry(t *testing.T) {
 	tests := []struct {
 		name string

@@ -490,11 +490,44 @@ export interface LogLevelCounts {
   error: number;
 }
 
+export interface LogFacetItem {
+  name: string;
+  count: number;
+  is_system?: boolean;
+}
+
+export interface LogFacets {
+  modules: LogFacetItem[];
+  users: LogFacetItem[];
+}
+
+export interface LogQueryParams {
+  start_date?: string;
+  end_date?: string;
+  date?: string;
+  category?: 'all' | 'player' | 'server';
+  level?: LogLevel;
+  module?: string;
+  user?: string;
+  q?: string;
+  offset?: number;
+  limit?: number;
+}
+
 export interface LogQueryResponse {
-  date: string;
+  date?: string;
+  start_date: string;
+  end_date: string;
+  matched_days: number;
   category: string;
   level: string;
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  truncated: boolean;
   counts: LogLevelCounts;
+  facets: LogFacets;
   records: LogRecord[];
 }
 
