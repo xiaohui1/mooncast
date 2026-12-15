@@ -23,6 +23,7 @@ import (
 	"mooncast/internal/database"
 	"mooncast/internal/domain"
 	"mooncast/internal/douban"
+	"mooncast/internal/httpx"
 	"mooncast/internal/lifecycle"
 	"mooncast/internal/netutil"
 	"mooncast/internal/logger"
@@ -1483,7 +1484,11 @@ func (h *Handler) servePoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := filepath.Join(h.dataDir, "posters", name)
-	if _, err := os.Stat(p); err != nil {
+	if !httpx.IsValidImageFile(p) {
+		if _, err := os.Stat(p); err == nil {
+			_ = os.Remove(p)
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		http.NotFound(w, r)
 		return
 	}
@@ -3128,8 +3133,9 @@ func (h *Handler) isLocalPosterMissing(posterPath string) bool {
 		if name == "" || name == "." || name == ".." || strings.Contains(name, "..") {
 			return true
 		}
-		info, err := os.Stat(filepath.Join(h.dataDir, "posters", name))
-		return err != nil || info.IsDir() || info.Size() <= 0
+		fullPath := filepath.Join(h.dataDir, "posters", name)
+		info, err := os.Stat(fullPath)
+		return err != nil || info.IsDir() || info.Size() <= 0 || httpx.IsPoisonedWebFile(fullPath)
 	}
 	return false
 }
@@ -3220,13 +3226,14 @@ func clearRootPosterFilesProtected(dir string, protected map[string]struct{}) (d
 		if e == nil || e.IsDir() {
 			continue
 		}
+		fullPath := filepath.Join(dir, e.Name())
 		if len(protected) > 0 {
-			if _, ok := protected[e.Name()]; ok {
+			if _, ok := protected[e.Name()]; ok && !httpx.IsPoisonedWebFile(fullPath) {
 				kept++
 				continue
 			}
 		}
-		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+		if err := os.Remove(fullPath); err != nil {
 			if !os.IsNotExist(err) && firstErr == nil {
 				firstErr = err
 			}

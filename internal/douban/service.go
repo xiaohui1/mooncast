@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"mooncast/internal/httpx"
 )
 
@@ -100,11 +102,13 @@ type inflightCall struct {
 }
 
 type Service struct {
-	http      *http.Client
-	apiBase   string
-	posterDir string
-	cacheDir  string
-	log       *slog.Logger
+	http        *http.Client
+	posterHTTP  *http.Client
+	apiBase     string
+	posterDir   string
+	cacheDir    string
+	log         *slog.Logger
+	posterGroup singleflight.Group
 
 	mu       sync.RWMutex
 	cache    map[string]cacheEntry
@@ -116,14 +120,18 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 	cDir := filepath.Join(dataDir, "cache", "douban")
 	_ = os.MkdirAll(pDir, 0o700)
 	_ = os.MkdirAll(cDir, 0o700)
+	if removed := httpx.PurgeInvalidPosterFiles(pDir); removed > 0 && log != nil {
+		log.Info("douban startup purged invalid poster cache files", "count", removed)
+	}
 	return &Service{
-		http:      httpx.NewClient(httpx.ClientOptions{Timeout: 10 * time.Second}),
-		apiBase:   frodoAPI,
-		posterDir: pDir,
-		cacheDir:  cDir,
-		log:       log,
-		cache:     make(map[string]cacheEntry, 64),
-		inflight:  make(map[string]*inflightCall, 16),
+		http:       httpx.NewClient(httpx.ClientOptions{Timeout: 10 * time.Second}),
+		posterHTTP: httpx.NewBrowserTLSClient(httpx.ClientOptions{Timeout: 6 * time.Second}),
+		apiBase:    frodoAPI,
+		posterDir:  pDir,
+		cacheDir:   cDir,
+		log:        log,
+		cache:      make(map[string]cacheEntry, 64),
+		inflight:   make(map[string]*inflightCall, 16),
 	}
 }
 
@@ -390,7 +398,7 @@ func (s *Service) ClearPosterCacheProtected(protectedNames map[string]struct{}) 
 			return nil
 		}
 		if len(protectedNames) > 0 {
-			if _, ok := protectedNames[d.Name()]; ok {
+			if _, ok := protectedNames[d.Name()]; ok && !httpx.IsPoisonedWebFile(path) {
 				kept++
 				return nil
 			}
@@ -600,8 +608,7 @@ func isAllowedDoubanPosterURL(rawURL string) bool {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	return host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com")
+	return httpx.IsDoubanPosterHost(u.Hostname())
 }
 
 // PosterCacheFilename 计算豆瓣海报 URL 对应的本地缓存文件名（与 ServePoster 保持一致）。
@@ -614,6 +621,80 @@ func PosterCacheFilename(rawURL string) string {
 	return hex.EncodeToString(sum[:]) + ".jpg"
 }
 
+type fetchedPoster struct {
+	data        []byte
+	contentType string
+}
+
+func (s *Service) posterClient() *http.Client {
+	if s.posterHTTP != nil {
+		return s.posterHTTP
+	}
+	return s.http
+}
+
+func (s *Service) fetchPosterImage(ctx context.Context, rawURL string) (*fetchedPoster, error) {
+	candidates := httpx.DoubanPosterCandidates(rawURL)
+	client := s.posterClient()
+	var lastErr error
+
+	for _, candidate := range candidates {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, candidate, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		httpx.ApplyDoubanPosterHeaders(req, posterUA, posterReferer)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+			lastErr = fmt.Errorf("upstream status %d on %s", resp.StatusCode, candidate)
+			continue
+		}
+		if rerr != nil || len(data) == 0 {
+			lastErr = fmt.Errorf("empty poster body on %s", candidate)
+			continue
+		}
+		detected := httpx.DetectImageContentType(data)
+		if detected == "" {
+			if s.log != nil {
+				s.log.Warn("douban poster blocked or non-image response",
+					"candidate", candidate,
+					"status", resp.StatusCode,
+					"resp_ct", resp.Header.Get("Content-Type"),
+					"bytes", len(data))
+			}
+			lastErr = fmt.Errorf("non-image response on %s (%s)", candidate, resp.Header.Get("Content-Type"))
+			continue
+		}
+		return &fetchedPoster{data: data, contentType: detected}, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("poster unavailable")
+	}
+	return nil, lastErr
+}
+
+func writePosterResponse(w http.ResponseWriter, data []byte, contentType string) {
+	if contentType == "" {
+		contentType = httpx.DetectImageContentType(data)
+	}
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
 func (s *Service) ServePoster(w http.ResponseWriter, r *http.Request, rawURL string) {
 	if !isAllowedDoubanPosterURL(rawURL) {
 		http.Error(w, "invalid poster host", http.StatusBadRequest)
@@ -621,44 +702,40 @@ func (s *Service) ServePoster(w http.ResponseWriter, r *http.Request, rawURL str
 	}
 	cachePath := filepath.Join(s.posterDir, PosterCacheFilename(rawURL))
 	if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-		w.Header().Set("Content-Type", http.DetectContentType(data))
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		_, _ = w.Write(data)
-		return
+		if detected := httpx.DetectImageContentType(data); detected != "" {
+			writePosterResponse(w, data, detected)
+			return
+		}
+		if s.log != nil {
+			s.log.Warn("removing poisoned douban poster cache on hit", "file", filepath.Base(cachePath), "bytes", len(data))
+		}
+		_ = os.Remove(cachePath)
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, rawURL, nil)
-	if err != nil {
-		http.Error(w, "bad url", http.StatusBadRequest)
-		return
-	}
-	req.Header.Set("User-Agent", posterUA)
-	req.Header.Set("Referer", posterReferer)
+	val, err, _ := s.posterGroup.Do(cachePath, func() (any, error) {
+		if data, rerr := os.ReadFile(cachePath); rerr == nil && len(data) > 0 {
+			if detected := httpx.DetectImageContentType(data); detected != "" {
+				return &fetchedPoster{data: data, contentType: detected}, nil
+			}
+			_ = os.Remove(cachePath)
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 18*time.Second)
+		defer cancel()
 
-	resp, err := s.http.Do(req)
+		res, ferr := s.fetchPosterImage(fetchCtx, rawURL)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if werr := httpx.WriteFileAtomic(cachePath, res.data, 0o600); werr != nil && s.log != nil {
+			s.log.Warn("write douban poster cache failed", "file", filepath.Base(cachePath), "err", werr)
+		}
+		return res, nil
+	})
 	if err != nil {
-		http.Error(w, "fetch poster failed", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "poster unavailable", http.StatusBadGateway)
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil || len(data) == 0 {
-		http.Error(w, "poster empty", http.StatusBadGateway)
-		return
-	}
-	_ = os.WriteFile(cachePath, data, 0o600)
-
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = http.DetectContentType(data)
-	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	_, _ = w.Write(data)
+	res := val.(*fetchedPoster)
+	writePosterResponse(w, res.data, res.contentType)
 }

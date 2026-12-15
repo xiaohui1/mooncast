@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mooncast/internal/database"
+	"mooncast/internal/httpx"
 	"mooncast/internal/scraper/rules"
 	"mooncast/internal/scraper/tmdb"
 )
@@ -53,6 +54,7 @@ type Service struct {
 	db                  *database.DB
 	dataDir             string
 	log                 *slog.Logger
+	posterHTTP          *http.Client
 	quickPosterCooldown sync.Map
 }
 
@@ -62,8 +64,17 @@ type quickPosterCooldownEntry struct {
 }
 
 func NewService(db *database.DB, dataDir string, log *slog.Logger) *Service {
-	_ = os.MkdirAll(filepath.Join(dataDir, "posters"), 0o700)
-	return &Service{db: db, dataDir: dataDir, log: log}
+	postersDir := filepath.Join(dataDir, "posters")
+	_ = os.MkdirAll(postersDir, 0o700)
+	if removed := httpx.PurgeInvalidPosterFiles(postersDir); removed > 0 && log != nil {
+		log.Info("scraper startup purged invalid poster files", "count", removed)
+	}
+	return &Service{
+		db:         db,
+		dataDir:    dataDir,
+		log:        log,
+		posterHTTP: httpx.NewBrowserTLSClient(httpx.ClientOptions{Timeout: 10 * time.Second}),
+	}
 }
 
 // LookupOverviewFallback 按片名 + 年份从 TMDB 补全简介（先 zh-CN 再 en-US），不下载海报。
@@ -418,15 +429,19 @@ func (s *Service) downloadPoster(ctx context.Context, client *tmdb.Client, tmdbP
 	}
 	filename := prefix + ext
 	dest := filepath.Join(s.dataDir, "posters", filename)
-	if info, err := os.Stat(dest); err == nil && !info.IsDir() && info.Size() > 0 {
+	if httpx.IsValidImageFile(dest) {
 		return filename, nil
 	}
+	_ = os.Remove(dest)
 	_ = os.MkdirAll(filepath.Dir(dest), 0o700)
 	data, err := client.DownloadImage(ctx, tmdbPath, size)
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
+	if !httpx.IsValidImageBytes(data) {
+		return "", fmt.Errorf("invalid image response for %s", tmdbPath)
+	}
+	if err := httpx.WriteFileAtomic(dest, data, 0o600); err != nil {
 		return "", err
 	}
 	return filename, nil
@@ -621,32 +636,60 @@ func (s *Service) scrapeFromDouban(ctx context.Context, title, yearHint, mediaTy
 func (s *Service) downloadURLPoster(ctx context.Context, hc *http.Client, rawURL, prefix string) (string, error) {
 	filename := prefix + ".jpg"
 	dest := filepath.Join(s.dataDir, "posters", filename)
-	if info, err := os.Stat(dest); err == nil && !info.IsDir() && info.Size() > 0 {
+	if httpx.IsValidImageFile(dest) {
 		return filename, nil
 	}
+	_ = os.Remove(dest)
 	_ = os.MkdirAll(filepath.Dir(dest), 0o700)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", err
+
+	candidates := []string{rawURL}
+	client := hc
+	if u, uerr := url.Parse(strings.TrimSpace(rawURL)); uerr == nil && httpx.IsDoubanPosterHost(u.Hostname()) {
+		candidates = httpx.DoubanPosterCandidates(rawURL)
+		if s.posterHTTP != nil {
+			client = s.posterHTTP
+		}
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	req.Header.Set("Referer", "https://movie.douban.com/")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return "", err
+	if client == nil {
+		client = s.posterHTTP
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("status %d", resp.StatusCode)
+
+	var lastErr error
+	for _, candidate := range candidates {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, candidate, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		httpx.ApplyDoubanPosterHeaders(req, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36", "https://movie.douban.com/")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("status %d on %s", resp.StatusCode, candidate)
+			continue
+		}
+		if rerr != nil || len(data) == 0 {
+			lastErr = fmt.Errorf("empty poster on %s", candidate)
+			continue
+		}
+		if !httpx.IsValidImageBytes(data) {
+			lastErr = fmt.Errorf("non-image response on %s", candidate)
+			continue
+		}
+		if err := httpx.WriteFileAtomic(dest, data, 0o600); err != nil {
+			return "", err
+		}
+		return filename, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil || len(data) == 0 {
-		return "", fmt.Errorf("empty poster")
+	if lastErr == nil {
+		lastErr = fmt.Errorf("poster unavailable")
 	}
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
-		return "", err
-	}
-	return filename, nil
+	return "", lastErr
 }
 
 func (s *Service) TestTMDB(ctx context.Context) (int64, string, error) {
@@ -857,8 +900,9 @@ func (s *Service) IsPosterFilePresent(posterPath string) bool {
 		if s == nil || strings.TrimSpace(s.dataDir) == "" {
 			return false
 		}
-		info, err := os.Stat(filepath.Join(s.dataDir, "posters", name))
-		return err == nil && !info.IsDir() && info.Size() > 0
+		fullPath := filepath.Join(s.dataDir, "posters", name)
+		info, err := os.Stat(fullPath)
+		return err == nil && !info.IsDir() && info.Size() > 0 && !httpx.IsPoisonedWebFile(fullPath)
 	}
 	if strings.HasPrefix(p, "/api/v1/douban/poster") || strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
 		return true

@@ -122,6 +122,38 @@ func NewUploadClient(base *http.Client, responseHeaderTimeout time.Duration, use
 	return client
 }
 
+// NewBrowserTLSClient 创建带主流浏览器 TLS 密码套件与椭圆曲线顺序的 HTTP 客户端，
+// 用于规避边缘防护节点（如 EdgeOne EO_Bot_Ssid）对 Go 默认 TLS 指纹的拦截。
+func NewBrowserTLSClient(opts ClientOptions) *http.Client {
+	client := NewClient(opts)
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return client
+	}
+	cfg := &tls.Config{}
+	if tr.TLSClientConfig != nil {
+		cfg = tr.TLSClientConfig.Clone()
+	}
+	if cfg.MinVersion == 0 {
+		cfg.MinVersion = tls.VersionTLS12
+	}
+	cfg.CurvePreferences = []tls.CurveID{
+		tls.X25519,
+		tls.CurveP256,
+		tls.CurveP384,
+	}
+	cfg.CipherSuites = []uint16{
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+		tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+	}
+	tr.TLSClientConfig = cfg
+	return client
+}
+
 func CloseClient(c *http.Client) {
 	if c == nil {
 		return
