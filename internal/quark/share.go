@@ -6,19 +6,23 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mooncast/internal/domain"
 )
 
 const (
-	pathShareToken  = "/share/sharepage/token"
-	pathShareDetail = "/share/sharepage/detail"
-	pathShareSave   = "/share/sharepage/save"
+	pathShareToken     = "/share/sharepage/token"
+	pathShareDetail    = "/share/sharepage/detail"
+	pathShareSave      = "/share/sharepage/save"
+	saveShareBatchSize = 50
 )
 
 var (
@@ -177,13 +181,29 @@ func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode strin
 
 	cKey := pwdID + "|" + strings.TrimSpace(passcode) + "|" + pdirFID
 	c.shareCacheMu.RLock()
-	if ent, ok := c.shareCache[cKey]; ok && time.Now().Before(ent.expiresAt) {
-		c.shareCacheMu.RUnlock()
+	ent, ok := c.shareCache[cKey]
+	hit := ok && time.Now().Before(ent.expiresAt)
+	_, hasPwdDirs := c.shareDirsByPwd[pwdID]
+	c.shareCacheMu.RUnlock()
+	if hit {
+		if !hasPwdDirs && len(ent.dirs) > 0 {
+			c.shareCacheMu.Lock()
+			if c.shareDirsByPwd == nil {
+				c.shareDirsByPwd = make(map[string]map[string]ShareFileItem)
+			}
+			if c.shareDirsByPwd[pwdID] == nil {
+				cpDirs := make(map[string]ShareFileItem, len(ent.dirs))
+				for k, v := range ent.dirs {
+					cpDirs[k] = v
+				}
+				c.shareDirsByPwd[pwdID] = cpDirs
+			}
+			c.shareCacheMu.Unlock()
+		}
 		cp := make([]ShareFileItem, len(ent.items))
 		copy(cp, ent.items)
 		return ent.title, ent.pwdID, ent.stoken, cp, nil
 	}
-	c.shareCacheMu.RUnlock()
 
 	tok, err := c.GetShareToken(ctx, pwdID, passcode)
 	if err != nil {
@@ -194,6 +214,7 @@ func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode strin
 		return "", "", "", nil, err
 	}
 
+	dirIndex := make(map[string]ShareFileItem)
 	var result []ShareFileItem
 	var walk func(list []ShareFileItem, prefix string, depth int) error
 	walk = func(list []ShareFileItem, prefix string, depth int) error {
@@ -207,6 +228,7 @@ func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode strin
 				result = append(result, it)
 				continue
 			}
+			dirIndex[rel] = it
 			if depth >= 2 {
 				result = append(result, it)
 				continue
@@ -227,6 +249,12 @@ func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode strin
 	}
 
 	c.shareCacheMu.Lock()
+	if c.shareCache == nil {
+		c.shareCache = make(map[string]cachedShareInspect)
+	}
+	if c.shareDirsByPwd == nil {
+		c.shareDirsByPwd = make(map[string]map[string]ShareFileItem)
+	}
 	if len(c.shareCache) > 200 {
 		now := time.Now()
 		for k, v := range c.shareCache {
@@ -237,23 +265,352 @@ func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode strin
 	}
 	cpStore := make([]ShareFileItem, len(result))
 	copy(cpStore, result)
+	cpDirsCache := make(map[string]ShareFileItem, len(dirIndex))
+	cpDirsPwd := make(map[string]ShareFileItem, len(dirIndex))
+	for k, v := range dirIndex {
+		cpDirsCache[k] = v
+		cpDirsPwd[k] = v
+	}
 	c.shareCache[cKey] = cachedShareInspect{
 		title:     tok.Title,
 		pwdID:     pwdID,
 		stoken:    tok.Stoken,
 		items:     cpStore,
+		dirs:      cpDirsCache,
 		expiresAt: time.Now().Add(5 * time.Minute),
 	}
+	c.shareDirsByPwd[pwdID] = cpDirsPwd
 	c.shareCacheMu.Unlock()
 
 	return tok.Title, pwdID, tok.Stoken, result, nil
 }
 
-// SaveShareFiles 转存指定分享文件/目录到目标目录，并轮询 task 获取新生成的网盘 fid 列表。
+func (c *Client) lookupShareDir(pwdID, fullRel string) (ShareFileItem, bool) {
+	cleanRel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(fullRel), "\\", "/"), "/")
+	if pwdID == "" || cleanRel == "" {
+		return ShareFileItem{}, false
+	}
+	c.shareCacheMu.RLock()
+	defer c.shareCacheMu.RUnlock()
+	if c.shareDirsByPwd == nil {
+		return ShareFileItem{}, false
+	}
+	dirs := c.shareDirsByPwd[pwdID]
+	if dirs == nil {
+		return ShareFileItem{}, false
+	}
+	it, ok := dirs[cleanRel]
+	return it, ok
+}
+
+// DirOfRelPath 返回相对路径的干净父目录路径；根目录文件或无有效目录时返回 ""。
+func DirOfRelPath(relPath string) string {
+	clean := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if clean == "" || !strings.Contains(clean, "/") {
+		return ""
+	}
+	dir := path.Dir(clean)
+	if dir == "" || dir == "." || dir == "/" {
+		return ""
+	}
+	parts := strings.Split(dir, "/")
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "." || p == ".." {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, "/")
+}
+
+// RelativeSubDir 剥离 basePrefix 前缀后返回相对子目录路径，用于在目标仓内保持目录结构落盘。
+func RelativeSubDir(relPath, basePrefix string) string {
+	rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if rel == "" {
+		return ""
+	}
+	base := strings.Trim(strings.ReplaceAll(strings.TrimSpace(basePrefix), "\\", "/"), "/")
+	if base != "" && base != "." {
+		if rel == base {
+			return ""
+		}
+		if strings.HasPrefix(rel, base+"/") {
+			rel = strings.TrimLeft(strings.TrimPrefix(rel, base), "/")
+		}
+	}
+	return DirOfRelPath(rel)
+}
+
+// SaveShareFiles 转存指定分享文件/目录到目标目录（超过 50 项自动分批），并轮询 task 获取新生成的网盘 fid 列表。
 func (c *Client) SaveShareFiles(ctx context.Context, pwdID, stoken, toPdirFID string, items []ShareFileItem) ([]string, error) {
 	if len(items) == 0 {
 		return nil, domain.Errorf(domain.CodeValidation, "请选择至少一个要转存的文件")
 	}
+	if len(items) <= saveShareBatchSize {
+		return c.saveShareFilesBatch(ctx, pwdID, stoken, toPdirFID, items)
+	}
+	allTopFIDs := make([]string, 0, len(items))
+	for start := 0; start < len(items); start += saveShareBatchSize {
+		end := start + saveShareBatchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batchFIDs, err := c.saveShareFilesBatch(ctx, pwdID, stoken, toPdirFID, items[start:end])
+		if err != nil {
+			return nil, err
+		}
+		allTopFIDs = append(allTopFIDs, batchFIDs...)
+	}
+	return allTopFIDs, nil
+}
+
+// SaveShareFilesBySubDir 按分享相对子目录自动在 rootDirFID 下创建子目录并分组转存；
+// 当 allShareItems 非空且满足整夹纯净条件时走整夹直存快道，否则并发回退至分组转存。
+func (c *Client) SaveShareFilesBySubDir(ctx context.Context, pwdID, stoken, rootDirFID, basePrefix string, items []ShareFileItem, existingDirMap map[string]string, allShareItems []ShareFileItem) ([]string, error) {
+	if len(items) == 0 {
+		return nil, domain.Errorf(domain.CodeValidation, "请选择至少一个要转存的文件")
+	}
+
+	dirCache := make(map[string]string, len(existingDirMap)+8)
+	for k, v := range existingDirMap {
+		if strings.TrimSpace(v) != "" {
+			dirCache[k] = v
+		}
+	}
+	dirCache[""] = rootDirFID
+
+	base := strings.Trim(strings.ReplaceAll(strings.TrimSpace(basePrefix), "\\", "/"), "/")
+	if base == "." {
+		base = ""
+	}
+
+	var wholeSaved map[string]ShareFileItem
+	if len(allShareItems) > 0 {
+		selectedFIDSet := make(map[string]struct{}, len(items))
+		for _, it := range items {
+			if it.FID != "" {
+				selectedFIDSet[it.FID] = struct{}{}
+			}
+		}
+
+		dirVideos := make(map[string]map[string]struct{})
+		for _, it := range allShareItems {
+			if !it.IsVideo || it.FID == "" {
+				continue
+			}
+			d := DirOfRelPath(it.RelPath)
+			for d != "" {
+				if dirVideos[d] == nil {
+					dirVideos[d] = make(map[string]struct{})
+				}
+				dirVideos[d][it.FID] = struct{}{}
+				d = DirOfRelPath(d)
+			}
+		}
+
+		candSet := make(map[string]struct{})
+		for _, it := range items {
+			sd := RelativeSubDir(it.RelPath, basePrefix)
+			if sd == "" {
+				continue
+			}
+			cur := ""
+			for _, seg := range strings.Split(sd, "/") {
+				if cur == "" {
+					cur = seg
+				} else {
+					cur += "/" + seg
+				}
+				candSet[cur] = struct{}{}
+			}
+		}
+		cands := make([]string, 0, len(candSet))
+		for sd := range candSet {
+			cands = append(cands, sd)
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			di := strings.Count(cands[i], "/")
+			dj := strings.Count(cands[j], "/")
+			if di != dj {
+				return di < dj
+			}
+			return cands[i] < cands[j]
+		})
+
+		wholeSaved = make(map[string]ShareFileItem)
+		for _, sd := range cands {
+			// 若更浅层祖先目录已确定整夹直存，跳过后代目录
+			coveredByAncestor := false
+			cur := ""
+			for _, seg := range strings.Split(sd, "/") {
+				if cur == "" {
+					cur = seg
+				} else {
+					cur += "/" + seg
+				}
+				if cur == sd {
+					break
+				}
+				if _, ok := wholeSaved[cur]; ok {
+					coveredByAncestor = true
+					break
+				}
+			}
+			if coveredByAncestor {
+				continue
+			}
+			if strings.TrimSpace(dirCache[sd]) != "" {
+				continue
+			}
+			fullDirRel := sd
+			if base != "" {
+				fullDirRel = base + "/" + sd
+			}
+			dirItem, ok := c.lookupShareDir(pwdID, fullDirRel)
+			if !ok || dirItem.FID == "" || dirItem.ShareFidToken == "" {
+				continue
+			}
+			vids := dirVideos[fullDirRel]
+			if len(vids) == 0 {
+				continue
+			}
+			allSelected := true
+			for vfid := range vids {
+				if _, ok := selectedFIDSet[vfid]; !ok {
+					allSelected = false
+					break
+				}
+			}
+			if allSelected {
+				wholeSaved[sd] = dirItem
+			}
+		}
+	}
+
+	type subDirGroup struct {
+		subDir string
+		items  []ShareFileItem
+	}
+	groupIdx := make(map[string]int, 8)
+	var groups []subDirGroup
+	addToGroup := func(sd string, it ShareFileItem) {
+		idx, ok := groupIdx[sd]
+		if !ok {
+			idx = len(groups)
+			groupIdx[sd] = idx
+			groups = append(groups, subDirGroup{subDir: sd})
+		}
+		groups[idx].items = append(groups[idx].items, it)
+	}
+
+	addedDirFID := make(map[string]struct{}, len(wholeSaved))
+	for _, it := range items {
+		sd := RelativeSubDir(it.RelPath, basePrefix)
+		if sd != "" && len(wholeSaved) > 0 {
+			matchedAnc := ""
+			cur := ""
+			for _, seg := range strings.Split(sd, "/") {
+				if cur == "" {
+					cur = seg
+				} else {
+					cur += "/" + seg
+				}
+				if _, ok := wholeSaved[cur]; ok {
+					matchedAnc = cur
+					break
+				}
+			}
+			if matchedAnc != "" {
+				dirItem := wholeSaved[matchedAnc]
+				if _, done := addedDirFID[dirItem.FID]; !done {
+					addedDirFID[dirItem.FID] = struct{}{}
+					addToGroup(DirOfRelPath(matchedAnc), dirItem)
+				}
+				continue
+			}
+		}
+		addToGroup(sd, it)
+	}
+
+	type resolvedGroup struct {
+		destFID string
+		items   []ShareFileItem
+	}
+	resolved := make([]resolvedGroup, len(groups))
+	for i, g := range groups {
+		destFID := rootDirFID
+		if g.subDir != "" {
+			var err error
+			destFID, err = c.EnsureSubDirPath(ctx, rootDirFID, g.subDir, dirCache)
+			if err != nil {
+				return nil, err
+			}
+		}
+		resolved[i] = resolvedGroup{destFID: destFID, items: g.items}
+	}
+
+	if len(resolved) == 1 {
+		return c.SaveShareFiles(ctx, pwdID, stoken, resolved[0].destFID, resolved[0].items)
+	}
+
+	type groupJob struct {
+		idx int
+		g   resolvedGroup
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan groupJob, len(resolved))
+	for i, rg := range resolved {
+		jobs <- groupJob{idx: i, g: rg}
+	}
+	close(jobs)
+
+	results := make([][]string, len(resolved))
+	var errMu sync.Mutex
+	var firstErr error
+	var wg sync.WaitGroup
+	workers := 3
+	if len(resolved) < workers {
+		workers = len(resolved)
+	}
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if workerCtx.Err() != nil {
+					return
+				}
+				fids, err := c.SaveShareFiles(workerCtx, pwdID, stoken, job.g.destFID, job.g.items)
+				if err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+						cancel()
+					}
+					errMu.Unlock()
+					return
+				}
+				results[job.idx] = fids
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+
+	allTopFIDs := make([]string, 0, len(items))
+	for _, r := range results {
+		allTopFIDs = append(allTopFIDs, r...)
+	}
+	return allTopFIDs, nil
+}
+
+func (c *Client) saveShareFilesBatch(ctx context.Context, pwdID, stoken, toPdirFID string, items []ShareFileItem) ([]string, error) {
 	fidList := make([]string, 0, len(items))
 	tokenList := make([]string, 0, len(items))
 	for _, it := range items {

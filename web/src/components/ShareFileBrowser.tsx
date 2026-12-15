@@ -61,7 +61,7 @@ type ViewMode = 'folder' | 'flat';
 
 const VIEW_MODE_STORAGE_KEY = 'mooncast_share_view_mode';
 
-function naturalCompare(a: string, b: string): number {
+export function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
 }
 
@@ -74,22 +74,6 @@ export function isDolbyVisionName(name: string): boolean {
     /杜比|dolby[\s._-]*vision|\bdv\b/i.test(cleaned) ||
     /(?:^|[^a-z0-9])dovi(?:[^a-z0-9]|$)/i.test(cleaned)
   );
-}
-
-export function folderPriorityScore(name: string): number {
-  if (isDolbyVisionName(name)) return 10;
-  const has4k = /4k|2160p?|uhd/i.test(name);
-  const has60 = /60\s*(帧|fps|hz)/i.test(name);
-  const hasHigh = /高码|原盘|remux|蓝光|hq/i.test(name);
-  const hasHdr = /hdr/i.test(name);
-  const has1080 = /1080p?/i.test(name);
-  if (has4k && has60 && hasHigh) return 400;
-  if (has4k && has60) return 300;
-  if (has4k && hasHigh) return 250;
-  if (has4k && hasHdr) return 230;
-  if (has4k) return 220;
-  if (has1080) return 200;
-  return 150;
 }
 
 function splitParentPath(relPath: string, fileName: string): string {
@@ -173,15 +157,7 @@ function buildFolderTree(allFiles: ShareFileItem[]): {
         liftedSubs.push(...ch.allSubtitles);
         return false;
       })
-      .sort((a, b) => {
-        const scoreDiff = folderPriorityScore(b.name) - folderPriorityScore(a.name);
-        if (scoreDiff !== 0) return scoreDiff;
-        const avgA = a.totalVideos > 0 ? a.totalSize / a.totalVideos : 0;
-        const avgB = b.totalVideos > 0 ? b.totalSize / b.totalVideos : 0;
-        const avgDiff = avgB - avgA;
-        if (avgDiff !== 0) return avgDiff;
-        return naturalCompare(a.name, b.name);
-      });
+      .sort((a, b) => naturalCompare(a.name, b.name));
     const sortedFiles = [...m.files].sort((a, b) =>
       naturalCompare(a.file_name || a.rel_path, b.file_name || b.rel_path)
     );
@@ -775,7 +751,7 @@ export const ShareFileBrowser = React.memo<ShareFileBrowserProps>(({
           {hasFolders ? ` · ${allFolderPaths.length} 个文件夹` : ''}
           {allSubtitles.length > 0 ? ` · ${allSubtitles.length} 个外挂字幕` : ''}
           {mode === 'bind-source'
-            ? ' · 已优先置顶 4K 60Hz 高码目录，请选择要绑定的目录'
+            ? ' · 已按自然顺序排列，请选择要绑定的目录'
             : ' · 点任一集秒播，播放器内自动带出同文件夹选集'}
         </span>
 

@@ -280,6 +280,7 @@ export interface MediaEpisode {
   still_path: string;
   quark_fid: string;
   file_name: string;
+  folder_name?: string;
   file_size: number;
   created_at: number;
 }

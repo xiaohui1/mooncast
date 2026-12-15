@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mooncast/internal/database"
@@ -178,18 +179,145 @@ func extractSeasonAndEpisode(relPath, fileName string) (season int, epNum int, i
 	return se, ep, false
 }
 
-// dedupeTrackCandidates 按 S%02dE%02d 与文件名去重，优先保留高画质大体积的排序靠前候选。
-func dedupeTrackCandidates(candidates []quark.ShareFileItem, existingNames, existingEpKeys map[string]struct{}) []quark.ShareFileItem {
-	if existingNames == nil {
-		existingNames = make(map[string]struct{}, len(candidates))
+func isASCIIDigit(c byte) bool {
+	return c >= '0' && c <= '9'
+}
+
+func compareNatural(a, b string) int {
+	ia, ib := 0, 0
+	for ia < len(a) && ib < len(b) {
+		if isASCIIDigit(a[ia]) && isASCIIDigit(b[ib]) {
+			startA, startB := ia, ib
+			for ia < len(a) && isASCIIDigit(a[ia]) {
+				ia++
+			}
+			for ib < len(b) && isASCIIDigit(b[ib]) {
+				ib++
+			}
+			rawA, rawB := a[startA:ia], b[startB:ib]
+			trimA, trimB := strings.TrimLeft(rawA, "0"), strings.TrimLeft(rawB, "0")
+			if len(trimA) != len(trimB) {
+				if len(trimA) < len(trimB) {
+					return -1
+				}
+				return 1
+			}
+			if trimA != trimB {
+				if trimA < trimB {
+					return -1
+				}
+				return 1
+			}
+			if len(rawA) != len(rawB) {
+				if len(rawA) < len(rawB) {
+					return -1
+				}
+				return 1
+			}
+			continue
+		}
+		ca, cb := a[ia], b[ib]
+		la, lb := ca, cb
+		if la >= 'A' && la <= 'Z' {
+			la += 'a' - 'A'
+		}
+		if lb >= 'A' && lb <= 'Z' {
+			lb += 'a' - 'A'
+		}
+		if la != lb {
+			if la < lb {
+				return -1
+			}
+			return 1
+		}
+		if ca != cb {
+			if ca < cb {
+				return -1
+			}
+			return 1
+		}
+		ia++
+		ib++
+	}
+	if len(a)-ia != len(b)-ib {
+		if len(a)-ia < len(b)-ib {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func sortShareItemsNatural(items []quark.ShareFileItem, subPrefix string) {
+	if len(items) <= 1 {
+		return
+	}
+	type sortKey struct {
+		subDir string
+		season int
+		epNum  int
+	}
+	keys := make(map[string]sortKey, len(items))
+	for _, it := range items {
+		k := it.RelPath + "\x00" + it.FileName
+		if _, ok := keys[k]; ok {
+			continue
+		}
+		se, ep, isSpecial := extractSeasonAndEpisode(it.RelPath, it.FileName)
+		if isSpecial {
+			ep = 0
+		}
+		keys[k] = sortKey{
+			subDir: quark.RelativeSubDir(it.RelPath, subPrefix),
+			season: se,
+			epNum:  ep,
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		ki := keys[items[i].RelPath+"\x00"+items[i].FileName]
+		kj := keys[items[j].RelPath+"\x00"+items[j].FileName]
+		if ki.subDir != kj.subDir {
+			return compareNatural(ki.subDir, kj.subDir) < 0
+		}
+		if ki.season != kj.season {
+			return ki.season < kj.season
+		}
+		if ki.epNum != kj.epNum {
+			return ki.epNum < kj.epNum
+		}
+		return compareNatural(items[i].FileName, items[j].FileName) < 0
+	})
+}
+
+func fileSizeKey(name string, size int64) string {
+	return fmt.Sprintf("%s|%d", name, size)
+}
+
+// dedupeTrackCandidates 按相对路径、S%02dE%02d 与根目录文件名去重，优先保留高画质大体积的排序靠前候选。
+func dedupeTrackCandidates(candidates []quark.ShareFileItem, subPrefix string, existingRelKeys, existingEpKeys, existingRootNames map[string]struct{}) []quark.ShareFileItem {
+	if existingRelKeys == nil {
+		existingRelKeys = make(map[string]struct{}, len(candidates))
 	}
 	if existingEpKeys == nil {
 		existingEpKeys = make(map[string]struct{}, len(candidates))
 	}
+	if existingRootNames == nil {
+		existingRootNames = make(map[string]struct{}, len(candidates))
+	}
 	var toSave []quark.ShareFileItem
 	for _, it := range candidates {
-		if _, ok := existingNames[it.FileName]; ok {
+		subDir := quark.RelativeSubDir(it.RelPath, subPrefix)
+		relKey := it.FileName
+		if subDir != "" {
+			relKey = subDir + "/" + it.FileName
+		}
+		if _, ok := existingRelKeys[relKey]; ok {
 			continue
+		}
+		if subDir == "" {
+			if _, ok := existingRootNames[it.FileName]; ok {
+				continue
+			}
 		}
 		se, ep, isSpecial := extractSeasonAndEpisode(it.RelPath, it.FileName)
 		if !isSpecial && ep > 0 {
@@ -198,8 +326,12 @@ func dedupeTrackCandidates(candidates []quark.ShareFileItem, existingNames, exis
 				continue
 			}
 			existingEpKeys[key] = struct{}{}
+		} else if isSpecial && (subDir == "" || se == 1) {
+			if _, ok := existingRootNames[it.FileName]; ok {
+				continue
+			}
 		}
-		existingNames[it.FileName] = struct{}{}
+		existingRelKeys[relKey] = struct{}{}
 		toSave = append(toSave, it)
 	}
 	return toSave
@@ -379,22 +511,88 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 		return nil, err
 	}
 
-	existingItems, err := s.listDirFilesRecursive(ctx, targetDirFID, "", 0)
+	existingItems, existingDirMap, err := s.listDirTreeRecursive(ctx, targetDirFID, "", 0)
 	if err != nil {
 		return nil, err
 	}
-	existingNames := make(map[string]struct{}, len(existingItems))
+	existingRelKeys := make(map[string]struct{}, len(existingItems))
+	existingRootNames := make(map[string]struct{}, len(existingItems))
 	existingEpKeys := make(map[string]struct{}, len(existingItems))
 	existingIDs := make(map[string]struct{}, len(existingItems))
 	for _, it := range existingItems {
 		if it.IsDir {
 			continue
 		}
-		existingNames[it.Name] = struct{}{}
+		rel := strings.Trim(strings.ReplaceAll(it.RelPath, "\\", "/"), "/")
+		if rel != "" {
+			existingRelKeys[rel] = struct{}{}
+		}
+		if quark.DirOfRelPath(rel) == "" {
+			existingRootNames[it.Name] = struct{}{}
+		}
 		existingIDs[it.ID] = struct{}{}
-		se, ep, isSpecial := extractSeasonAndEpisode(it.RelPath, it.Name)
-		if !isSpecial && ep > 0 {
-			existingEpKeys[fmt.Sprintf("S%02dE%02d", se, ep)] = struct{}{}
+		if quark.IsVideoFilename(it.Name) {
+			se, ep, isSpecial := extractSeasonAndEpisode(it.RelPath, it.Name)
+			if !isSpecial && ep > 0 {
+				existingEpKeys[fmt.Sprintf("S%02dE%02d", se, ep)] = struct{}{}
+			}
+		}
+	}
+
+	dbFIDs := make(map[string]struct{})
+	dbBaseCount := 0
+	reconciledCount := 0
+	if sub.MediaItemID > 0 {
+		dbEps, _ := s.db.ListMediaEpisodes(ctx, sub.MediaItemID)
+		dbBaseCount = len(dbEps)
+		dbFIDs = make(map[string]struct{}, len(dbEps)+len(existingItems))
+		for _, ep := range dbEps {
+			if ep.QuarkFID != "" {
+				dbFIDs[ep.QuarkFID] = struct{}{}
+			}
+			if ep.EpisodeNum > 0 && ep.SeasonNum > 0 {
+				existingEpKeys[fmt.Sprintf("S%02dE%02d", ep.SeasonNum, ep.EpisodeNum)] = struct{}{}
+			}
+			if ep.FileName != "" {
+				folder := strings.Trim(strings.ReplaceAll(ep.FolderName, "\\", "/"), "/")
+				if folder != "" {
+					existingRelKeys[folder+"/"+ep.FileName] = struct{}{}
+				} else {
+					existingRelKeys[ep.FileName] = struct{}{}
+					existingRootNames[ep.FileName] = struct{}{}
+				}
+			}
+		}
+		// DB 缺集自愈对账：网盘已有视频但 DB 缺失时立即补录
+		for _, it := range existingItems {
+			if it.IsDir || !quark.IsVideoFilename(it.Name) {
+				continue
+			}
+			if _, ok := dbFIDs[it.ID]; ok {
+				continue
+			}
+			se, epNum, isSpecial := extractSeasonAndEpisode(it.RelPath, it.Name)
+			if isSpecial {
+				epNum = 0
+			}
+			epTitle := strings.TrimSpace(strings.TrimSuffix(it.Name, filepath.Ext(it.Name)))
+			if epNum > 0 {
+				epTitle = fmt.Sprintf("第%d集", epNum)
+			}
+			if _, ierr := s.db.InsertMediaEpisode(ctx, &database.MediaEpisode{
+				MediaItemID:  sub.MediaItemID,
+				SeasonNum:    se,
+				EpisodeNum:   epNum,
+				Title:        epTitle,
+				QuarkFID:     it.ID,
+				ParentDirFID: targetDirFID,
+				FolderName:   quark.DirOfRelPath(it.RelPath),
+				FileName:     it.Name,
+				FileSize:     it.Size,
+			}); ierr == nil {
+				dbFIDs[it.ID] = struct{}{}
+				reconciledCount++
+			}
 		}
 	}
 
@@ -403,19 +601,26 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 		incRe, _ = regexp.Compile(sub.IncludeRegex)
 	}
 
-	subPrefix := strings.Trim(strings.TrimSpace(sub.ShareSubPath), "/")
+	subPrefix := strings.Trim(strings.ReplaceAll(strings.TrimSpace(sub.ShareSubPath), "\\", "/"), "/")
 	candidates := selectTrackCandidates(shareItems, subPrefix, incRe)
-	toSave := dedupeTrackCandidates(candidates, existingNames, existingEpKeys)
+	toSave := dedupeTrackCandidates(candidates, subPrefix, existingRelKeys, existingEpKeys, existingRootNames)
 
 	var addedFiles []string
+	newlyInsertedCount := 0
 	if len(toSave) > 0 {
+		sortShareItemsNatural(toSave, subPrefix)
+		relPathBySizeKey := make(map[string]string, len(toSave))
 		relPathByName := make(map[string]string, len(toSave))
 		for _, ts := range toSave {
+			sk := fileSizeKey(ts.FileName, ts.Size)
+			if _, ok := relPathBySizeKey[sk]; !ok {
+				relPathBySizeKey[sk] = ts.RelPath
+			}
 			if _, ok := relPathByName[ts.FileName]; !ok {
 				relPathByName[ts.FileName] = ts.RelPath
 			}
 		}
-		savedTopFIDs, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, toSave)
+		savedTopFIDs, err := s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, subPrefix, toSave, existingDirMap, shareItems)
 		if err != nil {
 			sub.LastCheckAt = time.Now().Unix()
 			sub.LastStatus = "转存失败: " + err.Error()
@@ -426,20 +631,25 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 		for _, id := range savedTopFIDs {
 			savedSet[id] = struct{}{}
 		}
-		afterItems, _ := s.listDirFilesRecursive(ctx, targetDirFID, "", 0)
+		afterItems, _, _ := s.listDirTreeRecursive(ctx, targetDirFID, "", 0)
 		for _, it := range afterItems {
 			if it.IsDir || !quark.IsVideoFilename(it.Name) {
+				continue
+			}
+			if _, inDB := dbFIDs[it.ID]; inDB {
 				continue
 			}
 			_, isSavedDirect := savedSet[it.ID]
 			_, isSavedParent := savedSet[it.ParentDirFID]
 			_, wasExisting := existingIDs[it.ID]
-			if !isSavedDirect && !isSavedParent && (it.ParentDirFID == targetDirFID || wasExisting) {
+			if !isSavedDirect && !isSavedParent && wasExisting {
 				continue
 			}
 			rel := it.RelPath
-			if d := path.Dir(strings.Trim(rel, "/")); d == "" || d == "." {
-				if shareRel := relPathByName[it.Name]; shareRel != "" {
+			if quark.DirOfRelPath(rel) == "" {
+				if shareRel := relPathBySizeKey[fileSizeKey(it.Name, it.Size)]; shareRel != "" {
+					rel = shareRel
+				} else if shareRel := relPathByName[it.Name]; shareRel != "" {
 					rel = shareRel
 				}
 			}
@@ -455,28 +665,42 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 				if epNum > 0 {
 					epTitle = fmt.Sprintf("第%d集", epNum)
 				}
-				_, _ = s.db.InsertMediaEpisode(ctx, &database.MediaEpisode{
+				if _, ierr := s.db.InsertMediaEpisode(ctx, &database.MediaEpisode{
 					MediaItemID:  sub.MediaItemID,
 					SeasonNum:    se,
 					EpisodeNum:   epNum,
 					Title:        epTitle,
 					QuarkFID:     it.ID,
 					ParentDirFID: targetDirFID,
+					FolderName:   quark.DirOfRelPath(it.RelPath),
 					FileName:     finalName,
 					FileSize:     it.Size,
-				})
+				}); ierr == nil {
+					dbFIDs[it.ID] = struct{}{}
+					newlyInsertedCount++
+				}
 			}
-		}
-		if sub.MediaItemID > 0 && len(addedFiles) > 0 {
-			_ = s.db.NormalizeTVEpisodeTitles(ctx, sub.MediaItemID)
 		}
 	}
 
+	if sub.MediaItemID > 0 && (len(addedFiles) > 0 || reconciledCount > 0) {
+		_ = s.db.NormalizeTVEpisodeTitles(ctx, sub.MediaItemID)
+	}
+
 	sub.LastCheckAt = time.Now().Unix()
-	sub.LastEpisodeCount += len(addedFiles)
-	if len(addedFiles) > 0 {
-		sub.LastStatus = fmt.Sprintf("本次更新 %d 集（%s）", len(addedFiles), time.Now().Format("01-02 15:04"))
+	if sub.MediaItemID > 0 {
+		sub.LastEpisodeCount = dbBaseCount + reconciledCount + newlyInsertedCount
 	} else {
+		sub.LastEpisodeCount += len(addedFiles)
+	}
+	switch {
+	case len(addedFiles) > 0 && reconciledCount > 0:
+		sub.LastStatus = fmt.Sprintf("本次更新 %d 集，补录 %d 集（%s）", len(addedFiles), reconciledCount, time.Now().Format("01-02 15:04"))
+	case len(addedFiles) > 0:
+		sub.LastStatus = fmt.Sprintf("本次更新 %d 集（%s）", len(addedFiles), time.Now().Format("01-02 15:04"))
+	case reconciledCount > 0:
+		sub.LastStatus = fmt.Sprintf("自愈补录 %d 集（%s）", reconciledCount, time.Now().Format("01-02 15:04"))
+	default:
 		sub.LastStatus = fmt.Sprintf("已是最新（%s）", time.Now().Format("01-02 15:04"))
 	}
 	_, _ = s.db.UpsertSubscription(ctx, sub)
@@ -513,12 +737,13 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 		return nil, err
 	}
 
-	subPrefix := strings.Trim(newSubPath, "/")
+	subPrefix := strings.Trim(strings.ReplaceAll(newSubPath, "\\", "/"), "/")
 	candidates := selectTrackCandidates(shareItems, subPrefix, incRe)
-	toSave := dedupeTrackCandidates(candidates, nil, nil)
+	toSave := dedupeTrackCandidates(candidates, subPrefix, nil, nil, nil)
 	if len(toSave) == 0 {
 		return nil, fmt.Errorf("新分享源所选目录下未找到可转存的视频文件，旧收藏已保留")
 	}
+	sortShareItemsNatural(toSave, subPrefix)
 
 	saveBatch := make([]quark.ShareFileItem, 0, len(toSave)+16)
 	saveBatch = append(saveBatch, toSave...)
@@ -540,7 +765,7 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 		seenSub[it.FID] = struct{}{}
 		saveBatch = append(saveBatch, it)
 		subCount++
-		if subCount >= 50 {
+		if subCount >= 200 {
 			break
 		}
 	}
@@ -582,8 +807,7 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 	}
 	newDirFID := newFolder.ID
 
-	savedTopFIDs, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, newDirFID, saveBatch)
-	if err != nil {
+	if _, err = s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, newDirFID, subPrefix, saveBatch, nil, shareItems); err != nil {
 		if newDirFID != "" {
 			fid := newDirFID
 			go func() {
@@ -597,26 +821,14 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 		return nil, err
 	}
 
-	savedSet := make(map[string]struct{}, len(savedTopFIDs))
-	for _, id := range savedTopFIDs {
-		savedSet[id] = struct{}{}
-	}
 	listNewVideos := func() []trackedFileItem {
-		afterItems, _ := s.listDirFilesRecursive(ctx, newDirFID, "", 0)
-		var matched, all []trackedFileItem
+		afterItems, _, _ := s.listDirTreeRecursive(ctx, newDirFID, "", 0)
+		var all []trackedFileItem
 		for _, it := range afterItems {
 			if it.IsDir || !quark.IsVideoFilename(it.Name) {
 				continue
 			}
 			all = append(all, it)
-			_, isDirect := savedSet[it.ID]
-			_, isParent := savedSet[it.ParentDirFID]
-			if isDirect || isParent {
-				matched = append(matched, it)
-			}
-		}
-		if len(matched) > 0 {
-			return matched
 		}
 		return all
 	}
@@ -641,23 +853,24 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 	}
 
 	addedFiles := make([]string, 0, len(matchedVideos))
-	if sub.MediaItemID > 0 {
-		if err := s.db.DeleteMediaEpisodesByItem(ctx, sub.MediaItemID); err != nil {
-			return nil, err
-		}
-		_ = s.db.DeleteSubtitleBindingsByMediaKey(ctx, sub.UserID, fmt.Sprintf("lib:%d", sub.MediaItemID))
-		_ = s.db.DeleteSubtitleBindingsByMediaKey(ctx, sub.UserID, fmt.Sprintf("library:%d", sub.MediaItemID))
-	}
+	relPathBySizeKey := make(map[string]string, len(toSave))
 	relPathByName := make(map[string]string, len(toSave))
 	for _, ts := range toSave {
+		sk := fileSizeKey(ts.FileName, ts.Size)
+		if _, ok := relPathBySizeKey[sk]; !ok {
+			relPathBySizeKey[sk] = ts.RelPath
+		}
 		if _, ok := relPathByName[ts.FileName]; !ok {
 			relPathByName[ts.FileName] = ts.RelPath
 		}
 	}
+	var epsToSave []database.MediaEpisode
 	for _, it := range matchedVideos {
 		rel := it.RelPath
-		if d := path.Dir(strings.Trim(rel, "/")); d == "" || d == "." {
-			if shareRel := relPathByName[it.Name]; shareRel != "" {
+		if quark.DirOfRelPath(rel) == "" {
+			if shareRel := relPathBySizeKey[fileSizeKey(it.Name, it.Size)]; shareRel != "" {
+				rel = shareRel
+			} else if shareRel := relPathByName[it.Name]; shareRel != "" {
 				rel = shareRel
 			}
 		}
@@ -672,20 +885,25 @@ func (s *Scheduler) ReplaceSourceFull(ctx context.Context, sub *database.TVSubsc
 			if epNum > 0 {
 				epTitle = fmt.Sprintf("第%d集", epNum)
 			}
-			_, _ = s.db.InsertMediaEpisode(ctx, &database.MediaEpisode{
+			epsToSave = append(epsToSave, database.MediaEpisode{
 				MediaItemID:  sub.MediaItemID,
 				SeasonNum:    se,
 				EpisodeNum:   epNum,
 				Title:        epTitle,
 				QuarkFID:     it.ID,
 				ParentDirFID: newDirFID,
+				FolderName:   quark.DirOfRelPath(it.RelPath),
 				FileName:     finalName,
 				FileSize:     it.Size,
 			})
 		}
 	}
 	if sub.MediaItemID > 0 {
-		_ = s.db.NormalizeTVEpisodeTitles(ctx, sub.MediaItemID)
+		_ = s.db.DeleteSubtitleBindingsByMediaKey(ctx, sub.UserID, fmt.Sprintf("lib:%d", sub.MediaItemID))
+		_ = s.db.DeleteSubtitleBindingsByMediaKey(ctx, sub.UserID, fmt.Sprintf("library:%d", sub.MediaItemID))
+		if _, err := s.db.SaveMediaEpisodesBatch(ctx, sub.MediaItemID, epsToSave, true, true); err != nil {
+			return nil, err
+		}
 		if err := s.db.UpdateMediaItemSourceAndDir(ctx, sub.MediaItemID, newURL, newPwd, newSubPath, newDirFID); err != nil {
 			return nil, err
 		}
@@ -734,13 +952,75 @@ type trackedFileItem struct {
 	ParentDirFID string
 }
 
-func (s *Scheduler) listDirFilesRecursive(ctx context.Context, dirFID, prefix string, depth int) ([]trackedFileItem, error) {
+func (s *Scheduler) listDirTreeRecursive(ctx context.Context, dirFID, prefix string, depth int) ([]trackedFileItem, map[string]string, error) {
 	items, err := s.quark.ListFiles(ctx, dirFID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	dirMap := map[string]string{prefix: dirFID}
+
+	type subJob struct {
+		idx     int
+		dirID   string
+		relPath string
+	}
+	var subJobs []subJob
+	slotJobIdx := make([]int, len(items))
+	for i := range slotJobIdx {
+		slotJobIdx[i] = -1
+	}
+	for i, it := range items {
+		if it.IsDir {
+			relPath := path.Join(prefix, it.Name)
+			dirMap[relPath] = it.ID
+			if depth < 4 {
+				slotJobIdx[i] = len(subJobs)
+				subJobs = append(subJobs, subJob{idx: len(subJobs), dirID: it.ID, relPath: relPath})
+			}
+		}
+	}
+
+	subResults := make([][]trackedFileItem, len(subJobs))
+	subDirMaps := make([]map[string]string, len(subJobs))
+	if len(subJobs) == 1 {
+		sub, subDirs, serr := s.listDirTreeRecursive(ctx, subJobs[0].dirID, subJobs[0].relPath, depth+1)
+		if serr == nil {
+			subResults[0] = sub
+			subDirMaps[0] = subDirs
+		}
+	} else if len(subJobs) > 1 {
+		jobs := make(chan subJob, len(subJobs))
+		for _, job := range subJobs {
+			jobs <- job
+		}
+		close(jobs)
+
+		workers := 4
+		if len(subJobs) < workers {
+			workers = len(subJobs)
+		}
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for job := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					sub, subDirs, serr := s.listDirTreeRecursive(ctx, job.dirID, job.relPath, depth+1)
+					if serr == nil {
+						subResults[job.idx] = sub
+						subDirMaps[job.idx] = subDirs
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
 	var out []trackedFileItem
-	for _, it := range items {
+	for i, it := range items {
 		relPath := path.Join(prefix, it.Name)
 		if !it.IsDir {
 			out = append(out, trackedFileItem{
@@ -748,12 +1028,17 @@ func (s *Scheduler) listDirFilesRecursive(ctx context.Context, dirFID, prefix st
 				RelPath:      relPath,
 				ParentDirFID: dirFID,
 			})
-		} else if depth < 4 {
-			sub, err := s.listDirFilesRecursive(ctx, it.ID, relPath, depth+1)
-			if err == nil {
-				out = append(out, sub...)
+		} else if j := slotJobIdx[i]; j >= 0 {
+			out = append(out, subResults[j]...)
+			for k, v := range subDirMaps[j] {
+				dirMap[k] = v
 			}
 		}
 	}
-	return out, nil
+	return out, dirMap, nil
+}
+
+func (s *Scheduler) listDirFilesRecursive(ctx context.Context, dirFID, prefix string, depth int) ([]trackedFileItem, error) {
+	items, _, err := s.listDirTreeRecursive(ctx, dirFID, prefix, depth)
+	return items, err
 }

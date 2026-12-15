@@ -280,6 +280,9 @@ func (d *DB) migrate() error {
 	if err := d.ensureColumn("media_episodes", "parent_dir_fid", `TEXT NOT NULL DEFAULT ""`); err != nil {
 		return err
 	}
+	if err := d.ensureColumn("media_episodes", "folder_name", `TEXT NOT NULL DEFAULT ""`); err != nil {
+		return err
+	}
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_media_user ON media_items(user_id, updated_at DESC)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_sub_user ON tv_subscriptions(user_id, id DESC)`)
 	defaults := map[string]string{
@@ -791,6 +794,7 @@ type MediaEpisode struct {
 	StillPath    string `json:"still_path"`
 	QuarkFID     string `json:"quark_fid"`
 	ParentDirFID string `json:"parent_dir_fid,omitempty"`
+	FolderName   string `json:"folder_name,omitempty"`
 	FileName     string `json:"file_name"`
 	FileSize     int64  `json:"file_size"`
 	CreatedAt    int64  `json:"created_at"`
@@ -906,15 +910,70 @@ func (d *DB) InsertMediaEpisode(ctx context.Context, ep *MediaEpisode) (int64, e
 		ep.CreatedAt = time.Now().Unix()
 	}
 	res, err := d.sql.ExecContext(ctx,
-		`INSERT INTO media_episodes(media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, file_name, file_size, created_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		ep.MediaItemID, ep.SeasonNum, ep.EpisodeNum, ep.Title, ep.Overview, ep.StillPath, ep.QuarkFID, ep.ParentDirFID, ep.FileName, ep.FileSize, ep.CreatedAt)
+		`INSERT INTO media_episodes(media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, folder_name, file_name, file_size, created_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		ep.MediaItemID, ep.SeasonNum, ep.EpisodeNum, ep.Title, ep.Overview, ep.StillPath, ep.QuarkFID, ep.ParentDirFID, ep.FolderName, ep.FileName, ep.FileSize, ep.CreatedAt)
 	if err != nil {
 		return 0, err
 	}
 	id, err := res.LastInsertId()
 	ep.ID = id
 	return id, err
+}
+
+// SaveMediaEpisodesBatch 在单个 SQLite 事务内批量写入剧集（可选全量替换与规范化多季标题），返回入库后的完整剧集列表。
+func (d *DB) SaveMediaEpisodesBatch(ctx context.Context, mediaItemID int64, eps []MediaEpisode, replaceAll bool, normalizeTV bool) ([]MediaEpisode, error) {
+	if mediaItemID <= 0 {
+		return nil, nil
+	}
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if replaceAll {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_episodes WHERE media_item_id=?`, mediaItemID); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(eps) > 0 {
+		stmt, err := tx.PrepareContext(ctx,
+			`INSERT INTO media_episodes(media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, folder_name, file_name, file_size, created_at)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().Unix()
+		for i := range eps {
+			ep := eps[i]
+			if ep.MediaItemID == 0 {
+				ep.MediaItemID = mediaItemID
+			}
+			if ep.CreatedAt == 0 {
+				ep.CreatedAt = now
+			}
+			if _, err := stmt.ExecContext(ctx, ep.MediaItemID, ep.SeasonNum, ep.EpisodeNum, ep.Title, ep.Overview, ep.StillPath, ep.QuarkFID, ep.ParentDirFID, ep.FolderName, ep.FileName, ep.FileSize, ep.CreatedAt); err != nil {
+				_ = stmt.Close()
+				return nil, err
+			}
+		}
+		if err := stmt.Close(); err != nil {
+			return nil, err
+		}
+	}
+
+	if normalizeTV {
+		if err := normalizeTVEpisodeTitlesExec(ctx, tx, mediaItemID); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return d.ListMediaEpisodes(ctx, mediaItemID)
 }
 
 func (d *DB) ListMediaItems(ctx context.Context, userID int64, mediaType, q string) ([]MediaItem, error) {
@@ -976,7 +1035,7 @@ func (d *DB) GetMediaItem(ctx context.Context, id int64) (*MediaItem, error) {
 
 func (d *DB) ListMediaEpisodes(ctx context.Context, mediaItemID int64) ([]MediaEpisode, error) {
 	rows, err := d.sql.QueryContext(ctx,
-		`SELECT id, media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, file_name, file_size, created_at
+		`SELECT id, media_item_id, season_num, episode_num, title, overview, still_path, quark_fid, parent_dir_fid, folder_name, file_name, file_size, created_at
 		 FROM media_episodes WHERE media_item_id=? ORDER BY season_num ASC, episode_num ASC, id ASC`, mediaItemID)
 	if err != nil {
 		return nil, err
@@ -985,7 +1044,7 @@ func (d *DB) ListMediaEpisodes(ctx context.Context, mediaItemID int64) ([]MediaE
 	var out []MediaEpisode
 	for rows.Next() {
 		var e MediaEpisode
-		if err := rows.Scan(&e.ID, &e.MediaItemID, &e.SeasonNum, &e.EpisodeNum, &e.Title, &e.Overview, &e.StillPath, &e.QuarkFID, &e.ParentDirFID, &e.FileName, &e.FileSize, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.MediaItemID, &e.SeasonNum, &e.EpisodeNum, &e.Title, &e.Overview, &e.StillPath, &e.QuarkFID, &e.ParentDirFID, &e.FolderName, &e.FileName, &e.FileSize, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

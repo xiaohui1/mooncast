@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,7 @@ func (c *Client) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		parent = "0"
 	}
 	var items []domain.FileItem
+	seen := make(map[string]struct{})
 	for page := 1; ; page++ {
 		params := url.Values{
 			"pdir_fid":             {parent},
@@ -78,16 +80,31 @@ func (c *Client) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 			"fetch_risk_file_name": {"1"},
 		}
 		var data listData
-		if _, err := c.apiRequest(ctx, http.MethodGet, pathList, params, nil, &data); err != nil {
+		env, err := c.apiRequest(ctx, http.MethodGet, pathList, params, nil, &data)
+		if err != nil {
 			return nil, err
 		}
 		if len(data.List) == 0 {
 			break
 		}
+		added := 0
 		for _, e := range data.List {
+			if e.FID != "" {
+				if _, ok := seen[e.FID]; ok {
+					continue
+				}
+				seen[e.FID] = struct{}{}
+			}
 			items = append(items, e.toFileItem())
+			added++
 		}
-		if len(data.List) < listPageSize {
+		var meta struct {
+			Total int `json:"_total"`
+		}
+		if env != nil && len(env.Metadata) > 0 {
+			_ = json.Unmarshal(env.Metadata, &meta)
+		}
+		if len(data.List) == 0 || added == 0 || (meta.Total > 0 && len(items) >= meta.Total) || (meta.Total == 0 && len(data.List) < listPageSize) {
 			break
 		}
 	}
@@ -270,24 +287,34 @@ func (c *Client) collectRecycleRecordIDs(ctx context.Context, fileIDs []string) 
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		matched := map[string]string{}
+		fetched := 0
 		for page := 1; ; page++ {
 			params := url.Values{
-				"_page": {strconv.Itoa(page)},
-				"_size": {strconv.Itoa(listPageSize)},
+				"_page":        {strconv.Itoa(page)},
+				"_size":        {strconv.Itoa(listPageSize)},
+				"_fetch_total": {"1"},
 			}
 			var data listData
-			if _, err := c.apiRequest(ctx, http.MethodGet, pathRecycleList, params, nil, &data); err != nil {
+			env, err := c.apiRequest(ctx, http.MethodGet, pathRecycleList, params, nil, &data)
+			if err != nil {
 				return nil, err
 			}
 			if len(data.List) == 0 {
 				break
 			}
+			fetched += len(data.List)
 			for _, e := range data.List {
 				if _, ok := targets[e.FID]; ok && e.RecordID != "" {
 					matched[e.FID] = e.RecordID
 				}
 			}
-			if len(matched) >= len(targets) || len(data.List) < listPageSize {
+			var meta struct {
+				Total int `json:"_total"`
+			}
+			if env != nil && len(env.Metadata) > 0 {
+				_ = json.Unmarshal(env.Metadata, &meta)
+			}
+			if len(matched) >= len(targets) || (meta.Total > 0 && fetched >= meta.Total) || (meta.Total == 0 && len(data.List) < listPageSize) {
 				break
 			}
 		}
@@ -474,6 +501,83 @@ func (c *Client) EnsureDirPath(ctx context.Context, dirPath string) (string, err
 		c.mu.Lock()
 		c.dirCache[builtPath] = foundID
 		c.mu.Unlock()
+		curID = foundID
+	}
+	return curID, nil
+}
+
+// EnsureSubDirPath 在指定根目录 FID 下逐级查找或创建相对子目录，返回最终子目录 FID。
+func (c *Client) EnsureSubDirPath(ctx context.Context, rootDirFID, relDir string, cache map[string]string) (string, error) {
+	curID := strings.TrimSpace(rootDirFID)
+	clean := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relDir), "\\", "/"), "/")
+	if clean == "" || curID == "" {
+		return curID, nil
+	}
+	rawSegs := strings.Split(clean, "/")
+	segs := make([]string, 0, len(rawSegs))
+	for _, s := range rawSegs {
+		s = strings.TrimSpace(s)
+		if s == "" || s == "." || s == ".." {
+			continue
+		}
+		segs = append(segs, s)
+	}
+	if len(segs) == 0 {
+		return curID, nil
+	}
+	builtRel := ""
+	for _, seg := range segs {
+		parentRel := builtRel
+		builtRel = path.Join(parentRel, seg)
+		if cache != nil {
+			if cachedID := strings.TrimSpace(cache[builtRel]); cachedID != "" {
+				curID = cachedID
+				continue
+			}
+			if cache["__listed__:"+curID] == "1" {
+				created, err := c.CreateFolder(ctx, curID, seg)
+				if err != nil {
+					return "", err
+				}
+				foundID := created.ID
+				if foundID != "" {
+					cache[builtRel] = foundID
+					cache["__listed__:"+foundID] = "1"
+				}
+				curID = foundID
+				continue
+			}
+		}
+		items, err := c.ListFiles(ctx, curID)
+		if err != nil {
+			return "", err
+		}
+		if cache != nil {
+			cache["__listed__:"+curID] = "1"
+		}
+		foundID := ""
+		for _, it := range items {
+			if !it.IsDir {
+				continue
+			}
+			if cache != nil {
+				cache[path.Join(parentRel, it.Name)] = it.ID
+			}
+			if it.Name == seg && foundID == "" {
+				foundID = it.ID
+			}
+		}
+		if foundID == "" {
+			created, err := c.CreateFolder(ctx, curID, seg)
+			if err != nil {
+				return "", err
+			}
+			foundID = created.ID
+			if cache != nil && foundID != "" {
+				cache[builtRel] = foundID
+				cache["__listed__:"+foundID] = "1"
+			}
+		}
 		curID = foundID
 	}
 	return curID, nil

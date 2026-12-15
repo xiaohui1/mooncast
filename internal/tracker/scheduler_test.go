@@ -149,7 +149,7 @@ func TestDedupeTrackCandidates(t *testing.T) {
 		{FID: "sp2", RelPath: "SP2", FileName: "Special_Trailer.mp4", IsVideo: true, Size: 90 << 20},
 	}, "", nil)
 
-	got := dedupeTrackCandidates(candidates, nil, nil)
+	got := dedupeTrackCandidates(candidates, "", nil, nil, nil)
 	if len(got) != 3 {
 		t.Fatalf("expected 3 deduped candidates (E01, E02, Trailer), got %d (%+v)", len(got), got)
 	}
@@ -158,9 +158,9 @@ func TestDedupeTrackCandidates(t *testing.T) {
 	}
 
 	// 验证传入已有集合时跳过已存在的集数和文件名
-	existingNames := map[string]struct{}{"Special_Trailer.mp4": {}}
+	existingRootNames := map[string]struct{}{"Special_Trailer.mp4": {}}
 	existingEpKeys := map[string]struct{}{"S01E01": {}}
-	gotIncremental := dedupeTrackCandidates(candidates, existingNames, existingEpKeys)
+	gotIncremental := dedupeTrackCandidates(candidates, "", nil, existingEpKeys, existingRootNames)
 	if len(gotIncremental) != 1 || gotIncremental[0].FID != "e2_large" {
 		t.Fatalf("expected only e2_large for incremental dedupe, got %+v", gotIncremental)
 	}
@@ -269,14 +269,14 @@ func TestDedupeTrackCandidatesMultiSeasonAndSpecial(t *testing.T) {
 		{FID: "s1e1_named", RelPath: "Season 1/Show.S01E01.mp4", FileName: "Show.S01E01.mp4", IsVideo: true, Size: 1 << 30},
 	}
 
-	// s1e1 and s1e1_named share S01E01; s2e1 has same filename "01.mp4" so existingNames skips it,
-	// while s2e1_unique ("E01.mp4" under Season 2) has key S02E01 so it does NOT collide with S01E01!
+	// s1e1 and s1e1_named share S01E01; s2e1 ("Season 2/01.mp4") has distinct subdir and key S02E01 so it is kept,
+	// while s2e1_unique ("Season 2/E01.mp4") collides on S02E01 with s2e1.
 	// sp_pilot and sp_bts have ep=0 so they do NOT collide with S01E01 or each other.
-	got := dedupeTrackCandidates(candidates, nil, nil)
+	got := dedupeTrackCandidates(candidates, "", nil, nil, nil)
 	if len(got) != 4 {
-		t.Fatalf("expected 4 candidates (s1e1, s2e1_unique, sp_pilot, sp_bts), got %d (%+v)", len(got), got)
+		t.Fatalf("expected 4 candidates (s1e1, s2e1, sp_pilot, sp_bts), got %d (%+v)", len(got), got)
 	}
-	if got[0].FID != "s1e1" || got[1].FID != "s2e1_unique" || got[2].FID != "sp_pilot" || got[3].FID != "sp_bts" {
+	if got[0].FID != "s1e1" || got[1].FID != "s2e1" || got[2].FID != "sp_pilot" || got[3].FID != "sp_bts" {
 		t.Fatalf("unexpected candidates: %+v", got)
 	}
 
@@ -285,7 +285,7 @@ func TestDedupeTrackCandidatesMultiSeasonAndSpecial(t *testing.T) {
 	got2 := dedupeTrackCandidates([]quark.ShareFileItem{
 		{FID: "s2", RelPath: "Season 2/E01.mp4", FileName: "E01.mp4", IsVideo: true},
 		{FID: "s1", RelPath: "Season 1/E01.mp4", FileName: "E01.mp4", IsVideo: true},
-	}, nil, existingEpKeys)
+	}, "", nil, existingEpKeys, nil)
 	if len(got2) != 1 || got2[0].FID != "s1" {
 		t.Fatalf("expected only Season 1 E01 kept, got %+v", got2)
 	}

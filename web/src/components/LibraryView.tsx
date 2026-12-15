@@ -4,10 +4,13 @@ import {
   Bell,
   BellOff,
   Check,
+  ChevronDown,
   Film,
+  Folder,
   FolderCheck,
   Link2,
   Loader2,
+  MapPin,
   Scissors,
   MoreHorizontal,
   Play,
@@ -25,7 +28,110 @@ import type { CloudSubtitle, MediaEpisode, MediaItem, TMDBSearchHit, WatchHistor
 import type { TheaterInput } from './PreviewTheater';
 import { MacButton, MacSegmented } from './MacControls';
 import { ReplaceSourceModal } from './ReplaceSourceModal';
+import { naturalCompare } from './ShareFileBrowser';
 import { useBackHandler } from '../utils/backHandler';
+
+const EPISODE_PAGE_SIZE = 50;
+const EP_NOISE_NUMBERS = new Set([2160, 1080, 720, 480, 264, 265]);
+
+function extractSeasonEpisode(raw: string): { season: number | null; epNum: number } | null {
+  const text = raw.trim();
+  if (!text) return null;
+
+  const cnSeason = text.match(/第\s*(\d{1,2})\s*季/);
+  const tagSeason = text.match(/(?:^|[^a-z0-9])s(\d{1,2})(?=[^a-z0-9]|$)/i);
+  const season = cnSeason
+    ? parseInt(cnSeason[1], 10)
+    : tagSeason
+      ? parseInt(tagSeason[1], 10)
+      : null;
+
+  const sxeMatch = text.match(/(?:^|[^a-z0-9])s(\d{1,2})[\s._-]*e(\d{1,4})(?=[^0-9]|$)/i);
+  if (sxeMatch) {
+    const s = parseInt(sxeMatch[1], 10);
+    const e = parseInt(sxeMatch[2], 10);
+    if (e > 0) return { season: s, epNum: e };
+  }
+
+  const cnEpMatch = text.match(/第\s*(\d{1,4})\s*[集话期]/);
+  if (cnEpMatch) {
+    const e = parseInt(cnEpMatch[1], 10);
+    if (e > 0) return { season, epNum: e };
+  }
+
+  const suffixEpMatch = text.match(/(\d{1,4})\s*[集话]/);
+  if (suffixEpMatch) {
+    const e = parseInt(suffixEpMatch[1], 10);
+    if (e > 0) return { season, epNum: e };
+  }
+
+  const epTagMatch = text.match(/(?:^|[^a-z0-9])ep?\s*(\d{1,4})(?=[^0-9]|$)/i);
+  if (epTagMatch) {
+    const e = parseInt(epTagMatch[1], 10);
+    if (e > 0 && !EP_NOISE_NUMBERS.has(e)) return { season, epNum: e };
+  }
+
+  const cleaned = text
+    .replace(/\.(?:mkv|mp4|avi|ts|m2ts|mov|wmv|flv|webm|m4v|rmvb)$/i, '')
+    .replace(/第\s*\d{1,2}\s*季/g, ' ')
+    .replace(/(?:^|[^a-z0-9])s\d{1,2}(?=[^a-z0-9]|$)/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])[48]\s*k(?![a-z])/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])(?:2160|1080|720|480|360)\s*p?(?=[^a-z0-9]|$)/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])[hx]\.?26[45](?=[^a-z0-9]|$)/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])(?:8|10|12)\s*bit(?=[^a-z0-9]|$)/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])(?:24|25|30|50|60|120)\s*fps(?=[^a-z0-9]|$)/gi, ' ')
+    .replace(/(?:^|[^a-z0-9])(?:5\.1|7\.1|2\.0)(?=[^a-z0-9]|$)/g, ' ');
+
+  const matches = cleaned.matchAll(/(?:^|[^a-z0-9])(\d{1,4})(?=[^a-z0-9]|$)/gi);
+  for (const m of matches) {
+    const rawNum = m[1];
+    const n = parseInt(rawNum, 10);
+    if (n <= 0 || EP_NOISE_NUMBERS.has(n)) continue;
+    if (rawNum.length === 4 && n >= 1900 && n <= 2099) continue;
+    return { season, epNum: n };
+  }
+
+  return null;
+}
+
+function findHistoryEpisodeIndex(
+  episodes: MediaEpisode[],
+  history: WatchHistoryItem | null
+): number {
+  if (!history || episodes.length === 0) return -1;
+
+  const fid = (history.quark_fid || '').trim();
+  if (fid) {
+    const byFid = episodes.findIndex((ep) => ep.quark_fid === fid);
+    if (byFid >= 0) return byFid;
+  }
+
+  const histName = (history.episode_name || '').trim();
+  if (!histName) return -1;
+
+  const byName = episodes.findIndex(
+    (ep) => (ep.file_name || '').trim() === histName || (ep.title || '').trim() === histName
+  );
+  if (byName >= 0) return byName;
+
+  const parsed = extractSeasonEpisode(histName);
+  if (!parsed) return -1;
+
+  if (parsed.season !== null) {
+    return episodes.findIndex(
+      (ep) =>
+        (ep.season_num > 0 ? ep.season_num : 1) === parsed.season &&
+        ep.episode_num === parsed.epNum
+    );
+  }
+
+  const s1Match = episodes.findIndex(
+    (ep) => (ep.season_num > 0 ? ep.season_num : 1) === 1 && ep.episode_num === parsed.epNum
+  );
+  if (s1Match >= 0) return s1Match;
+
+  return episodes.findIndex((ep) => ep.episode_num === parsed.epNum);
+}
 
 interface LibraryViewProps {
   refreshTrigger: number;
@@ -75,6 +181,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [selectedHit, setSelectedHit] = useState<TMDBSearchHit | null>(null);
   const [applyingMatch, setApplyingMatch] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<'all' | number>('all');
+  const [selectedFolder, setSelectedFolder] = useState<'all' | string>('all');
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
+  const folderMenuRef = useRef<HTMLDivElement | null>(null);
+  const [mobileFooterMenuOpen, setMobileFooterMenuOpen] = useState(false);
+  const mobileFooterMenuRef = useRef<HTMLDivElement | null>(null);
+  const [visibleEpCount, setVisibleEpCount] = useState<number>(EPISODE_PAGE_SIZE);
+  const pendingLocateScrollRef = useRef(false);
   const [splitModal, setSplitModal] = useState<{
     item: MediaItem;
     seasonNum: number;
@@ -111,10 +224,80 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setOverviewExpanded(false);
     setOverviewCanExpand(false);
     setSelectedSeason('all');
+    setSelectedFolder('all');
+    setFolderMenuOpen(false);
+    setMobileFooterMenuOpen(false);
+    pendingLocateScrollRef.current = false;
     if (!detail) {
       setMergedNotice(null);
     }
   }, [detail?.id]);
+
+  useEffect(() => {
+    if (!folderMenuOpen && !mobileFooterMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (folderMenuOpen && folderMenuRef.current && target && !folderMenuRef.current.contains(target)) {
+        setFolderMenuOpen(false);
+      }
+      if (
+        mobileFooterMenuOpen &&
+        mobileFooterMenuRef.current &&
+        target &&
+        !mobileFooterMenuRef.current.contains(target)
+      ) {
+        setMobileFooterMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFolderMenuOpen(false);
+        setMobileFooterMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [folderMenuOpen, mobileFooterMenuOpen]);
+
+  const { folderTabs, showFolderTabs } = useMemo(() => {
+    const eps = detail?.episodes || [];
+    const counts = new Map<string, number>();
+    let rootCount = 0;
+    for (const ep of eps) {
+      const folder = (ep.folder_name || '').trim();
+      if (!folder) {
+        rootCount += 1;
+      } else {
+        counts.set(folder, (counts.get(folder) || 0) + 1);
+      }
+    }
+    const namedTabs = Array.from(counts.entries())
+      .sort(([a], [b]) => naturalCompare(a, b))
+      .map(([name, count]) => ({ key: name, label: name, count }));
+
+    const shouldShow =
+      namedTabs.length >= 1 && (namedTabs.length >= 2 || rootCount > 0);
+    const tabs = [...namedTabs];
+    if (shouldShow && rootCount > 0) {
+      tabs.push({ key: '__root__', label: '根目录', count: rootCount });
+    }
+    return { folderTabs: tabs, showFolderTabs: shouldShow };
+  }, [detail?.episodes]);
+
+  useEffect(() => {
+    if (
+      selectedFolder !== 'all' &&
+      (!showFolderTabs || !folderTabs.some((t) => t.key === selectedFolder))
+    ) {
+      setSelectedFolder('all');
+    }
+  }, [folderTabs, showFolderTabs, selectedFolder]);
 
   const seasons = useMemo(() => {
     const eps = detail?.episodes || [];
@@ -132,10 +315,68 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [seasons, selectedSeason]);
 
   const displayedEpisodes = useMemo(() => {
-    const eps = detail?.episodes || [];
-    if (selectedSeason === 'all' || seasons.length <= 1) return eps;
-    return eps.filter((ep) => (ep.season_num > 0 ? ep.season_num : 1) === selectedSeason);
-  }, [detail?.episodes, selectedSeason, seasons.length]);
+    let eps = detail?.episodes || [];
+    if (showFolderTabs && selectedFolder !== 'all') {
+      eps = eps.filter((ep) => {
+        const folder = (ep.folder_name || '').trim();
+        return selectedFolder === '__root__' ? !folder : folder === selectedFolder;
+      });
+    }
+    if (selectedSeason !== 'all' && seasons.length > 1) {
+      eps = eps.filter((ep) => (ep.season_num > 0 ? ep.season_num : 1) === selectedSeason);
+    }
+    return eps;
+  }, [detail?.episodes, showFolderTabs, selectedFolder, selectedSeason, seasons.length]);
+
+  const activeDisplayedIdx = useMemo(
+    () => findHistoryEpisodeIndex(displayedEpisodes, detailHistory),
+    [displayedEpisodes, detailHistory]
+  );
+
+  const globalHistoryIdx = useMemo(
+    () => findHistoryEpisodeIndex(detail?.episodes || [], detailHistory),
+    [detail?.episodes, detailHistory]
+  );
+
+  useEffect(() => {
+    if (activeDisplayedIdx >= 0) {
+      setVisibleEpCount(
+        Math.max(
+          EPISODE_PAGE_SIZE,
+          Math.ceil((activeDisplayedIdx + 1) / EPISODE_PAGE_SIZE) * EPISODE_PAGE_SIZE
+        )
+      );
+    } else {
+      setVisibleEpCount(EPISODE_PAGE_SIZE);
+    }
+  }, [detail?.id, selectedSeason, selectedFolder, activeDisplayedIdx]);
+
+  const pagedEpisodes = useMemo(
+    () => displayedEpisodes.slice(0, visibleEpCount),
+    [displayedEpisodes, visibleEpCount]
+  );
+
+  const isActiveInPage = activeDisplayedIdx >= 0 && pagedEpisodes.length > activeDisplayedIdx;
+
+  const scrollToActiveEpisode = (behavior: ScrollBehavior = 'auto') => {
+    const container = detailEpScrollRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>('[data-active-ep="true"]');
+    if (!activeEl) return;
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = activeEl.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop +
+      (activeRect.top - containerRect.top) -
+      container.clientHeight / 2 +
+      activeRect.height / 2;
+    const clampedTop = Math.max(0, targetTop);
+    if (behavior === 'auto') {
+      container.scrollTop = clampedTop;
+    } else {
+      container.scrollTo({ top: clampedTop, behavior });
+    }
+  };
 
   useEffect(() => {
     const el = overviewRef.current;
@@ -172,16 +413,65 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   useEffect(() => {
-    const container = detailEpScrollRef.current;
-    if (!detail || !container) return;
-    const timer = window.requestAnimationFrame(() => {
-      const activeEl = container.querySelector<HTMLElement>('[data-active-ep="true"]');
-      if (!activeEl) return;
-      const targetTop = activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
-      container.scrollTop = Math.max(0, targetTop);
+    if (!detail || !isActiveInPage) return;
+    if (pendingLocateScrollRef.current) {
+      pendingLocateScrollRef.current = false;
+      const raf = window.requestAnimationFrame(() => {
+        scrollToActiveEpisode('smooth');
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        scrollToActiveEpisode('auto');
+      });
     });
-    return () => window.cancelAnimationFrame(timer);
-  }, [detail?.id, detailHistory?.id, detailHistory?.quark_fid, detail?.episodes?.length]);
+    const timer = window.setTimeout(() => {
+      scrollToActiveEpisode('auto');
+    }, 150);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [
+    detail?.id,
+    detailHistory?.id,
+    detailHistory?.quark_fid,
+    detailHistory?.episode_name,
+    detail?.episodes?.length,
+    activeDisplayedIdx,
+    isActiveInPage,
+  ]);
+
+  const handleLocateLastWatched = () => {
+    if (!detail || globalHistoryIdx < 0) return;
+    const globalEp = (detail.episodes || [])[globalHistoryIdx];
+    const currentEp = activeDisplayedIdx >= 0 ? displayedEpisodes[activeDisplayedIdx] : null;
+    if (
+      ((showFolderTabs && selectedFolder !== 'all') ||
+        (seasons.length > 1 && selectedSeason !== 'all')) &&
+      (!currentEp || currentEp.id !== globalEp?.id)
+    ) {
+      pendingLocateScrollRef.current = true;
+      setSelectedFolder('all');
+      setSelectedSeason('all');
+      return;
+    }
+    if (activeDisplayedIdx >= 0 && pagedEpisodes.length <= activeDisplayedIdx) {
+      pendingLocateScrollRef.current = true;
+      setVisibleEpCount(
+        Math.max(
+          EPISODE_PAGE_SIZE,
+          Math.ceil((activeDisplayedIdx + 1) / EPISODE_PAGE_SIZE) * EPISODE_PAGE_SIZE
+        )
+      );
+      return;
+    }
+    scrollToActiveEpisode('smooth');
+  };
 
   // Click poster / "立即播放" -> directly jump to last watched episode & second (or ep 1)
   const handleDirectPlay = async (item: MediaItem) => {
@@ -200,14 +490,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
       let targetEp = eps[0];
       let resumeSec = 0;
-      if (hist) {
-        const matched =
-          eps.find((e) => e.quark_fid === hist.quark_fid) ||
-          eps.find((e) => e.file_name === hist.episode_name || e.title === hist.episode_name);
-        if (matched) {
-          targetEp = matched;
-          resumeSec = hist.position_sec || 0;
-        }
+      const histIdx = findHistoryEpisodeIndex(eps, hist);
+      if (histIdx >= 0) {
+        targetEp = eps[histIdx];
+        resumeSec = hist?.position_sec || 0;
       }
       const play = await api.resolvePlay(targetEp.quark_fid);
       onPlayLibrary({
@@ -584,7 +870,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               className="w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] rounded-3xl glass-sheet overflow-hidden flex flex-col"
             >
               {/* 1. Fixed Banner Header */}
-              <div className="relative h-40 sm:h-52 [@media(max-height:500px)]:h-28 bg-slate-900 shrink-0">
+              <div className="relative h-32 sm:h-52 [@media(max-height:500px)]:h-24 bg-slate-900 shrink-0">
                 {(detail.backdrop_path || detail.poster_path) &&
                   !brokenImages[detail.backdrop_path || detail.poster_path] && (
                     <img
@@ -602,16 +888,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <X className="w-4 h-4" />
                 </button>
-                <div className="absolute bottom-4 left-4 right-4 sm:left-6 sm:right-6 flex items-end gap-4">
+                <div className="absolute bottom-3 left-3.5 right-3.5 sm:bottom-4 sm:left-6 sm:right-6 flex items-end gap-3 sm:gap-4">
                   {detail.poster_path && !brokenImages[detail.poster_path] ? (
                     <img
                       src={detail.poster_path}
                       alt={detail.title}
                       onError={() => markImageBroken(detail.poster_path)}
-                      className="w-16 sm:w-22 aspect-[2/3] rounded-xl object-cover shadow-2xl border border-white/20 shrink-0"
+                      className="w-14 sm:w-22 aspect-[2/3] rounded-xl object-cover shadow-2xl border border-white/20 shrink-0"
                     />
                   ) : (
-                    <div className="w-16 sm:w-22 aspect-[2/3] rounded-xl bg-white/10 border border-white/20 shrink-0 flex flex-col items-center justify-center p-1.5 text-center text-white/70">
+                    <div className="w-14 sm:w-22 aspect-[2/3] rounded-xl bg-white/10 border border-white/20 shrink-0 flex flex-col items-center justify-center p-1.5 text-center text-white/70">
                       <Film className="w-5 h-5 mb-1 opacity-80" />
                       <span className="text-[10px] leading-tight line-clamp-2">{detail.title}</span>
                     </div>
@@ -628,7 +914,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
 
               {/* 2. Single Adaptive Scroll Area (No nested double scrollbar!) */}
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-3 sm:space-y-4">
                 {mergedNotice && (
                   <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/25 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] text-emerald-700 dark:text-emerald-300">
                     <span className="font-medium">{mergedNotice}</span>
@@ -647,7 +933,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <p
                       ref={overviewRef}
                       className={`text-[13px] text-[var(--text-secondary)] leading-relaxed ${
-                        overviewExpanded ? '' : 'line-clamp-3 sm:line-clamp-none'
+                        overviewExpanded ? '' : 'line-clamp-2 sm:line-clamp-none'
                       }`}
                     >
                       {detail.overview}
@@ -665,7 +951,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 )}
 
                 {detail.share_sub_path && (
-                  <div className="text-[11px] text-[var(--text-tertiary)]">
+                  <div
+                    title={`绑定夸克子目录：${detail.share_sub_path}`}
+                    className="text-[11px] text-[var(--text-tertiary)] truncate"
+                  >
                     绑定夸克子目录：<span className="text-[var(--text-primary)] font-medium">{detail.share_sub_path}</span>
                   </div>
                 )}
@@ -694,30 +983,145 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 )}
 
                 <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
-                      云端片源 (
-                      {selectedSeason === 'all' || seasons.length <= 1
-                        ? detail.episodes?.length || 0
-                        : `${displayedEpisodes.length} / ${detail.episodes?.length || 0}`}
-                      )
-                    </div>
-                    {seasons.length >= 2 && selectedSeason !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSplitModal({
-                            item: detail,
-                            seasonNum: selectedSeason,
-                            title: `${detail.title} 第${selectedSeason}季`,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[#2563EB] dark:text-[#60A5FA] border border-[#2563EB]/25 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Scissors className="w-3 h-3 shrink-0" />
-                        {`拆分第${selectedSeason}季为独立剧集`}
-                      </button>
+                  <div className="relative flex flex-wrap items-center justify-between gap-2">
+                    {showFolderTabs ? (
+                      <div ref={folderMenuRef} className="relative min-w-0">
+                        {(() => {
+                          const activeTab =
+                            selectedFolder === 'all'
+                              ? null
+                              : folderTabs.find((t) => t.key === selectedFolder) || null;
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setFolderMenuOpen((v) => !v)}
+                                aria-expanded={folderMenuOpen}
+                                title={activeTab ? activeTab.label : '全部目录'}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-medium subtle-chip subtle-chip-hover text-[var(--text-primary)] border border-[var(--border-hairline)] cursor-pointer max-w-full"
+                              >
+                                <Folder className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                                {activeTab ? (
+                                  <>
+                                    <span className="max-w-[150px] sm:max-w-[240px] truncate">
+                                      {activeTab.label}
+                                    </span>
+                                    <span className="shrink-0 opacity-75">{`(${activeTab.count})`}</span>
+                                  </>
+                                ) : (
+                                  <span className="whitespace-nowrap">{`全部目录 (${detail.episodes?.length || 0})`}</span>
+                                )}
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform ${
+                                    folderMenuOpen ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+
+                              {folderMenuOpen && (
+                                <div className="absolute left-0 top-full mt-1.5 z-30 w-[min(300px,82vw)] max-h-64 overflow-y-auto rounded-2xl glass-sheet border border-[var(--border-hairline)] shadow-xl p-1.5 space-y-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedFolder('all');
+                                      setFolderMenuOpen(false);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[12px] transition-colors cursor-pointer ${
+                                      selectedFolder === 'all'
+                                        ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                                        : 'text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <Folder className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                                      <span className="truncate">{`全部目录 (${detail.episodes?.length || 0})`}</span>
+                                    </span>
+                                    {selectedFolder === 'all' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                  </button>
+                                  {folderTabs.map((tab) => {
+                                    const active = selectedFolder === tab.key;
+                                    return (
+                                      <button
+                                        key={tab.key}
+                                        type="button"
+                                        title={tab.label}
+                                        onClick={() => {
+                                          setSelectedFolder(tab.key);
+                                          setSelectedSeason('all');
+                                          setFolderMenuOpen(false);
+                                        }}
+                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[12px] transition-colors cursor-pointer ${
+                                          active
+                                            ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                                            : 'text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[var(--text-primary)]'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-2 min-w-0 flex-1">
+                                          <Folder className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                                          <span className="truncate text-left">{tab.label}</span>
+                                          <span className="text-[11px] opacity-75 shrink-0">{`(${tab.count})`}</span>
+                                        </span>
+                                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    ) : (
+                      <div className="text-[12px] font-medium text-[var(--text-tertiary)] whitespace-nowrap">
+                        {`云端片源 (${
+                          seasons.length > 1 && selectedSeason !== 'all'
+                            ? `${displayedEpisodes.length} / ${detail.episodes?.length || 0}`
+                            : detail.episodes?.length || 0
+                        })`}
+                      </div>
                     )}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {globalHistoryIdx >= 0 && (() => {
+                        const epNum = detail.episodes?.[globalHistoryIdx]?.episode_num || 0;
+                        return (
+                          <button
+                            type="button"
+                            onClick={handleLocateLastWatched}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[#2563EB] dark:text-[#60A5FA] border border-[#2563EB]/25 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            {epNum > 0 ? (
+                              <>
+                                <span className="sm:hidden">{`上次: 第${epNum}集`}</span>
+                                <span className="hidden sm:inline">{`定位上次：第${epNum}集`}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="sm:hidden">上次看到</span>
+                                <span className="hidden sm:inline">定位上次看到</span>
+                              </>
+                            )}
+                          </button>
+                        );
+                      })()}
+                      {seasons.length >= 2 && selectedSeason !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSplitModal({
+                              item: detail,
+                              seasonNum: selectedSeason,
+                              title: `${detail.title} 第${selectedSeason}季`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[#2563EB] dark:text-[#60A5FA] border border-[#2563EB]/25 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Scissors className="w-3 h-3 shrink-0" />
+                          {`拆分第${selectedSeason}季为独立剧集`}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {seasons.length > 1 && (
@@ -739,7 +1143,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           <button
                             key={sn}
                             type="button"
-                            onClick={() => setSelectedSeason(sn)}
+                            onClick={() => {
+                              setSelectedSeason(sn);
+                              setSelectedFolder('all');
+                            }}
                             className={`px-3 py-1 rounded-full text-[11.5px] font-medium shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
                               active
                                 ? 'bg-[#2563EB] text-white shadow-sm'
@@ -755,23 +1162,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                   <div
                     ref={detailEpScrollRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      if (
+                        visibleEpCount < displayedEpisodes.length &&
+                        el.scrollHeight - el.scrollTop - el.clientHeight <= 120
+                      ) {
+                        setVisibleEpCount((prev) =>
+                          Math.min(displayedEpisodes.length, prev + EPISODE_PAGE_SIZE)
+                        );
+                      }
+                    }}
                     className={`space-y-1.5 relative ${
-                      displayedEpisodes.length > 6 ? 'max-h-[360px] overflow-y-auto pr-1' : ''
+                      pagedEpisodes.length > 6 ? 'max-h-[380px] overflow-y-auto pr-1' : ''
                     }`}
                   >
-                    {displayedEpisodes.map((ep) => {
-                      const isLastWatched = Boolean(
-                        detailHistory &&
-                          ((detailHistory.quark_fid && ep.quark_fid === detailHistory.quark_fid) ||
-                            (detailHistory.episode_name &&
-                              (ep.file_name === detailHistory.episode_name ||
-                                ep.title === detailHistory.episode_name)))
-                      );
+                    {pagedEpisodes.map((ep, idx) => {
+                      const isLastWatched = idx === activeDisplayedIdx;
                       return (
                         <div
                           key={ep.id}
                           data-active-ep={isLastWatched ? 'true' : undefined}
-                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl transition-colors ${
+                          className={`flex items-center justify-between gap-2 sm:gap-3 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl transition-colors ${
                             isLastWatched
                               ? 'bg-[#2563EB]/12 border border-[#2563EB]/40'
                               : 'subtle-chip'
@@ -796,6 +1208,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <MacButton
                             size="sm"
+                            title="一起看"
                             onClick={() => detail && handleCreateRoom(detail, ep)}
                             disabled={creatingRoomEpId === ep.id}
                           >
@@ -804,7 +1217,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             ) : (
                               <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                             )}
-                            一起看
+                            <span className="hidden sm:inline">一起看</span>
                           </MacButton>
                           <MacButton
                             variant="primary"
@@ -817,61 +1230,203 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             ) : (
                               <Play className="w-3.5 h-3.5 fill-current" />
                             )}
-                            302 播放
+                            <span className="sm:hidden">播放</span>
+                            <span className="hidden sm:inline">302 播放</span>
                           </MacButton>
                         </div>
                       </div>
                       );
                     })}
                   </div>
+
+                  {visibleEpCount < displayedEpisodes.length && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl subtle-chip text-[11.5px] text-[var(--text-secondary)]">
+                      <span className="whitespace-nowrap">
+                        {`已显示 ${pagedEpisodes.length} / ${displayedEpisodes.length} 集`}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleEpCount((prev) =>
+                              Math.min(displayedEpisodes.length, prev + EPISODE_PAGE_SIZE)
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+                        >
+                          <ChevronDown className="w-3 h-3 shrink-0" />
+                          加载下 50 集
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleEpCount(displayedEpisodes.length)}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-medium subtle-chip subtle-chip-hover text-[#2563EB] dark:text-[#60A5FA] cursor-pointer whitespace-nowrap"
+                        >
+                          显示全部
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* 3. Sticky Fixed Bottom Footer */}
-              <div className="shrink-0 px-4 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-3 border-t border-[var(--border-hairline)] bg-[var(--surface-glass)] backdrop-blur-xl flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <MacButton
-                    size="sm"
-                    variant="primary"
-                    onClick={() => handleCreateRoom(detail)}
-                    disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    创建一起看房间
-                  </MacButton>
-                  <MacButton size="sm" onClick={() => openMatchModal(detail)}>
-                    <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                    手动匹配元数据
-                  </MacButton>
+              <div className="shrink-0 px-3.5 sm:px-6 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:py-3 border-t border-[var(--border-hairline)] bg-[var(--surface-glass)] backdrop-blur-xl">
+                {/* Desktop full row */}
+                <div className="hidden sm:flex flex-wrap items-center justify-between gap-2 w-full">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MacButton
+                      size="sm"
+                      variant="primary"
+                      onClick={() => handleCreateRoom(detail)}
+                      disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      创建一起看房间
+                    </MacButton>
+                    <MacButton size="sm" onClick={() => openMatchModal(detail)}>
+                      <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                      手动匹配元数据
+                    </MacButton>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.share_url && (
+                      <>
+                        <MacButton
+                          size="sm"
+                          variant={detail.tracking_enabled ? 'primary' : 'secondary'}
+                          onClick={handleToggleTrack}
+                          disabled={togglingTrack}
+                        >
+                          {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                          {detail.tracking_enabled ? '追更中' : '开启追更'}
+                        </MacButton>
+                        <MacButton size="sm" onClick={handleCheckUpdate} disabled={checkingUpdate}>
+                          <FolderCheck className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-pulse' : ''}`} />
+                          {checkingUpdate ? '同步中...' : '检查更新'}
+                        </MacButton>
+                      </>
+                    )}
+                    {(detail.share_url || detail.media_type === 'tv') && (
+                      <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
+                        <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                        换源补集
+                      </MacButton>
+                    )}
+                    <MacButton variant="danger" size="sm" onClick={() => handleDelete(detail.id)}>
+                      <Trash2 className="w-3.5 h-3.5" /> 删除收藏
+                    </MacButton>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {detail.share_url && (
-                    <>
-                      <MacButton
-                        size="sm"
-                        variant={detail.tracking_enabled ? 'primary' : 'secondary'}
-                        onClick={handleToggleTrack}
-                        disabled={togglingTrack}
-                      >
-                        {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-                        {detail.tracking_enabled ? '追更中' : '开启追更'}
-                      </MacButton>
-                      <MacButton size="sm" onClick={handleCheckUpdate} disabled={checkingUpdate}>
-                        <FolderCheck className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-pulse' : ''}`} />
-                        {checkingUpdate ? '同步中...' : '检查更新'}
-                      </MacButton>
-                    </>
-                  )}
-                  {(detail.share_url || detail.media_type === 'tv') && (
-                    <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
-                      <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                      换源补集
-                    </MacButton>
-                  )}
-                  <MacButton variant="danger" size="sm" onClick={() => handleDelete(detail.id)}>
-                    <Trash2 className="w-3.5 h-3.5" /> 删除收藏
+                {/* Mobile single-row footer + upward popover menu */}
+                <div
+                  ref={mobileFooterMenuRef}
+                  className="flex sm:hidden items-center justify-between gap-2 w-full relative"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {detail.share_url ? (
+                      <>
+                        <MacButton
+                          size="sm"
+                          variant={detail.tracking_enabled ? 'primary' : 'secondary'}
+                          onClick={handleToggleTrack}
+                          disabled={togglingTrack}
+                        >
+                          {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                          {detail.tracking_enabled ? '追更中' : '开启追更'}
+                        </MacButton>
+                        <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
+                          <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                          换源补集
+                        </MacButton>
+                      </>
+                    ) : (
+                      <>
+                        <MacButton
+                          size="sm"
+                          variant="primary"
+                          onClick={() => handleCreateRoom(detail)}
+                          disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          创建一起看房间
+                        </MacButton>
+                        {detail.media_type === 'tv' && (
+                          <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
+                            <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                            换源补集
+                          </MacButton>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  <MacButton
+                    size="sm"
+                    onClick={() => setMobileFooterMenuOpen((v) => !v)}
+                    aria-expanded={mobileFooterMenuOpen}
+                  >
+                    <MoreHorizontal className="w-3.5 h-3.5" />
+                    更多
                   </MacButton>
+
+                  {mobileFooterMenuOpen && (
+                    <div className="absolute bottom-full right-0 mb-2 w-44 rounded-2xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-1.5 space-y-1 z-30">
+                      <button
+                        type="button"
+                        disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
+                        onClick={() => {
+                          setMobileFooterMenuOpen(false);
+                          handleCreateRoom(detail);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-45 cursor-pointer text-left"
+                      >
+                        <Users className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                        <span>创建一起看房间</span>
+                      </button>
+
+                      {detail.share_url && (
+                        <button
+                          type="button"
+                          disabled={checkingUpdate}
+                          onClick={() => {
+                            setMobileFooterMenuOpen(false);
+                            handleCheckUpdate();
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-45 cursor-pointer text-left"
+                        >
+                          <FolderCheck className={`w-3.5 h-3.5 text-[#2563EB] shrink-0 ${checkingUpdate ? 'animate-pulse' : ''}`} />
+                          <span>{checkingUpdate ? '同步中...' : '检查更新'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileFooterMenuOpen(false);
+                          openMatchModal(detail);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                        <span>手动匹配元数据</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileFooterMenuOpen(false);
+                          handleDelete(detail.id);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/12 cursor-pointer text-left"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>删除收藏</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>

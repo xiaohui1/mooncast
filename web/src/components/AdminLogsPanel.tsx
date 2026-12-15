@@ -160,7 +160,7 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
   const [userFilter, setUserFilter] = useState<string>('');
   const [category, setCategory] = useState<LogCategory>('all');
   const [keyword, setKeyword] = useState<string>('');
-  const [debouncedKeyword, setDebouncedKeyword] = useState<string>('');
+  const [submittedKeyword, setSubmittedKeyword] = useState<string>('');
 
   const [records, setRecords] = useState<LogRecord[]>([]);
   const [total, setTotal] = useState<number>(0);
@@ -178,35 +178,13 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
   const [mobileFilterOpen, setMobileFilterOpen] = useState<boolean>(false);
 
   const requestSeqRef = useRef(0);
-  const debounceTimerRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
 
-  // Debounce keyword input (300ms); immediate submit/clear cancels timer.
-  useEffect(() => {
-    if (keyword === debouncedKeyword) return;
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-    }
-    debounceTimerRef.current = window.setTimeout(() => {
-      setDebouncedKeyword(keyword);
-      debounceTimerRef.current = null;
-    }, 300);
-    return () => {
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-    };
-  }, [keyword, debouncedKeyword]);
-
   const commitKeywordImmediately = (nextKw: string) => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
     setKeyword(nextKw);
-    setDebouncedKeyword(nextKw);
+    setSubmittedKeyword(nextKw);
   };
 
   const fetchDays = useCallback(async () => {
@@ -239,7 +217,7 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
           level,
           module: moduleFilter || undefined,
           user: userFilter || undefined,
-          q: debouncedKeyword.trim() || undefined,
+          q: submittedKeyword.trim() || undefined,
           offset,
           limit: PAGE_SIZE,
         });
@@ -263,7 +241,7 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
         }
       }
     },
-    [startDate, endDate, category, level, moduleFilter, userFilter, debouncedKeyword]
+    [startDate, endDate, category, level, moduleFilter, userFilter, submittedKeyword]
   );
 
   useEffect(() => {
@@ -395,6 +373,7 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
     level !== 'all' ||
     moduleFilter !== '' ||
     userFilter !== '' ||
+    submittedKeyword !== '' ||
     keyword !== '' ||
     category !== 'all' ||
     datePreset !== 'today';
@@ -634,17 +613,24 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (isComposingRef.current) return;
               commitKeywordImmediately(keyword);
             }}
-            className="subtle-chip rounded-full px-3 py-1 flex items-center gap-1.5 min-w-[180px]"
+            className="subtle-chip rounded-full px-3 py-1 flex items-center gap-1.5 min-w-[200px]"
           >
             <Search className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
             <input
               type="text"
               value={keyword}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="过滤片名 / 用户 / 错误..."
-              className="w-40 bg-transparent text-[12px] text-[var(--text-primary)] outline-none"
+              placeholder="搜片名 / 用户 / 错误（回车）"
+              className="w-44 bg-transparent text-[12px] text-[var(--text-primary)] outline-none"
             />
             {keyword && (
               <button
@@ -735,6 +721,7 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (isComposingRef.current) return;
               commitKeywordImmediately(keyword);
             }}
             className="flex-1 min-w-0 subtle-chip rounded-full px-3 py-1.5 flex items-center gap-1.5"
@@ -743,8 +730,14 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
             <input
               type="text"
               value={keyword}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="过滤片名 / 用户 / 错误..."
+              placeholder="搜片名 / 用户 / 错误（回车）"
               className="flex-1 min-w-0 bg-transparent text-[12px] text-[var(--text-primary)] outline-none"
             />
             {keyword && (

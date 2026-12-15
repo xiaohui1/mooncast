@@ -39,7 +39,7 @@ const (
 	pathRecycleList = "/file/recycle/list"
 	pathRecycleDel  = "/file/recycle/remove"
 
-	listPageSize          = 200
+	listPageSize          = 100
 	convergeDelayMS       = 500
 	downloadURLTTLSeconds = 300
 )
@@ -57,8 +57,9 @@ type Client struct {
 	cookieReason      string
 	dirCache          map[string]string
 
-	shareCacheMu sync.RWMutex
-	shareCache   map[string]cachedShareInspect
+	shareCacheMu   sync.RWMutex
+	shareCache     map[string]cachedShareInspect
+	shareDirsByPwd map[string]map[string]ShareFileItem
 }
 
 type cachedShareInspect struct {
@@ -66,17 +67,19 @@ type cachedShareInspect struct {
 	pwdID     string
 	stoken    string
 	items     []ShareFileItem
+	dirs      map[string]ShareFileItem
 	expiresAt time.Time
 }
 
 func NewClient(db *database.DB, log *slog.Logger) (*Client, error) {
 	c := &Client{
-		http:       httpx.NewClient(httpx.ClientOptions{Timeout: 30 * time.Second}),
-		db:         db,
-		log:        log,
-		limiter:    rate.NewLimiter(rate.Limit(12), 24),
-		dirCache:   make(map[string]string),
-		shareCache: make(map[string]cachedShareInspect),
+		http:           httpx.NewClient(httpx.ClientOptions{Timeout: 30 * time.Second}),
+		db:             db,
+		log:            log,
+		limiter:        rate.NewLimiter(rate.Limit(12), 24),
+		dirCache:       make(map[string]string),
+		shareCache:     make(map[string]cachedShareInspect),
+		shareDirsByPwd: make(map[string]map[string]ShareFileItem),
 	}
 	if db != nil {
 		ck, err := db.GetSetting(context.Background(), "quark_cookie")
@@ -86,6 +89,13 @@ func NewClient(db *database.DB, log *slog.Logger) (*Client, error) {
 		c.cookie = strings.TrimSpace(ck)
 	}
 	return c, nil
+}
+
+// SetHTTPClient 替换底层 HTTP 客户端（主要用于测试注入自定义 Transport）。
+func (c *Client) SetHTTPClient(hc *http.Client) {
+	if hc != nil {
+		c.http = hc
+	}
 }
 
 func (c *Client) SetCookie(ctx context.Context, cookie string) error {

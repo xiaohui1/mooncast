@@ -531,8 +531,65 @@ func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, 
 	if err != nil {
 		return nil, err
 	}
+	type subJob struct {
+		idx     int
+		dirID   string
+		relPath string
+	}
+	var subJobs []subJob
+	slotJobIdx := make([]int, len(items))
+	for i := range slotJobIdx {
+		slotJobIdx[i] = -1
+	}
+	if depth < 4 {
+		for i, it := range items {
+			if it.IsDir {
+				slotJobIdx[i] = len(subJobs)
+				subJobs = append(subJobs, subJob{
+					idx:     len(subJobs),
+					dirID:   it.ID,
+					relPath: path.Join(prefix, it.Name),
+				})
+			}
+		}
+	}
+
+	subResults := make([][]database.SavedPreviewFile, len(subJobs))
+	if len(subJobs) == 1 {
+		if sub, serr := s.collectSavedFiles(ctx, subJobs[0].dirID, subJobs[0].relPath, depth+1); serr == nil {
+			subResults[0] = sub
+		}
+	} else if len(subJobs) > 1 {
+		jobs := make(chan subJob, len(subJobs))
+		for _, job := range subJobs {
+			jobs <- job
+		}
+		close(jobs)
+
+		workers := 4
+		if len(subJobs) < workers {
+			workers = len(subJobs)
+		}
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for job := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					if sub, serr := s.collectSavedFiles(ctx, job.dirID, job.relPath, depth+1); serr == nil {
+						subResults[job.idx] = sub
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
 	var out []database.SavedPreviewFile
-	for _, it := range items {
+	for i, it := range items {
 		relPath := path.Join(prefix, it.Name)
 		if !it.IsDir {
 			out = append(out, database.SavedPreviewFile{
@@ -544,11 +601,8 @@ func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, 
 				IsVideo:      quark.IsVideoFilename(it.Name),
 				IsSubtitle:   quark.IsSubtitleFilename(it.Name),
 			})
-		} else if depth < 4 {
-			sub, err := s.collectSavedFiles(ctx, it.ID, relPath, depth+1)
-			if err == nil {
-				out = append(out, sub...)
-			}
+		} else if j := slotJobIdx[i]; j >= 0 {
+			out = append(out, subResults[j]...)
 		}
 	}
 	return out, nil
@@ -1423,7 +1477,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 				existingFIDs[sub.FID] = true
 			}
 			if len(extras) > 0 {
-				_, _ = s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, extras)
+				_, _ = s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, extras, nil, items)
 			}
 		}
 	}
@@ -1460,6 +1514,8 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	go s.asyncScrapeMediaItem(itemID, titleHint, fileNames, mediaType, req.TMDBID)
 
 	savedAfterMove, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0)
+	relByFID := make(map[string]string, len(sess.Files))
+	relByName := make(map[string]string, len(sess.Files))
 	if len(savedAfterMove) == 0 {
 		savedAfterMove = make([]database.SavedPreviewFile, len(sess.Files))
 		copy(savedAfterMove, sess.Files)
@@ -1469,8 +1525,6 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 			}
 		}
 	} else {
-		relByFID := make(map[string]string, len(sess.Files))
-		relByName := make(map[string]string, len(sess.Files))
 		for _, sf := range sess.Files {
 			if sf.RelPath != "" {
 				if sf.FID != "" {
@@ -1481,23 +1535,23 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 				}
 			}
 		}
-		for i := range savedAfterMove {
-			d := path.Dir(strings.Trim(strings.ReplaceAll(savedAfterMove[i].RelPath, "\\", "/"), "/"))
-			if d == "" || d == "." {
-				if rel := relByFID[savedAfterMove[i].FID]; rel != "" {
-					savedAfterMove[i].RelPath = rel
-				} else if rel := relByName[savedAfterMove[i].FileName]; rel != "" {
-					savedAfterMove[i].RelPath = rel
-				}
-			}
-		}
 	}
 	idx := 1
+	var epsToSave []database.MediaEpisode
 	for _, f := range savedAfterMove {
 		if !f.IsVideo {
 			continue
 		}
 		parentDirFID := targetDirFID
+		cloudFolder := quark.DirOfRelPath(f.RelPath)
+		parseRel := f.RelPath
+		if cloudFolder == "" {
+			if rel := relByFID[f.FID]; rel != "" {
+				parseRel = rel
+			} else if rel := relByName[f.FileName]; rel != "" {
+				parseRel = rel
+			}
+		}
 		var season, epNum int
 		var epTitle string
 		if mediaType == "movie" {
@@ -1505,7 +1559,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 			epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
 		} else {
 			var isSpecial bool
-			season, epNum, isSpecial = parseSeasonAndEpisode(f.RelPath, f.FileName)
+			season, epNum, isSpecial = parseSeasonAndEpisode(parseRel, f.FileName)
 			if isSpecial {
 				epNum = 0
 				epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
@@ -1517,24 +1571,22 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 				epTitle = fmt.Sprintf("第%d集", epNum)
 			}
 		}
-		ep := &database.MediaEpisode{
+		epsToSave = append(epsToSave, database.MediaEpisode{
 			MediaItemID:  itemID,
 			SeasonNum:    season,
 			EpisodeNum:   epNum,
 			Title:        epTitle,
 			QuarkFID:     f.FID,
 			ParentDirFID: parentDirFID,
+			FolderName:   cloudFolder,
 			FileName:     f.FileName,
 			FileSize:     f.Size,
-		}
-		_, _ = s.db.InsertMediaEpisode(ctx, ep)
-		item.Episodes = append(item.Episodes, *ep)
+		})
 	}
-	if mediaType == "tv" {
-		_ = s.db.NormalizeTVEpisodeTitles(ctx, itemID)
-		if refreshed, rerr := s.db.ListMediaEpisodes(ctx, itemID); rerr == nil && len(refreshed) > 0 {
-			item.Episodes = refreshed
-		}
+	if savedEps, berr := s.db.SaveMediaEpisodesBatch(ctx, itemID, epsToSave, false, mediaType == "tv"); berr == nil {
+		item.Episodes = savedEps
+	} else {
+		item.Episodes = epsToSave
 	}
 	item.EpisodeCount = len(item.Episodes)
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfterMove)
@@ -1855,7 +1907,7 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		}
 	}
 	if !reusedExistingCloud {
-		if _, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, targetDirFID, chosen); err != nil {
+		if _, err := s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, chosen, nil, items); err != nil {
 			return nil, err
 		}
 		savedAfter, err = s.collectSavedFiles(ctx, targetDirFID, "", 0)
@@ -1863,18 +1915,17 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 			return nil, err
 		}
 	}
+	shareRelBySizeKey := make(map[string]string, len(chosen))
 	shareRelByName := make(map[string]string, len(chosen))
 	for _, it := range chosen {
 		if it.RelPath != "" {
+			sk := fmt.Sprintf("%s|%d", it.FileName, it.Size)
+			if _, ok := shareRelBySizeKey[sk]; !ok {
+				shareRelBySizeKey[sk] = it.RelPath
+			}
 			if _, ok := shareRelByName[it.FileName]; !ok {
 				shareRelByName[it.FileName] = it.RelPath
 			}
-		}
-	}
-	for i := range savedAfter {
-		d := path.Dir(strings.Trim(strings.ReplaceAll(savedAfter[i].RelPath, "\\", "/"), "/"))
-		if (d == "" || d == ".") && shareRelByName[savedAfter[i].FileName] != "" {
-			savedAfter[i].RelPath = shareRelByName[savedAfter[i].FileName]
 		}
 	}
 
@@ -1902,11 +1953,22 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	go s.asyncScrapeMediaItem(itemID, titleHint, fileNames, mediaType, req.TMDBID)
 
 	idx := 1
+	var epsToSave []database.MediaEpisode
 	for _, f := range savedAfter {
 		if !f.IsVideo {
 			continue
 		}
 		parentDirFID := targetDirFID
+		cloudFolder := quark.DirOfRelPath(f.RelPath)
+		parseRel := f.RelPath
+		if cloudFolder == "" {
+			sk := fmt.Sprintf("%s|%d", f.FileName, f.Size)
+			if rel := shareRelBySizeKey[sk]; rel != "" {
+				parseRel = rel
+			} else if rel := shareRelByName[f.FileName]; rel != "" {
+				parseRel = rel
+			}
+		}
 		var season, epNum int
 		var epTitle string
 		if mediaType == "movie" {
@@ -1914,7 +1976,7 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 			epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
 		} else {
 			var isSpecial bool
-			season, epNum, isSpecial = parseSeasonAndEpisode(f.RelPath, f.FileName)
+			season, epNum, isSpecial = parseSeasonAndEpisode(parseRel, f.FileName)
 			if isSpecial {
 				epNum = 0
 				epTitle = strings.TrimSpace(strings.TrimSuffix(f.FileName, filepath.Ext(f.FileName)))
@@ -1926,24 +1988,22 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 				epTitle = fmt.Sprintf("第%d集", epNum)
 			}
 		}
-		ep := &database.MediaEpisode{
+		epsToSave = append(epsToSave, database.MediaEpisode{
 			MediaItemID:  itemID,
 			SeasonNum:    season,
 			EpisodeNum:   epNum,
 			Title:        epTitle,
 			QuarkFID:     f.FID,
 			ParentDirFID: parentDirFID,
+			FolderName:   cloudFolder,
 			FileName:     f.FileName,
 			FileSize:     f.Size,
-		}
-		_, _ = s.db.InsertMediaEpisode(ctx, ep)
-		item.Episodes = append(item.Episodes, *ep)
+		})
 	}
-	if mediaType == "tv" {
-		_ = s.db.NormalizeTVEpisodeTitles(ctx, itemID)
-		if refreshed, rerr := s.db.ListMediaEpisodes(ctx, itemID); rerr == nil && len(refreshed) > 0 {
-			item.Episodes = refreshed
-		}
+	if savedEps, berr := s.db.SaveMediaEpisodesBatch(ctx, itemID, epsToSave, false, mediaType == "tv"); berr == nil {
+		item.Episodes = savedEps
+	} else {
+		item.Episodes = epsToSave
 	}
 	item.EpisodeCount = len(item.Episodes)
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfter)

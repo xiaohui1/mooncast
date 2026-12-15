@@ -270,6 +270,13 @@ export const ReplaceSourceModal: React.FC<ReplaceSourceModalProps> = ({
               />
             </div>
 
+            {bindingKey && (
+              <div className="shrink-0 px-4 sm:px-6 py-2.5 bg-[#2563EB]/10 border-b border-[#2563EB]/20 flex items-center gap-2 text-[12px] font-medium text-[#2563EB] dark:text-[#60A5FA]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>正在转存新源目录并重建片库，大剧集约需数秒，请勿关闭弹窗...</span>
+              </div>
+            )}
+
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 space-y-4">
               {tab === 'auto' ? (
