@@ -2222,3 +2222,49 @@ func (d *DB) ClearOnlineSubtitleCache(ctx context.Context) error {
 	_, err := d.sql.ExecContext(ctx, `DELETE FROM online_subtitle_cache`)
 	return err
 }
+
+// LookupPlaySourceByFID 按 quark_fid 回溯媒体标题、文件名、分享链接与来源分类（影库/继续观看/搜片预览）。
+func (d *DB) LookupPlaySourceByFID(ctx context.Context, fid string) (title, fileName, shareURL, sourceType string) {
+	fid = strings.TrimSpace(fid)
+	if fid == "" || d == nil || d.sql == nil {
+		return "", "", "", ""
+	}
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT m.title, e.file_name, COALESCE(m.share_url, '')
+		 FROM media_episodes e
+		 JOIN media_items m ON m.id = e.media_item_id
+		 WHERE e.quark_fid = ?
+		 LIMIT 1`,
+		fid,
+	).Scan(&title, &fileName, &shareURL)
+	if err == nil && (strings.TrimSpace(title) != "" || strings.TrimSpace(fileName) != "") {
+		return strings.TrimSpace(title), strings.TrimSpace(fileName), strings.TrimSpace(shareURL), "影库"
+	}
+
+	title, fileName, shareURL = "", "", ""
+	err = d.sql.QueryRowContext(ctx,
+		`SELECT COALESCE(title, ''), COALESCE(episode_name, ''), COALESCE(share_url, '')
+		 FROM watch_history
+		 WHERE quark_fid = ?
+		 ORDER BY updated_at DESC
+		 LIMIT 1`,
+		fid,
+	).Scan(&title, &fileName, &shareURL)
+	if err == nil && (strings.TrimSpace(title) != "" || strings.TrimSpace(fileName) != "") {
+		return strings.TrimSpace(title), strings.TrimSpace(fileName), strings.TrimSpace(shareURL), "继续观看"
+	}
+
+	title, fileName, shareURL = "", "", ""
+	err = d.sql.QueryRowContext(ctx,
+		`SELECT COALESCE(file_name, ''), COALESCE(share_url, '')
+		 FROM preview_sessions
+		 WHERE primary_fid = ?
+		 ORDER BY created_at DESC
+		 LIMIT 1`,
+		fid,
+	).Scan(&title, &shareURL)
+	if err == nil && (strings.TrimSpace(title) != "" || strings.TrimSpace(shareURL) != "") {
+		return strings.TrimSpace(title), "", strings.TrimSpace(shareURL), "搜片预览"
+	}
+	return "", "", "", ""
+}

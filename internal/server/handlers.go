@@ -68,6 +68,8 @@ type Handler struct {
 	posterBackfillInflight sync.Map
 	overviewBackfillInflight sync.Map
 	overviewBackfillLast     sync.Map
+	playAuditOnce            sync.Once
+	playAudit                *playAuditTracker
 }
 
 func NewHandler(
@@ -689,6 +691,24 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		h.logMgr.LogAction("预览会话", uName, "发起临时转存预览: "+res.Session.FileName, "session="+res.Session.ID+" fid="+res.Session.PrimaryFID)
 	}
+	if res != nil && res.Play != nil {
+		uName := "guest"
+		if claims != nil {
+			uName = claims.Username
+		}
+		h.rememberPlayMeta(res.Play.FileID, playAuditMeta{
+			Title:      res.Session.FileName,
+			FileName:   res.Play.FileName,
+			ShareURL:   req.ShareURL,
+			SharePwdID: res.Session.SharePwdID,
+			SourceType: "搜片预览",
+			Username:   uName,
+			ClientType: req.ClientType,
+		})
+		if isNativePlaybackClient(req.ClientType) {
+			h.recordPlaybackLog(r, res.Play.FileID, uName, req.ClientType, buildNativeStreamRoute(res.Play))
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -792,6 +812,18 @@ func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
 	if GetClaims(r.Context()) == nil {
 		quark.CapPlayForMaxRes(res, h.guestMaxRes(r.Context()))
 	}
+	uName := "guest"
+	if claims := GetClaims(r.Context()); claims != nil {
+		uName = claims.Username
+	}
+	h.rememberPlayMeta(fid, playAuditMeta{
+		FileName:   res.FileName,
+		Username:   uName,
+		ClientType: clientType,
+	})
+	if nativeClient {
+		h.recordPlaybackLog(r, fid, uName, clientType, buildNativeStreamRoute(res))
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -814,7 +846,8 @@ func (h *Handler) stream302(w http.ResponseWriter, r *http.Request) {
 	}
 	res := r.URL.Query().Get("res")
 	mode := r.URL.Query().Get("mode")
-	if err := h.play.Serve302(w, r, fid, res, mode); err != nil {
+	route, err := h.play.Serve302WithRoute(w, r, fid, res, mode)
+	if err != nil {
 		if h.logMgr != nil {
 			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
 				Level:        "ERROR",
@@ -828,7 +861,9 @@ func (h *Handler) stream302(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeAppErr(w, err)
+		return
 	}
+	h.recordPlaybackLog(r, fid, "", "", route)
 }
 
 func (h *Handler) streamOriginal(w http.ResponseWriter, r *http.Request) {
@@ -848,7 +883,8 @@ func (h *Handler) streamOriginal(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
 		return
 	}
-	if err := h.play.ServeOriginalProxy(w, r, fid); err != nil {
+	route, err := h.play.ServeOriginalProxyWithRoute(w, r, fid)
+	if err != nil {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -864,7 +900,9 @@ func (h *Handler) streamOriginal(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeAppErr(w, err)
+		return
 	}
+	h.recordPlaybackLog(r, fid, "", "", route)
 }
 
 func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
@@ -875,7 +913,8 @@ func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := r.URL.Query().Get("res")
-	if err := h.play.ServeM3U8Manifest(w, r, fid, res); err != nil {
+	route, err := h.play.ServeM3U8ManifestWithRoute(w, r, fid, res)
+	if err != nil {
 		if h.logMgr != nil {
 			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
 				Level:        "ERROR",
@@ -889,7 +928,9 @@ func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeAppErr(w, err)
+		return
 	}
+	h.recordPlaybackLog(r, fid, "", "", route)
 }
 
 func (h *Handler) streamTS(w http.ResponseWriter, r *http.Request) {
@@ -952,6 +993,24 @@ func (h *Handler) switchShareFile(w http.ResponseWriter, r *http.Request) {
 			uName = claims.Username
 		}
 		h.logMgr.LogAction("预览会话", uName, "按需切换剧集: "+req.FileName, "session="+id+" fid="+res.Play.FileID)
+	}
+	if res != nil && res.Play != nil {
+		uName := "guest"
+		if claims := GetClaims(r.Context()); claims != nil {
+			uName = claims.Username
+		}
+		h.rememberPlayMeta(res.Play.FileID, playAuditMeta{
+			Title:      res.Session.FileName,
+			FileName:   firstNonEmptyString(res.Play.FileName, req.FileName),
+			ShareURL:   res.Session.ShareURL,
+			SharePwdID: res.Session.SharePwdID,
+			SourceType: "搜片预览",
+			Username:   uName,
+			ClientType: req.ClientType,
+		})
+		if isNativePlaybackClient(req.ClientType) {
+			h.recordPlaybackLog(r, res.Play.FileID, uName, req.ClientType, buildNativeStreamRoute(res.Play))
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -2035,6 +2094,17 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 			}
 			if libID > 0 {
 				resp["library_item_id"] = libID
+			}
+			h.rememberPlayMeta(item.QuarkFID, playAuditMeta{
+				Title:      item.Title,
+				FileName:   firstNonEmptyString(playResp.FileName, item.EpisodeName),
+				ShareURL:   item.ShareURL,
+				SourceType: "继续观看",
+				Username:   claims.Username,
+				ClientType: clientType,
+			})
+			if isNativePlaybackClient(clientType) {
+				h.recordPlaybackLog(r, item.QuarkFID, claims.Username, clientType, buildNativeStreamRoute(playResp))
 			}
 			writeJSON(w, http.StatusOK, resp)
 			return

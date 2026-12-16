@@ -382,67 +382,138 @@ func (p *PlayService) VerifyToken(ctx context.Context, fid, tok string) bool {
 	return VerifyStreamToken(p.streamSecret(ctx), fid, tok)
 }
 
+type StreamRouteInfo struct {
+	LinkKind   string
+	DetailKind string
+	Resolution string
+	Format     string
+	TargetHost string
+}
+
+func shortStreamFormat(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case s == "":
+		return ""
+	case strings.Contains(s, "mp4"):
+		return "mp4"
+	case strings.Contains(s, "m3u8"), strings.Contains(s, "hls"):
+		return "m3u8"
+	default:
+		return s
+	}
+}
+
+func targetHostOf(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func (p *PlayService) Serve302(w http.ResponseWriter, r *http.Request, fid, resolution, mode string) error {
+	_, err := p.Serve302WithRoute(w, r, fid, resolution, mode)
+	return err
+}
+
+func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, fid, resolution, mode string) (StreamRouteInfo, error) {
 	ctx := r.Context()
 	if strings.EqualFold(mode, "original") {
 		if p.tv != nil {
 			if dl, err := p.tv.ResolveOriginalDownload(ctx, fid); err == nil && dl != nil && strings.TrimSpace(dl.URL) != "" {
+				redirectURL := normalizeRedirectScheme(dl.URL, isHTTPSRequest(r))
 				writeDynamicRedirectHeaders(w.Header())
-				http.Redirect(w, r, normalizeRedirectScheme(dl.URL, isHTTPSRequest(r)), http.StatusFound)
-				return nil
+				http.Redirect(w, r, redirectURL, http.StatusFound)
+				ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
+				if ext == "" {
+					ext = "original"
+				}
+				return StreamRouteInfo{
+					LinkKind:   "直连",
+					DetailKind: "302 原画",
+					Resolution: "original",
+					Format:     ext,
+					TargetHost: targetHostOf(redirectURL),
+				}, nil
 			}
 		}
-		return p.ServeOriginalProxy(w, r, fid)
+		return p.ServeOriginalProxyWithRoute(w, r, fid)
 	}
 
 	if p.tv == nil {
-		return domain.Errorf(domain.CodeInternal, "TV 服务未初始化")
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "TV 服务未初始化")
 	}
 	qualities, best, err := p.tv.ResolveQualities(ctx, fid)
 	if err != nil {
-		return err
+		return StreamRouteInfo{}, err
 	}
-	var targetURL string
+	var targetURL, matchedRes, matchedFmt string
 	wantRes := strings.ToLower(strings.TrimSpace(resolution))
 	if wantRes != "" {
 		for _, q := range qualities {
 			if q.Resolution == wantRes {
 				targetURL = q.URL
+				matchedRes = q.Resolution
+				matchedFmt = q.Format
 				break
 			}
 		}
 	}
 	if targetURL == "" && best != nil && best.Info != nil {
 		targetURL = best.Info.URL
+		matchedFmt = best.Format
 	}
 	if targetURL == "" && len(qualities) > 0 {
 		targetURL = qualities[0].URL
+		matchedRes = qualities[0].Resolution
+		matchedFmt = qualities[0].Format
 	}
 	if targetURL == "" {
-		return domain.Errorf(domain.CodeDriverError, "未找到可用的云端播放流")
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "未找到可用的云端播放流")
 	}
+	if matchedRes == "" {
+		matchedRes = wantRes
+	}
+	fmtTag := shortStreamFormat(matchedFmt)
+	detail := "302 转码"
+	if fmtTag != "" {
+		detail = "302 " + strings.ToUpper(fmtTag)
+	}
+	redirectURL := normalizeRedirectScheme(targetURL, isHTTPSRequest(r))
 	writeDynamicRedirectHeaders(w.Header())
-	http.Redirect(w, r, normalizeRedirectScheme(targetURL, isHTTPSRequest(r)), http.StatusFound)
-	return nil
+	http.Redirect(w, r, redirectURL, http.StatusFound)
+	return StreamRouteInfo{
+		LinkKind:   "直连",
+		DetailKind: detail,
+		Resolution: matchedRes,
+		Format:     fmtTag,
+		TargetHost: targetHostOf(redirectURL),
+	}, nil
 }
 
 // ServeOriginalProxy 在服务端代持管理员 Cookie 代理原画文件流（支持 Range 206 透传），避免向客户端泄露 Cookie。
 func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request, fid string) error {
+	_, err := p.ServeOriginalProxyWithRoute(w, r, fid)
+	return err
+}
+
+func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http.Request, fid string) (StreamRouteInfo, error) {
 	if p.client == nil {
-		return domain.Errorf(domain.CodeInternal, "夸克客户端未初始化")
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "夸克客户端未初始化")
 	}
 	ctx := r.Context()
 	dl, err := p.client.ResolveDownload(ctx, fid, clientUA)
 	if err != nil {
-		return sanitizeErrURL(err)
+		return StreamRouteInfo{}, sanitizeErrURL(err)
 	}
 	if dl == nil || strings.TrimSpace(dl.URL) == "" {
-		return domain.Errorf(domain.CodeDriverError, "夸克未返回原画下载链接")
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "夸克未返回原画下载链接")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.URL, nil)
 	if err != nil {
-		return domain.Wrap(domain.CodeInternal, sanitizeErrURL(err))
+		return StreamRouteInfo{}, domain.Wrap(domain.CodeInternal, sanitizeErrURL(err))
 	}
 	for k, vals := range dl.Headers {
 		for _, v := range vals {
@@ -456,14 +527,14 @@ func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request,
 	resp, err := p.getStreamClient().Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return nil
+			return StreamRouteInfo{}, nil
 		}
-		return domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
+		return StreamRouteInfo{}, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return domain.Errorf(domain.CodeDriverError, "夸克原画拉取失败 HTTP %d", resp.StatusCode)
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "夸克原画拉取失败 HTTP %d", resp.StatusCode)
 	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
@@ -488,7 +559,17 @@ func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request,
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, resp.Body)
 	}
-	return nil
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
+	if ext == "" {
+		ext = "original"
+	}
+	return StreamRouteInfo{
+		LinkKind:   "NAS代理",
+		DetailKind: "Cookie原画流",
+		Resolution: "original",
+		Format:     ext,
+		TargetHost: targetHostOf(dl.URL),
+	}, nil
 }
 
 func m3u8CacheKey(fid, wantRes string, wantHTTPS bool) string {
@@ -717,11 +798,16 @@ func (p *PlayService) refreshSegmentURL(ctx context.Context, fid, wantRes string
 
 // ServeM3U8Manifest 改写 M3U8 清单：Safari 原生 HLS 可加 direct_ts=1 直连分片；hls.js 浏览器默认改写为同源 CORS /api/v1/stream/ts 解决夸克 CDN 无 ACAO 跨域限制。
 func (p *PlayService) ServeM3U8Manifest(w http.ResponseWriter, r *http.Request, fid, resolution string) error {
+	_, err := p.ServeM3U8ManifestWithRoute(w, r, fid, resolution)
+	return err
+}
+
+func (p *PlayService) ServeM3U8ManifestWithRoute(w http.ResponseWriter, r *http.Request, fid, resolution string) (StreamRouteInfo, error) {
 	ctx := r.Context()
 	wantRes := strings.ToLower(strings.TrimSpace(resolution))
 	raw, baseParsed, err := p.fetchM3U8Raw(ctx, fid, wantRes)
 	if err != nil {
-		return err
+		return StreamRouteInfo{}, err
 	}
 
 	wantHTTPS := isHTTPSRequest(r)
@@ -734,7 +820,28 @@ func (p *PlayService) ServeM3U8Manifest(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	_, _ = io.WriteString(w, manifest)
-	return nil
+
+	host := ""
+	if baseParsed != nil {
+		host = baseParsed.Hostname()
+	}
+	if len(segments) > 0 {
+		if sh := targetHostOf(segments[0]); sh != "" {
+			host = sh
+		}
+	}
+	route := StreamRouteInfo{
+		LinkKind:   "NAS代理",
+		DetailKind: "M3U8分片转发",
+		Resolution: wantRes,
+		Format:     "m3u8",
+		TargetHost: host,
+	}
+	if directTS {
+		route.LinkKind = "直连"
+		route.DetailKind = "Safari HLS直连"
+	}
+	return route, nil
 }
 
 func (p *PlayService) doSegmentRequest(ctx context.Context, r *http.Request, targetURL string) (*http.Response, error) {

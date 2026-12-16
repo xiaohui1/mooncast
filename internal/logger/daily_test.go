@@ -487,3 +487,17 @@ func TestCleanupExpired_ConsoleLogRetentionByDays(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildModuleFacets_PlaybackRecordPinnedFirst(t *testing.T) {
+	mods := buildModuleFacets(map[string]int{
+		"搜片验活": 15,
+		"账号鉴权": 4,
+		"播放记录": 1,
+	})
+	if len(mods) == 0 || mods[0].Name != "播放记录" {
+		t.Fatalf("expected 播放记录 pinned first among active modules, got %+v", mods)
+	}
+	if mods[1].Name != "搜片验活" || mods[2].Name != "账号鉴权" {
+		t.Fatalf("expected remaining active modules sorted by count desc, got %+v", mods[:3])
+	}
+}

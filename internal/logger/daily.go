@@ -23,7 +23,7 @@ var (
 	keepLegacyTailByte = int64(1 << 20)
 
 	KnownModules = []string{
-		"账号鉴权", "预览会话", "影库收藏", "共享房间",
+		"播放记录", "账号鉴权", "预览会话", "影库收藏", "共享房间",
 		"播放诊断", "播放服务", "搜片验活", "剧集追更",
 		"缓存管理", "夸克凭证", "豆瓣发现", "日志运维", "系统服务",
 	}
@@ -687,6 +687,9 @@ func buildModuleFacets(counts map[string]int) []LogFacetItem {
 			return a.Count > 0
 		}
 		if a.Count > 0 {
+			if (a.Name == "播放记录") != (b.Name == "播放记录") {
+				return a.Name == "播放记录"
+			}
 			if a.Count != b.Count {
 				return a.Count > b.Count
 			}

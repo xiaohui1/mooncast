@@ -345,12 +345,23 @@ export const AdminLogsPanel: React.FC<AdminLogsPanelProps> = ({ onNotify }) => {
 
   const { activeModules, zeroModules } = useMemo(() => {
     const list = [...(facets.modules || [])];
+    if (!list.some((m) => m.name === '播放记录')) {
+      list.unshift({ name: '播放记录', count: 0 });
+    }
     if (moduleFilter && !list.some((m) => m.name === moduleFilter)) {
       list.unshift({ name: moduleFilter, count: 0 });
     }
+    const isPinnedOrActive = (m: { name: string; count: number }) =>
+      m.name === '播放记录' || m.count > 0 || m.name === moduleFilter;
+    const active = list.filter(isPinnedOrActive).sort((a, b) => {
+      if ((a.name === '播放记录') !== (b.name === '播放记录')) {
+        return a.name === '播放记录' ? -1 : 1;
+      }
+      return 0;
+    });
     return {
-      activeModules: list.filter((m) => m.count > 0 || m.name === moduleFilter),
-      zeroModules: list.filter((m) => m.count === 0 && m.name !== moduleFilter),
+      activeModules: active,
+      zeroModules: list.filter((m) => !isPinnedOrActive(m)),
     };
   }, [facets.modules, moduleFilter]);
 
