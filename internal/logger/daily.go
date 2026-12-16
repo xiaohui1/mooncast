@@ -127,10 +127,30 @@ func (w *dailyFileWriter) Write(p []byte) (int, error) {
 type Manager struct {
 	logsDir string
 
-	mu    sync.Mutex
-	cur   map[string]string
-	files map[string]*os.File
-	slog  *slog.Logger
+	mu               sync.Mutex
+	cur              map[string]string
+	files            map[string]*os.File
+	extraConsoleLogs []string
+	slog             *slog.Logger
+}
+
+// AddConsoleLogPath 注册额外需要按保留天数清理的控制台重定向日志路径（如 ../logs/mooncast.log）。
+func (m *Manager) AddConsoleLogPath(path string) {
+	if m == nil {
+		return
+	}
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.extraConsoleLogs {
+		if existing == clean {
+			return
+		}
+	}
+	m.extraConsoleLogs = append(m.extraConsoleLogs, clean)
 }
 
 func NewManager(logsDir string) (*Manager, *slog.Logger, error) {
@@ -290,26 +310,129 @@ func (m *Manager) CleanupExpired(retentionDays int) (int, error) {
 			}
 		}
 	}
-	m.trimLegacyStdoutLog()
+	m.trimConsoleLogsByCutoff(cutoff)
 	return removed, nil
 }
 
-func (m *Manager) trimLegacyStdoutLog() {
-	legacy := filepath.Join(m.logsDir, "mooncast.log")
-	st, err := os.Stat(legacy)
-	if err != nil || st.Size() <= maxLegacyLogBytes {
+func extractConsoleLineDate(line string) string {
+	s := strings.TrimSpace(line)
+	if strings.HasPrefix(s, "time=") && len(s) >= 15 {
+		cand := s[5:15]
+		if reDateDir.MatchString(cand) {
+			return cand
+		}
+	}
+	if len(s) >= 10 {
+		if s[4] == '/' && s[7] == '/' {
+			cand := strings.ReplaceAll(s[:10], "/", "-")
+			if reDateDir.MatchString(cand) {
+				return cand
+			}
+		} else if s[4] == '-' && s[7] == '-' {
+			cand := s[:10]
+			if reDateDir.MatchString(cand) {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func (m *Manager) trimConsoleLogsByCutoff(cutoff string) {
+	seen := map[string]struct{}{}
+	var targets []string
+	addTarget := func(p string) {
+		clean := filepath.Clean(strings.TrimSpace(p))
+		if clean == "" || clean == "." {
+			return
+		}
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		targets = append(targets, clean)
+	}
+	addTarget(filepath.Join(m.logsDir, "mooncast.log"))
+	m.mu.Lock()
+	extras := append([]string(nil), m.extraConsoleLogs...)
+	m.mu.Unlock()
+	for _, p := range extras {
+		addTarget(p)
+	}
+	for _, p := range targets {
+		trimConsoleLogFile(p, cutoff)
+	}
+}
+
+func trimConsoleLogFile(path, cutoff string) {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() || st.Size() == 0 {
 		return
 	}
-	f, err := os.OpenFile(legacy, os.O_RDWR, 0o640)
+	if st.Size() > maxLegacyLogBytes {
+		trimConsoleLogTail(path, st.Size())
+		st, err = os.Stat(path)
+		if err != nil || st.Size() == 0 {
+			return
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return
+	}
+
+	keepOffset := -1
+	sawDate := false
+	pos := 0
+	for pos < len(data) {
+		nl := strings.IndexByte(string(data[pos:]), '\n')
+		var lineEnd int
+		if nl < 0 {
+			lineEnd = len(data)
+		} else {
+			lineEnd = pos + nl + 1
+		}
+		if d := extractConsoleLineDate(string(data[pos:lineEnd])); d != "" {
+			sawDate = true
+			if d >= cutoff {
+				keepOffset = pos
+				break
+			}
+		}
+		pos = lineEnd
+	}
+
+	if !sawDate || keepOffset == 0 {
+		return
+	}
+
+	var kept []byte
+	if keepOffset > 0 {
+		kept = data[keepOffset:]
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0o640)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	offset := st.Size() - keepLegacyTailByte
+	_ = f.Truncate(0)
+	_, _ = f.Seek(0, 0)
+	if len(kept) > 0 {
+		_, _ = f.Write(kept)
+	}
+}
+
+func trimConsoleLogTail(path string, size int64) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o640)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	offset := size - keepLegacyTailByte
 	if offset < 0 {
 		offset = 0
 	}
-	buf := make([]byte, st.Size()-offset)
+	buf := make([]byte, size-offset)
 	if _, err := f.ReadAt(buf, offset); err != nil {
 		return
 	}

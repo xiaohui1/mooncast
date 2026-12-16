@@ -43,6 +43,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	logMgr.AddConsoleLogPath(filepath.Join(filepath.Dir(dataDir), "logs", "mooncast.log"))
 	defer logMgr.Close()
 	listenAddr := envOr("MOONCAST_LISTEN", ":5220")
 

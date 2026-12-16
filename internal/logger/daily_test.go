@@ -431,3 +431,59 @@ func TestCleanupExpired_InclusiveTodayAndBounds(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanupExpired_ConsoleLogRetentionByDays(t *testing.T) {
+	root := t.TempDir()
+	logsDir := filepath.Join(root, "data", "logs")
+	extraConsole := filepath.Join(root, "logs", "mooncast.log")
+	if err := os.MkdirAll(filepath.Dir(extraConsole), 0o750); err != nil {
+		t.Fatalf("mkdir extraConsole: %v", err)
+	}
+
+	mgr, _, err := NewManager(logsDir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+	mgr.AddConsoleLogPath(extraConsole)
+
+	d20 := time.Now().AddDate(0, 0, -20)
+	d14 := time.Now().AddDate(0, 0, -14)
+	d13 := time.Now().AddDate(0, 0, -13)
+	d0 := time.Now()
+
+	content := strings.Join([]string{
+		fmt.Sprintf("time=%sT08:00:00+08:00 level=INFO msg=\"old20\"", d20.Format("2006-01-02")),
+		fmt.Sprintf("%s 09:00:00 [OLD14] expired exactly at 14d ago", d14.Format("2006/01/02")),
+		"continuation line of expired entry",
+		fmt.Sprintf("%s 10:00:00 [KEEP13] inclusive 14th day", d13.Format("2006/01/02")),
+		"continuation line of kept entry",
+		fmt.Sprintf("time=%sT12:00:00+08:00 level=INFO msg=\"today\"", d0.Format("2006-01-02")),
+	}, "\n") + "\n"
+
+	fpkConsole := filepath.Join(logsDir, "mooncast.log")
+	if err := os.WriteFile(fpkConsole, []byte(content), 0o640); err != nil {
+		t.Fatalf("write fpkConsole: %v", err)
+	}
+	if err := os.WriteFile(extraConsole, []byte(content), 0o640); err != nil {
+		t.Fatalf("write extraConsole: %v", err)
+	}
+
+	if _, err := mgr.CleanupExpired(14); err != nil {
+		t.Fatalf("CleanupExpired(14): %v", err)
+	}
+
+	for _, p := range []string{fpkConsole, extraConsole} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		got := string(b)
+		if strings.Contains(got, "old20") || strings.Contains(got, "[OLD14]") || strings.Contains(got, "continuation line of expired entry") {
+			t.Fatalf("expected expired lines trimmed from %s, got:\n%s", p, got)
+		}
+		if !strings.Contains(got, "[KEEP13]") || !strings.Contains(got, "continuation line of kept entry") || !strings.Contains(got, "today") {
+			t.Fatalf("expected recent 14 days kept in %s, got:\n%s", p, got)
+		}
+	}
+}
