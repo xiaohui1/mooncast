@@ -37,6 +37,11 @@ func main() {
 	resetAdminPwdFlag := flag.String("reset-admin-password", "", "重置默认管理员密码（至少 4 位）后退出")
 	flag.Parse()
 
+	if strings.TrimSpace(*resetAdminPwdFlag) == "" {
+		flushConsole := logger.InstallConsoleTimestampRedirector()
+		defer flushConsole()
+	}
+
 	dataDir := envOr("MOONCAST_DATA", "./data")
 	logsDir := envOr("MOONCAST_LOGS", filepath.Join(dataDir, "logs"))
 	logMgr, logOut, err := logger.NewManager(logsDir)
