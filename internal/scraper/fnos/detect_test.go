@@ -177,3 +177,52 @@ func TestDirectTransportIgnoresDefaultProxy(t *testing.T) {
 		t.Fatalf("expected ErrImageNotFound on 404, got %v", err)
 	}
 }
+
+func TestFnosKeepaliveLocal(t *testing.T) {
+	t.Setenv("MOONCAST_FNOS_GATEWAY", "")
+	t.Setenv("MOONCAST_FNOS_DETAIL_GATEWAY", "")
+
+	var localCalls int
+	var cloudCalls int
+	expired := false
+
+	localSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localCalls++
+		if r.URL.Path != "/v/api/v1/item/list" {
+			http.NotFound(w, r)
+			return
+		}
+		if expired {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":401,"msg":"Expired"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"list":[]}}`))
+	}))
+	defer localSrv.Close()
+
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cloudSrv.Close()
+
+	c := New()
+	c.Configure(Config{LocalURL: localSrv.URL, Cookie: "", CloudURL: cloudSrv.URL})
+	ok, err := c.KeepaliveLocal(context.Background())
+	if ok || err != nil || localCalls != 0 || cloudCalls != 0 {
+		t.Fatalf("keepalive without cookie should skip requests: ok=%v err=%v local=%d cloud=%d", ok, err, localCalls, cloudCalls)
+	}
+
+	c.Configure(Config{LocalURL: localSrv.URL, Cookie: "Trim-MC-token=keepalive-tok", CloudURL: cloudSrv.URL})
+	ok, err = c.KeepaliveLocal(context.Background())
+	if !ok || err != nil || localCalls != 1 || cloudCalls != 0 {
+		t.Fatalf("expected local-only keepalive success: ok=%v err=%v local=%d cloud=%d", ok, err, localCalls, cloudCalls)
+	}
+
+	expired = true
+	ok, err = c.KeepaliveLocal(context.Background())
+	if ok || !errors.Is(err, ErrCookieExpired) {
+		t.Fatalf("expected ErrCookieExpired, got ok=%v err=%v", ok, err)
+	}
+}

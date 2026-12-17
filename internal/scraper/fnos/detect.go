@@ -57,6 +57,50 @@ func (g gateway) healthEnv(ctx context.Context) string {
 	return "ready"
 }
 
+func probeLocal(ctx context.Context, local gateway) (string, string) {
+	switch {
+	case local.root == "", local.cookie == "":
+		return "unconfigured", ""
+	default:
+		probeCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+		defer cancel()
+		// 优先用纯本机接口校验 authx + Trim-MC-token，避免受外部 TMDB 冷响应拖慢；若旧网关/单测未实现 404 则回退搜片探测。
+		err := local.post(probeCtx, "/v/api/v1/item/list", map[string]any{
+			"page": 1, "page_size": 1,
+		}, nil)
+		if err != nil && !errors.Is(err, ErrCookieExpired) && strings.Contains(err.Error(), "404") {
+			var probeRows []map[string]any
+			err = local.post(probeCtx, "/v/api/v1/scrap/search", map[string]any{
+				"source": "tmdb_id", "source_keyword": "535167", "lan": "zh-CN",
+			}, &probeRows)
+		}
+		if errors.Is(err, ErrCookieExpired) {
+			return "expired", err.Error()
+		}
+		if err != nil {
+			return "unavailable", err.Error()
+		}
+		return "ready", ""
+	}
+}
+
+// KeepaliveLocal pings the local fnOS trim.media service to refresh the 30-day sliding token expiration.
+func (c *Client) KeepaliveLocal(ctx context.Context) (bool, error) {
+	local, _, _ := c.endpoints()
+	if local.root == "" || local.cookie == "" {
+		return false, nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+	defer cancel()
+	err := local.post(probeCtx, "/v/api/v1/item/list", map[string]any{
+		"page": 1, "page_size": 1,
+	}, nil)
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (c *Client) HostKind() string { return c.host }
 
 func (c *Client) Probe(ctx context.Context) Status {
@@ -113,34 +157,7 @@ func (c *Client) Check(ctx context.Context, refresh bool) Status {
 		}()
 		go func() {
 			defer wg.Done()
-			switch {
-			case local.root == "":
-				localStatus = "unconfigured"
-			case local.cookie == "":
-				localStatus = "unconfigured"
-			default:
-				probeCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
-				defer cancel()
-				// 优先用纯本机接口校验 authx + Trim-MC-token，避免受外部 TMDB 冷响应拖慢；若旧网关/单测未实现 404 则回退搜片探测。
-				err := local.post(probeCtx, "/v/api/v1/item/list", map[string]any{
-					"page": 1, "page_size": 1,
-				}, nil)
-				if err != nil && !errors.Is(err, ErrCookieExpired) && strings.Contains(err.Error(), "404") {
-					var probeRows []map[string]any
-					err = local.post(probeCtx, "/v/api/v1/scrap/search", map[string]any{
-						"source": "tmdb_id", "source_keyword": "535167", "lan": "zh-CN",
-					}, &probeRows)
-				}
-				if errors.Is(err, ErrCookieExpired) {
-					localStatus = "expired"
-					localErr = err.Error()
-				} else if err != nil {
-					localStatus = "unavailable"
-					localErr = err.Error()
-				} else {
-					localStatus = "ready"
-				}
-			}
+			localStatus, localErr = probeLocal(ctx, local)
 		}()
 		wg.Wait()
 		status.DetailStatus, status.DetailErr = detailStatus, detailErr

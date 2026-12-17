@@ -125,6 +125,7 @@ func main() {
 	}()
 	lcSvc := lifecycle.NewService(db, qClient, playSvc, scraperSvc, logOut)
 	qClient.StartCookieKeepalive(ctx)
+	scraperSvc.StartFnosCookieKeepalive(ctx)
 	lcSvc.StartSweeper(ctx)
 
 	trSvc := tracker.NewScheduler(db, qClient, scraperSvc, logOut)

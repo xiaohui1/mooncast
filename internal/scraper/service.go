@@ -1134,3 +1134,42 @@ func (s *Service) QuickPosterByKeyword(ctx context.Context, userID int64, keywor
 	})
 	return poster
 }
+
+// KeepaliveFnosOnce performs a lightweight read-only local fnOS request to refresh the 30-day sliding Trim-MC-token.
+func (s *Service) KeepaliveFnosOnce(ctx context.Context) (bool, error) {
+	if s == nil || s.fn == nil {
+		return false, nil
+	}
+	_, _, _ = s.scraperSettings(ctx)
+	ok, err := s.fn.KeepaliveLocal(ctx)
+	if err != nil {
+		s.logScraperError("keepalive", "fnos", "item_list", err)
+		if errors.Is(err, fnos.ErrCookieExpired) {
+			s.fn.InvalidateCache()
+		}
+		return false, err
+	}
+	if ok && s.log != nil {
+		s.log.Info("飞牛 Cookie 滑动保活成功", "module", "元数据刮削")
+	}
+	return ok, nil
+}
+
+// StartFnosCookieKeepalive refreshes the fnOS Trim-MC-token every 24h while the server is running.
+func (s *Service) StartFnosCookieKeepalive(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = s.KeepaliveFnosOnce(ctx)
+			}
+		}
+	}()
+}
