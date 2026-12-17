@@ -1262,6 +1262,8 @@ func (s *Service) StartSweeper(ctx context.Context) {
 type CollectRequest struct {
 	MediaType      string   `json:"media_type"`
 	Title          string   `json:"title"`
+	Source         string   `json:"source"`
+	SourceID       string   `json:"source_id"`
 	TMDBID         int      `json:"tmdb_id"`
 	EnableTracking bool     `json:"enable_tracking"`
 	IncludeRegex   string   `json:"include_regex"`
@@ -1294,47 +1296,33 @@ func instantMetaFromHint(titleHint string, fileNames []string, mediaType string)
 	return m
 }
 
-func (s *Service) asyncScrapeMediaItem(itemID int64, titleHint string, fileNames []string, mediaType string, manualTMDBID int) {
+func (s *Service) asyncScrapeMediaItem(item database.MediaItem, titleHint string, fileNames []string, manualTMDBID int) {
 	bg, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	meta, err := s.scraper.Scrape(bg, titleHint, fileNames, mediaType, manualTMDBID)
-	if err != nil || meta == nil {
+	defer s.scraper.HoldPosters()()
+	meta, err := s.scraper.Scrape(bg, titleHint, fileNames, item.MediaType, manualTMDBID)
+	if err != nil || meta == nil || meta.SourceID == "" {
 		return
 	}
-	cur, err := s.db.GetMediaItem(bg, itemID)
-	if err != nil || cur == nil {
-		return
+	meta.Apply(&item)
+	if ok, uerr := s.db.UpdateMediaMetadata(bg, &item); uerr == nil && ok {
+		_ = s.db.SyncMediaPosterAndTitleToHistory(bg, item.UserID, item.ID, item.Title, item.PosterPath, true)
 	}
-	if meta.TMDBID > 0 {
-		cur.TMDBID = meta.TMDBID
-	}
-	if strings.TrimSpace(meta.Title) != "" {
-		cur.Title = meta.Title
-	}
-	if strings.TrimSpace(meta.OriginalTitle) != "" {
-		cur.OriginalTitle = meta.OriginalTitle
-	}
-	if strings.TrimSpace(meta.Year) != "" {
-		cur.Year = meta.Year
-	}
-	if strings.TrimSpace(meta.Overview) != "" {
-		cur.Overview = meta.Overview
-	}
-	if strings.TrimSpace(meta.PosterPath) != "" {
-		cur.PosterPath = meta.PosterPath
-	}
-	if strings.TrimSpace(meta.BackdropPath) != "" {
-		cur.BackdropPath = meta.BackdropPath
-	}
-	if meta.Rating > 0 {
-		cur.Rating = meta.Rating
-	}
-	if strings.TrimSpace(meta.Genres) != "" {
-		cur.Genres = meta.Genres
-	}
-	_ = s.db.UpdateMediaItem(bg, cur)
 }
 
+func (s *Service) collectMetadata(ctx context.Context, userID int64, source, id string, tmdbID int, title string, files []string, mt string) (*scraper.ScrapedMetadata, error) {
+	if source == "" && id == "" {
+		return instantMetaFromHint(title, files, mt), nil
+	}
+	if source == "" || id == "" || tmdbID != 0 {
+		return nil, domain.Errorf(domain.CodeValidation, "刮削来源与标识不匹配")
+	}
+	meta, err := s.scraper.ResolveSelection(ctx, userID, source, id, mt)
+	if err != nil {
+		return nil, domain.Errorf(domain.CodeValidation, "%s", err.Error())
+	}
+	return meta, nil
+}
 
 func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID int64, visitorID string, req CollectRequest) (*CollectResult, error) {
 	if userID <= 0 {
@@ -1379,7 +1367,13 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		}
 	}
 
-	meta := instantMetaFromHint(titleHint, fileNames, mediaType)
+	if req.Source != "" {
+		defer s.scraper.HoldPosters()()
+	}
+	meta, err := s.collectMetadata(ctx, userID, req.Source, req.SourceID, req.TMDBID, titleHint, fileNames, mediaType)
+	if err != nil {
+		return nil, err
+	}
 
 	subType := "Movies"
 	if mediaType == "tv" {
@@ -1430,57 +1424,57 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		}
 
 		if strings.TrimSpace(sess.ShareURL) != "" {
-		if _, pwdID, stoken, items, ierr := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd); ierr == nil {
-			existingNames := map[string]bool{}
-			for _, f := range sess.Files {
-				existingNames[f.FileName] = true
-			}
-			existingFIDs := map[string]bool{}
-			for shareFID := range sess.ShareFIDMap {
-				existingFIDs[shareFID] = true
-			}
-			want := map[string]bool{}
-			for _, id := range req.ExtraFileIDs {
-				want[id] = true
-			}
-			var extras []quark.ShareFileItem
-			for _, it := range items {
-				if want[it.FID] && !existingNames[it.FileName] {
-					extras = append(extras, it)
-					existingNames[it.FileName] = true
-					existingFIDs[it.FID] = true
+			if _, pwdID, stoken, items, ierr := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd); ierr == nil {
+				existingNames := map[string]bool{}
+				for _, f := range sess.Files {
+					existingNames[f.FileName] = true
 				}
-			}
+				existingFIDs := map[string]bool{}
+				for shareFID := range sess.ShareFIDMap {
+					existingFIDs[shareFID] = true
+				}
+				want := map[string]bool{}
+				for _, id := range req.ExtraFileIDs {
+					want[id] = true
+				}
+				var extras []quark.ShareFileItem
+				for _, it := range items {
+					if want[it.FID] && !existingNames[it.FileName] {
+						extras = append(extras, it)
+						existingNames[it.FileName] = true
+						existingFIDs[it.FID] = true
+					}
+				}
 
-			baseDirSet := map[string]bool{}
-			var baseDirs []string
-			addBaseDir := func(d string) {
-				if !baseDirSet[d] {
-					baseDirSet[d] = true
-					baseDirs = append(baseDirs, d)
+				baseDirSet := map[string]bool{}
+				var baseDirs []string
+				addBaseDir := func(d string) {
+					if !baseDirSet[d] {
+						baseDirSet[d] = true
+						baseDirs = append(baseDirs, d)
+					}
 				}
-			}
-			for _, it := range items {
-				if existingFIDs[it.FID] || (it.IsVideo && existingNames[it.FileName]) {
-					addBaseDir(parentDirOfRel(it.RelPath))
+				for _, it := range items {
+					if existingFIDs[it.FID] || (it.IsVideo && existingNames[it.FileName]) {
+						addBaseDir(parentDirOfRel(it.RelPath))
+					}
 				}
-			}
-			if subPath := strings.Trim(strings.TrimSpace(req.ShareSubPath), "/"); subPath != "" && subPath != "." {
-				addBaseDir(subPath)
-			}
-			if len(baseDirs) == 0 {
-				addBaseDir("")
-			}
-			for _, sub := range collectSiblingSubtitles(items, baseDirs, existingFIDs, existingNames, 12) {
-				extras = append(extras, sub)
-				existingNames[sub.FileName] = true
-				existingFIDs[sub.FID] = true
-			}
-			if len(extras) > 0 {
-				_, _ = s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, extras, nil, items)
+				if subPath := strings.Trim(strings.TrimSpace(req.ShareSubPath), "/"); subPath != "" && subPath != "." {
+					addBaseDir(subPath)
+				}
+				if len(baseDirs) == 0 {
+					addBaseDir("")
+				}
+				for _, sub := range collectSiblingSubtitles(items, baseDirs, existingFIDs, existingNames, 12) {
+					extras = append(extras, sub)
+					existingNames[sub.FileName] = true
+					existingFIDs[sub.FID] = true
+				}
+				if len(extras) > 0 {
+					_, _ = s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, extras, nil, items)
+				}
 			}
 		}
-	}
 	}
 
 	_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
@@ -1491,27 +1485,31 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	}
 
 	item := &database.MediaItem{
-		UserID:        userID,
-		TMDBID:        meta.TMDBID,
-		MediaType:     mediaType,
-		Title:         meta.Title,
-		OriginalTitle: meta.OriginalTitle,
-		Year:          meta.Year,
-		Overview:      meta.Overview,
-		PosterPath:    meta.PosterPath,
-		BackdropPath:  meta.BackdropPath,
-		Rating:        meta.Rating,
-		Genres:        meta.Genres,
-		QuarkDirFID:   targetDirFID,
-		ShareURL:      sess.ShareURL,
-		SharePwd:      sess.SharePwd,
-		ShareSubPath:  strings.TrimSpace(req.ShareSubPath),
+		UserID:           userID,
+		MetadataSource:   meta.Source,
+		MetadataSourceID: meta.SourceID,
+		TMDBID:           meta.TMDBID,
+		MediaType:        mediaType,
+		Title:            meta.Title,
+		OriginalTitle:    meta.OriginalTitle,
+		Year:             meta.Year,
+		Overview:         meta.Overview,
+		PosterPath:       meta.PosterPath,
+		BackdropPath:     meta.BackdropPath,
+		Rating:           meta.Rating,
+		Genres:           meta.Genres,
+		QuarkDirFID:      targetDirFID,
+		ShareURL:         sess.ShareURL,
+		SharePwd:         sess.SharePwd,
+		ShareSubPath:     strings.TrimSpace(req.ShareSubPath),
 	}
 	itemID, err := s.db.InsertMediaItem(ctx, item)
 	if err != nil {
 		return nil, err
 	}
-	go s.asyncScrapeMediaItem(itemID, titleHint, fileNames, mediaType, req.TMDBID)
+	if req.Source == "" {
+		go s.asyncScrapeMediaItem(*item, titleHint, fileNames, req.TMDBID)
+	}
 
 	savedAfterMove, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0)
 	relByFID := make(map[string]string, len(sess.Files))
@@ -1616,7 +1614,6 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		Subscription: sub,
 	}, nil
 }
-
 
 type SwitchShareFileRequest struct {
 	ShareFID   string `json:"share_fid"`
@@ -1834,6 +1831,8 @@ type CollectShareRequest struct {
 	FileIDs        []string `json:"file_ids"`
 	Title          string   `json:"title"`
 	MediaType      string   `json:"media_type"`
+	Source         string   `json:"source"`
+	SourceID       string   `json:"source_id"`
 	TMDBID         int      `json:"tmdb_id"`
 	EnableTracking bool     `json:"enable_tracking"`
 	ShareSubPath   string   `json:"share_sub_path,omitempty"`
@@ -1878,7 +1877,13 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		titleHint = strings.TrimSpace(title)
 	}
 	mediaType := inferMediaType(req.MediaType, titleHint, fileNames, videoCount)
-	meta := instantMetaFromHint(titleHint, fileNames, mediaType)
+	if req.Source != "" {
+		defer s.scraper.HoldPosters()()
+	}
+	meta, err := s.collectMetadata(ctx, userID, req.Source, req.SourceID, req.TMDBID, titleHint, fileNames, mediaType)
+	if err != nil {
+		return nil, err
+	}
 
 	subType := "Movies"
 	if mediaType == "tv" {
@@ -1930,27 +1935,31 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	}
 
 	item := &database.MediaItem{
-		UserID:        userID,
-		TMDBID:        meta.TMDBID,
-		MediaType:     mediaType,
-		Title:         meta.Title,
-		OriginalTitle: meta.OriginalTitle,
-		Year:          meta.Year,
-		Overview:      meta.Overview,
-		PosterPath:    meta.PosterPath,
-		BackdropPath:  meta.BackdropPath,
-		Rating:        meta.Rating,
-		Genres:        meta.Genres,
-		QuarkDirFID:   targetDirFID,
-		ShareURL:      req.ShareURL,
-		SharePwd:      req.SharePwd,
-		ShareSubPath:  strings.TrimSpace(req.ShareSubPath),
+		UserID:           userID,
+		MetadataSource:   meta.Source,
+		MetadataSourceID: meta.SourceID,
+		TMDBID:           meta.TMDBID,
+		MediaType:        mediaType,
+		Title:            meta.Title,
+		OriginalTitle:    meta.OriginalTitle,
+		Year:             meta.Year,
+		Overview:         meta.Overview,
+		PosterPath:       meta.PosterPath,
+		BackdropPath:     meta.BackdropPath,
+		Rating:           meta.Rating,
+		Genres:           meta.Genres,
+		QuarkDirFID:      targetDirFID,
+		ShareURL:         req.ShareURL,
+		SharePwd:         req.SharePwd,
+		ShareSubPath:     strings.TrimSpace(req.ShareSubPath),
 	}
 	itemID, err := s.db.InsertMediaItem(ctx, item)
 	if err != nil {
 		return nil, err
 	}
-	go s.asyncScrapeMediaItem(itemID, titleHint, fileNames, mediaType, req.TMDBID)
+	if req.Source == "" {
+		go s.asyncScrapeMediaItem(*item, titleHint, fileNames, req.TMDBID)
+	}
 
 	idx := 1
 	var epsToSave []database.MediaEpisode

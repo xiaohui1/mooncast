@@ -1,3 +1,4 @@
+import { MetadataMatchDialog } from './MetadataMatchDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -24,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, isShareInvalidError } from '../api';
-import type { CloudSubtitle, MediaEpisode, MediaItem, TMDBSearchHit, WatchHistoryItem } from '../types';
+import type { CloudSubtitle, MediaEpisode, MediaItem, ScraperCandidate, WatchHistoryItem } from '../types';
 import type { TheaterInput } from './PreviewTheater';
 import { MacButton, MacSegmented } from './MacControls';
 import { ReplaceSourceModal } from './ReplaceSourceModal';
@@ -161,6 +162,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [detail, setDetail] = useState<MediaItem | null>(null);
   const [detailSubs, setDetailSubs] = useState<CloudSubtitle[]>([]);
   const [detailHistory, setDetailHistory] = useState<WatchHistoryItem | null>(null);
+  const detailReqRef = useRef(0);
   const detailEpScrollRef = useRef<HTMLDivElement | null>(null);
   const [overviewExpanded, setOverviewExpanded] = useState(false);
   const [overviewCanExpand, setOverviewCanExpand] = useState(false);
@@ -172,13 +174,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [replaceSourceItem, setReplaceSourceItem] = useState<MediaItem | null>(null);
 
-  // LitePan-style Manual Metadata Match modal
   const [matchModalItem, setMatchModalItem] = useState<MediaItem | null>(null);
-  const [matchType, setMatchType] = useState<'all' | 'movie' | 'tv'>('all');
-  const [matchQuery, setMatchQuery] = useState('');
-  const [matchHits, setMatchHits] = useState<TMDBSearchHit[]>([]);
-  const [searchingMatch, setSearchingMatch] = useState(false);
-  const [selectedHit, setSelectedHit] = useState<TMDBSearchHit | null>(null);
   const [applyingMatch, setApplyingMatch] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<'all' | number>('all');
   const [selectedFolder, setSelectedFolder] = useState<'all' | string>('all');
@@ -197,7 +193,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [mergedNotice, setMergedNotice] = useState<string | null>(null);
 
   useBackHandler(Boolean(detail), () => setDetail(null));
-  useBackHandler(Boolean(matchModalItem), () => setMatchModalItem(null));
   useBackHandler(Boolean(replaceSourceItem), () => setReplaceSourceItem(null));
   useBackHandler(Boolean(splitModal), () => {
     if (!splittingSeason) setSplitModal(null);
@@ -397,18 +392,42 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [detail?.id, detail?.overview, overviewExpanded]);
 
   const openDetail = async (id: number, notice?: string | null) => {
+    const reqId = ++detailReqRef.current;
+    const optimistic = items.find((x) => x.id === id) || null;
+    setMergedNotice(notice ?? null);
+    setDetailSubs([]);
+    setDetailHistory(null);
+    if (optimistic) {
+      setDetail(optimistic);
+    }
+
+    // 字幕扫描依赖夸克云端目录接口，异步后台拉取，避免首次点击详情/选集出现卡顿。
+    void api
+      .getLibrarySubtitles(id)
+      .then((subs) => {
+        if (detailReqRef.current === reqId) {
+          setDetailSubs(subs || []);
+        }
+      })
+      .catch(() => {
+        if (detailReqRef.current === reqId) {
+          setDetailSubs([]);
+        }
+      });
+
     try {
-      const [full, subs, hist] = await Promise.all([
+      const [full, hist] = await Promise.all([
         api.getLibraryItem(id),
-        api.getLibrarySubtitles(id).catch(() => [] as CloudSubtitle[]),
         api.getHistory(`lib:${id}`).catch(() => null),
       ]);
+      if (detailReqRef.current !== reqId) return;
       setMergedNotice(notice ?? null);
       setDetail(full);
-      setDetailSubs(subs || []);
       setDetailHistory(hist);
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '获取详情失败', 'error');
+      if (detailReqRef.current === reqId) {
+        onNotify(err instanceof Error ? err.message : '获取详情失败', 'error');
+      }
     }
   };
 
@@ -601,46 +620,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
-  const openMatchModal = (item: MediaItem) => {
-    setMatchModalItem(item);
-    setMatchType(item.media_type === 'movie' ? 'movie' : item.media_type === 'tv' ? 'tv' : 'all');
-    setMatchQuery(item.title);
-    setMatchHits([]);
-    setSelectedHit(null);
-  };
-
-  const runMatchSearch = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const q = matchQuery.trim();
-    if (!q) return;
-    setSearchingMatch(true);
-    setSelectedHit(null);
-    try {
-      const hits = await api.searchTMDB(q, matchType === 'all' ? 'auto' : matchType);
-      setMatchHits(hits || []);
-      if (!hits || hits.length === 0) {
-        onNotify('未搜索到匹配条目，可尝试精简片名或输入 TMDB ID', 'error');
-      }
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '搜索元数据失败', 'error');
-    } finally {
-      setSearchingMatch(false);
-    }
-  };
-
-  const handleApplyMatch = async () => {
-    if (!matchModalItem || !selectedHit) return;
+  const handleApplyMatch = async (selectedHit: ScraperCandidate) => {
+    if (!matchModalItem || applyingMatch) return;
     setApplyingMatch(true);
     try {
       const updated = await api.rescrapeLibraryItem(matchModalItem.id, {
         title: selectedHit.title,
-        tmdb_id: selectedHit.tmdb_id || undefined,
-        douban_id: selectedHit.douban_id || undefined,
-        poster_url: selectedHit.poster_url || undefined,
+        source: selectedHit.source,
+        source_id: selectedHit.source_id,
         year: selectedHit.year || undefined,
-        media_type: (selectedHit.media_type === 'movie' || selectedHit.media_type === 'tv'
-          ? selectedHit.media_type
-          : matchModalItem.media_type) as 'movie' | 'tv',
+        media_type: selectedHit.media_type,
       });
       if (updated.merged) {
         const msg = `已自动合并至现有剧集《${updated.title}》`;
@@ -658,8 +647,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         setMatchModalItem(null);
       }
       load();
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '应用匹配失败', 'error');
     } finally {
       setApplyingMatch(false);
     }
@@ -1284,7 +1271,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <Users className="w-3.5 h-3.5" />
                       创建一起看房间
                     </MacButton>
-                    <MacButton size="sm" onClick={() => openMatchModal(detail)}>
+                    <MacButton size="sm" onClick={() => setMatchModalItem(detail)}>
                       <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
                       手动匹配元数据
                     </MacButton>
@@ -1406,7 +1393,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         type="button"
                         onClick={() => {
                           setMobileFooterMenuOpen(false);
-                          openMatchModal(detail);
+                          setMatchModalItem(detail);
                         }}
                         className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left"
                       >
@@ -1434,143 +1421,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* LitePan-style Manual Metadata Match Modal */}
-      <AnimatePresence>
-        {matchModalItem && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setMatchModalItem(null)}
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0, y: 12 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.96, opacity: 0, y: 8 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-3xl glass-sheet border border-[var(--border-hairline)] p-4 sm:p-6 gap-4 shadow-2xl"
-            >
-              <div className="flex items-center justify-between gap-3 shrink-0">
-                <h3 className="text-[16px] font-bold">重新匹配元数据</h3>
-                <button
-                  type="button"
-                  onClick={() => setMatchModalItem(null)}
-                  className="w-7 h-7 rounded-full subtle-chip flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="rounded-2xl subtle-chip px-3.5 py-2.5 text-[12px] shrink-0">
-                <div className="text-[var(--text-tertiary)] text-[11px]">当前作品</div>
-                <div className="font-semibold truncate mt-0.5">{matchModalItem.title}</div>
-              </div>
-
-              <form onSubmit={runMatchSearch} className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-                <select
-                  value={matchType}
-                  onChange={(e) => setMatchType(e.target.value as 'all' | 'movie' | 'tv')}
-                  className="subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
-                >
-                  <option value="all">全部</option>
-                  <option value="movie">电影</option>
-                  <option value="tv">剧集</option>
-                </select>
-                <input
-                  value={matchQuery}
-                  onChange={(e) => setMatchQuery(e.target.value)}
-                  placeholder="输入片名或 TMDB ID..."
-                  className="flex-1 min-w-0 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
-                />
-                <MacButton type="submit" variant="primary" size="sm" disabled={searchingMatch}>
-                  {searchingMatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                  搜索
-                </MacButton>
-              </form>
-
-              <div className="flex-1 min-h-0 max-h-72 overflow-y-auto space-y-2 pr-1">
-                {searchingMatch ? (
-                  <div className="py-10 text-center text-[12px] text-[var(--text-tertiary)] flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
-                    正在检索 TMDB / 豆瓣元数据...
-                  </div>
-                ) : matchHits.length === 0 ? (
-                  <div className="py-10 text-center text-[12px] text-[var(--text-tertiary)]">
-                    填写片名或 TMDB ID 后点击「搜索」，可凭海报和类型选择匹配条目
-                  </div>
-                ) : (
-                  matchHits.map((h, i) => {
-                    const isSel =
-                      selectedHit &&
-                      ((selectedHit.tmdb_id > 0 && selectedHit.tmdb_id === h.tmdb_id) ||
-                        (!!selectedHit.douban_id && selectedHit.douban_id === h.douban_id));
-                    return (
-                      <button
-                        key={`${h.source || 'src'}-${h.tmdb_id || h.douban_id || i}`}
-                        type="button"
-                        onClick={() => setSelectedHit(h)}
-                        className={`w-full text-left rounded-2xl p-2.5 flex items-center gap-3 border transition-all cursor-pointer ${
-                          isSel
-                            ? 'bg-[#2563EB]/12 border-[#2563EB]/50 ring-1 ring-[#2563EB]/40'
-                            : 'subtle-chip border-[var(--border-hairline)] hover:border-[#2563EB]/30'
-                        }`}
-                      >
-                        <div className="w-12 h-16 rounded-lg overflow-hidden bg-black/10 shrink-0">
-                          {h.poster_url && !brokenImages[h.poster_url] ? (
-                            <img
-                              src={h.poster_url}
-                              alt={h.title}
-                              onError={() => markImageBroken(h.poster_url)}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-                              <Film className="w-4 h-4" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[13px] font-semibold truncate">{h.title}</span>
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/10 dark:bg-white/10 shrink-0">
-                              {h.source === 'douban' ? '豆瓣' : 'TMDB'} · {h.media_type === 'movie' ? '电影' : '剧集'}
-                            </span>
-                            {h.year && <span className="text-[11px] text-[var(--text-tertiary)]">{h.year}</span>}
-                            {h.rating > 0 && <span className="text-[11px] text-amber-500 font-semibold">★ {h.rating.toFixed(1)}</span>}
-                          </div>
-                          {h.overview && (
-                            <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">
-                              {h.overview}
-                            </p>
-                          )}
-                        </div>
-                        {isSel && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-hairline)] shrink-0">
-                <MacButton size="sm" onClick={() => setMatchModalItem(null)}>
-                  取消
-                </MacButton>
-                <MacButton
-                  variant="primary"
-                  size="sm"
-                  disabled={!selectedHit || applyingMatch}
-                  onClick={handleApplyMatch}
-                >
-                  {applyingMatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                  应用匹配
-                </MacButton>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {matchModalItem && (
+        <MetadataMatchDialog
+          title={matchModalItem.title}
+          mediaType={matchModalItem.media_type}
+          busy={applyingMatch}
+          onClose={() => setMatchModalItem(null)}
+          onConfirm={handleApplyMatch}
+        />
+      )}
       <AnimatePresence>
         {splitModal && (
           <motion.div

@@ -2,12 +2,17 @@ package scraper
 
 import (
 	"context"
+	crand "crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math/big"
 	"net/http"
 	"net/url"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,11 +23,14 @@ import (
 
 	"mooncast/internal/database"
 	"mooncast/internal/httpx"
+	"mooncast/internal/scraper/fnos"
 	"mooncast/internal/scraper/rules"
 	"mooncast/internal/scraper/tmdb"
 )
 
 type ScrapedMetadata struct {
+	SourceID      string  `json:"source_id,omitempty"`
+	SeasonCount   int     `json:"season_count,omitempty"`
 	TMDBID        int     `json:"tmdb_id"`
 	DoubanID      string  `json:"douban_id,omitempty"`
 	Source        string  `json:"source,omitempty"`
@@ -33,6 +41,8 @@ type ScrapedMetadata struct {
 	Overview      string  `json:"overview"`
 	PosterPath    string  `json:"poster_path"`
 	BackdropPath  string  `json:"backdrop_path"`
+	Cast          string  `json:"cast,omitempty"`
+	Director      string  `json:"director,omitempty"`
 	Rating        float64 `json:"rating"`
 	Genres        string  `json:"genres"`
 }
@@ -51,6 +61,10 @@ type TMDBSearchHit struct {
 }
 
 type Service struct {
+	health              sourceHealth
+	posterUse           sync.RWMutex
+	fn                  *fnos.Client
+	candidates          candidateCache
 	db                  *database.DB
 	dataDir             string
 	log                 *slog.Logger
@@ -70,11 +84,92 @@ func NewService(db *database.DB, dataDir string, log *slog.Logger) *Service {
 		log.Info("scraper startup purged invalid poster files", "count", removed)
 	}
 	return &Service{
+		fn:         fnos.New(),
 		db:         db,
 		dataDir:    dataDir,
 		log:        log,
 		posterHTTP: httpx.NewBrowserTLSClient(httpx.ClientOptions{Timeout: 10 * time.Second}),
 	}
+}
+
+func (s *Service) scraperSettings(ctx context.Context) (settings map[string]string, lang string, digest string) {
+	if s != nil && s.db != nil {
+		settings, _ = s.db.GetAllSettings(ctx)
+	}
+	if settings == nil {
+		settings = map[string]string{}
+	}
+	if s != nil && s.fn != nil {
+		s.fn.Configure(fnos.Config{
+			LocalURL: settings["fnos_media_url"],
+			Cookie:   settings["fnos_cookie"],
+			CloudURL: settings["fnos_cloud_url"],
+		})
+	}
+	lang = strings.TrimSpace(settings["tmdb_language"])
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		settings["scraper_source_order"],
+		settings["fnos_media_url"],
+		settings["fnos_cookie"],
+		settings["fnos_cloud_url"],
+		settings["tmdb_api_key"],
+		settings["tmdb_api_host"],
+		settings["tmdb_image_host"],
+		lang,
+		settings["tmdb_proxy_url"],
+	}, "\x00")))
+	digest = hex.EncodeToString(sum[:8])
+	return settings, lang, digest
+}
+
+// InvalidateCaches clears cached source health, candidate details, and poster cooldowns
+// whenever scraper configuration changes or an admin requests a fresh probe.
+func (s *Service) InvalidateCaches() {
+	if s == nil {
+		return
+	}
+	s.health.mu.Lock()
+	s.health.expires = time.Time{}
+	s.health.mu.Unlock()
+
+	s.candidates.mu.Lock()
+	s.candidates.entries = nil
+	s.candidates.mu.Unlock()
+
+	s.quickPosterCooldown.Range(func(k, _ any) bool {
+		s.quickPosterCooldown.Delete(k)
+		return true
+	})
+
+	if s.fn != nil {
+		s.fn.InvalidateCache()
+	}
+}
+
+func (s *Service) FnosOAuthURL(ctx context.Context, reqScheme, reqHost string) *fnos.OAuthInfo {
+	_, _, _ = s.scraperSettings(ctx)
+	return s.fn.OAuthURL(ctx, reqScheme, reqHost)
+}
+
+func (s *Service) ValidateFnosCookie(ctx context.Context, rawToken string) (string, error) {
+	_, _, _ = s.scraperSettings(ctx)
+	return s.fn.ValidateCookie(ctx, rawToken)
+}
+
+func (s *Service) logScraperError(stage, source, target string, err error) {
+	if s == nil || s.log == nil || err == nil {
+		return
+	}
+	s.log.Warn("元数据刮削请求失败",
+		"module", "元数据刮削",
+		"stage", stage,
+		"source", source,
+		"target", target,
+		"err", err.Error(),
+	)
 }
 
 // LookupOverviewFallback 按片名 + 年份从 TMDB 补全简介（先 zh-CN 再 en-US），不下载海报。
@@ -129,7 +224,7 @@ func (s *Service) LookupOverviewFallback(ctx context.Context, title, yearStr, me
 		}
 		meta := decodeDetail(detailRaw, mediaType)
 		if meta != nil && strings.TrimSpace(meta.Overview) != "" {
-			return strings.TrimSpace(meta.Overview), meta.Genres, meta.Rating, meta.BackdropPath
+			return strings.TrimSpace(meta.Overview), meta.Genres, meta.Rating, ""
 		}
 	}
 	return "", "", 0, ""
@@ -137,6 +232,10 @@ func (s *Service) LookupOverviewFallback(ctx context.Context, title, yearStr, me
 
 func (s *Service) newClient(ctx context.Context) (*tmdb.Client, string) {
 	settings, _ := s.db.GetAllSettings(ctx)
+	return tmdbClient(settings)
+}
+
+func tmdbClient(settings map[string]string) (*tmdb.Client, string) {
 	apiKey := strings.TrimSpace(settings["tmdb_api_key"])
 	apiHost := strings.TrimSpace(settings["tmdb_api_host"])
 	imgHost := strings.TrimSpace(settings["tmdb_image_host"])
@@ -348,105 +447,6 @@ func (s *Service) SearchTMDB(ctx context.Context, query, mediaType string) ([]TM
 	return out, nil
 }
 
-func (s *Service) Scrape(ctx context.Context, titleHint string, filenames []string, mediaType string, manualTMDBID int) (*ScrapedMetadata, error) {
-	title, year := ExtractTitleAndYear(titleHint, filenames)
-	if mediaType != "tv" && mediaType != "movie" {
-		mediaType = "movie"
-	}
-	fallback := &ScrapedMetadata{
-		MediaType: mediaType,
-		Title:     title,
-	}
-	if fallback.Title == "" {
-		fallback.Title = titleHint
-	}
-	if year != nil {
-		fallback.Year = strconv.Itoa(*year)
-	}
-
-	client, apiKey := s.newClient(ctx)
-	if apiKey == "" {
-		if dbMeta := s.scrapeFromDouban(ctx, title, fallback.Year, mediaType); dbMeta != nil {
-			return dbMeta, nil
-		}
-		return fallback, nil
-	}
-
-	var detailRaw json.RawMessage
-	var err error
-	if manualTMDBID > 0 {
-		detailRaw, err = client.Lookup(ctx, strconv.Itoa(manualTMDBID), mediaType)
-	} else {
-		results, serr := client.Search(ctx, title, year, mediaType)
-		if (serr != nil || len(results) == 0) && year != nil {
-			results, serr = client.Search(ctx, title, nil, mediaType)
-		}
-		if serr == nil && len(results) > 0 {
-			maps := rules.RawJSONListToMaps(results)
-			best := rules.PickTMDBSearchMatchForYear(maps, year, mediaType, title)
-			if best == nil {
-				best = maps[0]
-			}
-			if idVal, ok := best["id"].(float64); ok && idVal > 0 {
-				detailRaw, err = client.Lookup(ctx, strconv.Itoa(int(idVal)), mediaType)
-			}
-		} else {
-			err = serr
-		}
-	}
-
-	if err != nil || len(detailRaw) == 0 {
-		if dbMeta := s.scrapeFromDouban(ctx, title, fallback.Year, mediaType); dbMeta != nil {
-			return dbMeta, nil
-		}
-		if s.log != nil && err != nil {
-			s.log.Warn("TMDB 与豆瓣刮削均未命中，使用文件名兜底", "title", title, "err", err)
-		}
-		return fallback, nil
-	}
-
-	meta := decodeDetail(detailRaw, mediaType)
-	if meta.Title == "" {
-		meta.Title = fallback.Title
-	}
-	if meta.PosterPath != "" {
-		if localName, derr := s.downloadPoster(ctx, client, meta.PosterPath, "w500", fmt.Sprintf("%s_%d_poster", mediaType, meta.TMDBID)); derr == nil {
-			meta.PosterPath = "/api/v1/posters/" + localName
-		}
-	}
-	if meta.BackdropPath != "" {
-		if localName, derr := s.downloadPoster(ctx, client, meta.BackdropPath, "w1280", fmt.Sprintf("%s_%d_backdrop", mediaType, meta.TMDBID)); derr == nil {
-			meta.BackdropPath = "/api/v1/posters/" + localName
-		}
-	}
-	return meta, nil
-}
-
-func (s *Service) downloadPoster(ctx context.Context, client *tmdb.Client, tmdbPath, size, prefix string) (string, error) {
-	ext := filepath.Ext(tmdbPath)
-	if ext == "" {
-		ext = ".jpg"
-	}
-	filename := prefix + ext
-	dest := filepath.Join(s.dataDir, "posters", filename)
-	if httpx.IsValidImageFile(dest) {
-		return filename, nil
-	}
-	_ = os.Remove(dest)
-	_ = os.MkdirAll(filepath.Dir(dest), 0o700)
-	data, err := client.DownloadImage(ctx, tmdbPath, size)
-	if err != nil {
-		return "", err
-	}
-	if !httpx.IsValidImageBytes(data) {
-		return "", fmt.Errorf("invalid image response for %s", tmdbPath)
-	}
-	if err := httpx.WriteFileAtomic(dest, data, 0o600); err != nil {
-		return "", err
-	}
-	return filename, nil
-}
-
 func decodeHit(m map[string]any, mediaType string) TMDBSearchHit {
 	id, _ := m["id"].(float64)
 	title := strField(m, "title", "name")
@@ -491,6 +491,17 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 		Genres        []struct {
 			Name string `json:"name"`
 		} `json:"genres"`
+		Credits struct {
+			Cast []struct {
+				Name string `json:"name"`
+			} `json:"cast"`
+			Crew []struct {
+				Name       string `json:"name"`
+				Job        string `json:"job"`
+				Department string `json:"department"`
+			} `json:"crew"`
+		} `json:"credits"`
+		Seasons int `json:"number_of_seasons"`
 	}
 	_ = json.Unmarshal(raw, &d)
 	title := d.Title
@@ -515,15 +526,48 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 			gs = append(gs, g.Name)
 		}
 	}
+	var castNames []string
+	seenCast := map[string]bool{}
+	for _, c := range d.Credits.Cast {
+		n := strings.TrimSpace(c.Name)
+		if n == "" || seenCast[n] {
+			continue
+		}
+		seenCast[n] = true
+		castNames = append(castNames, n)
+		if len(castNames) >= 6 {
+			break
+		}
+	}
+	var dirNames []string
+	seenDir := map[string]bool{}
+	for _, cr := range d.Credits.Crew {
+		n := strings.TrimSpace(cr.Name)
+		if n == "" || seenDir[n] {
+			continue
+		}
+		job := strings.ToLower(strings.TrimSpace(cr.Job))
+		dept := strings.ToLower(strings.TrimSpace(cr.Department))
+		if job == "director" || dept == "directing" || strings.Contains(cr.Job, "导演") {
+			seenDir[n] = true
+			dirNames = append(dirNames, n)
+			if len(dirNames) >= 3 {
+				break
+			}
+		}
+	}
 	return &ScrapedMetadata{
 		TMDBID:        d.ID,
 		MediaType:     mediaType,
+		SeasonCount:   d.Seasons,
 		Title:         title,
 		OriginalTitle: orig,
 		Year:          year,
 		Overview:      d.Overview,
 		PosterPath:    d.PosterPath,
 		BackdropPath:  d.BackdropPath,
+		Cast:          strings.Join(castNames, " / "),
+		Director:      strings.Join(dirNames, " / "),
 		Rating:        d.VoteAverage,
 		Genres:        strings.Join(gs, " / "),
 	}
@@ -536,101 +580,6 @@ func strField(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func (s *Service) scrapeFromDouban(ctx context.Context, title, yearHint, mediaType string) *ScrapedMetadata {
-	if strings.TrimSpace(title) == "" {
-		return nil
-	}
-	hc := &http.Client{Timeout: 8 * time.Second}
-	qURL := "https://movie.douban.com/j/subject_suggest?q=" + url.QueryEscape(title)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, qURL, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
-	req.Header.Set("Referer", "https://movie.douban.com/")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	var hits []struct {
-		ID    string `json:"id"`
-		Title string `json:"title"`
-		Year  string `json:"year"`
-		Img   string `json:"img"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&hits); err != nil || len(hits) == 0 {
-		return nil
-	}
-	best := hits[0]
-	if yearHint != "" {
-		for _, h := range hits {
-			if h.Year == yearHint {
-				best = h
-				break
-			}
-		}
-	}
-	meta := &ScrapedMetadata{
-		MediaType: mediaType,
-		Title:     best.Title,
-		Year:      best.Year,
-	}
-	if meta.Year == "" {
-		meta.Year = yearHint
-	}
-	// Try fetching rating/overview/genres from Douban mobile detail endpoint
-	detailKind := "movie"
-	if mediaType == "tv" {
-		detailKind = "tv"
-	}
-	if dReq, derr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://m.douban.com/rexxar/api/v2/%s/%s", detailKind, best.ID), nil); derr == nil {
-		dReq.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15")
-		dReq.Header.Set("Referer", "https://m.douban.com/")
-		if dResp, derr2 := hc.Do(dReq); derr2 == nil {
-			if dResp.StatusCode == http.StatusOK {
-				var det struct {
-					Intro  string   `json:"intro"`
-					Genres []string `json:"genres"`
-					Rating struct {
-						Value float64 `json:"value"`
-					} `json:"rating"`
-				}
-				if json.NewDecoder(dResp.Body).Decode(&det) == nil {
-					meta.Overview = strings.TrimSpace(det.Intro)
-					meta.Rating = det.Rating.Value
-					if len(det.Genres) > 0 {
-						meta.Genres = strings.Join(det.Genres, " / ")
-					}
-				}
-			}
-			dResp.Body.Close()
-		}
-	}
-	if strings.TrimSpace(meta.Overview) == "" {
-		o, g, r, b := s.LookupOverviewFallback(ctx, meta.Title, meta.Year, mediaType)
-		meta.Overview = o
-		if g != "" {
-			meta.Genres = g
-		}
-		if r > 0 {
-			meta.Rating = r
-		}
-		if b != "" && strings.TrimSpace(meta.BackdropPath) == "" {
-			meta.BackdropPath = b
-		}
-	}
-	if best.Img != "" {
-		if localName, derr := s.downloadURLPoster(ctx, hc, best.Img, "douban_"+best.ID); derr == nil {
-			meta.PosterPath = "/api/v1/posters/" + localName
-		}
-	}
-	return meta
 }
 
 func (s *Service) downloadURLPoster(ctx context.Context, hc *http.Client, rawURL, prefix string) (string, error) {
@@ -667,13 +616,13 @@ func (s *Service) downloadURLPoster(ctx context.Context, hc *http.Client, rawURL
 			lastErr = err
 			continue
 		}
-		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("status %d on %s", resp.StatusCode, candidate)
 			continue
 		}
-		if rerr != nil || len(data) == 0 {
+		if rerr != nil || len(data) == 0 || len(data) > 4<<20 {
 			lastErr = fmt.Errorf("empty poster on %s", candidate)
 			continue
 		}
@@ -693,93 +642,242 @@ func (s *Service) downloadURLPoster(ctx context.Context, hc *http.Client, rawURL
 }
 
 func (s *Service) TestTMDB(ctx context.Context) (int64, string, error) {
-	client, apiKey := s.newClient(ctx)
-	var tmdbErr error
-	if apiKey != "" {
-		t0 := time.Now()
-		_, tmdbErr = client.Search(ctx, "Avatar", nil, "movie")
-		if tmdbErr == nil {
-			return time.Since(t0).Milliseconds(), "TMDB 接口直连/代理连通正常", nil
-		}
+	settings, err := s.db.GetAllSettings(ctx)
+	if err != nil {
+		return 0, "", ErrUnavailable
 	}
-	t1 := time.Now()
-	hits := s.searchDoubanHits(ctx, "两京十五日", "tv")
-	if len(hits) > 0 {
-		ms := time.Since(t1).Milliseconds()
-		if apiKey == "" {
-			return ms, "豆瓣直连刮削源可用（未填 TMDB Key，自动使用豆瓣）", nil
-		}
-		return ms, "豆瓣直连刮削源可用（TMDB 当前网络超时，系统自动降级豆瓣正常刮削）", nil
+	start := time.Now()
+	reason := checkTMDB(ctx, settings)
+	if reason != "" {
+		return 0, "", errors.New(reason)
 	}
-	if tmdbErr != nil {
-		return 0, "", tmdbErr
-	}
-	return 0, "", fmt.Errorf("TMDB 与豆瓣刮削源均不可达")
+	return time.Since(start).Milliseconds(), "TMDB 搜索连通正常", nil
 }
 
 func (s *Service) searchDoubanHits(ctx context.Context, query, mediaType string) []TMDBSearchHit {
+	hits, _ := s.doubanHits(ctx, query, mediaType)
+	return hits
+}
+
+func rawDoubanPosterURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "/api/v1/douban/poster?") {
+		if parsed, err := url.Parse(raw); err == nil {
+			if u := strings.TrimSpace(parsed.Query().Get("u")); u != "" {
+				return u
+			}
+			if u := strings.TrimSpace(parsed.Query().Get("url")); u != "" {
+				return u
+			}
+		}
+	}
+	return raw
+}
+
+func (s *Service) doubanHTTPClient() *http.Client {
+	if s != nil && s.posterHTTP != nil {
+		return s.posterHTTP
+	}
+	return httpx.NewBrowserTLSClient(httpx.ClientOptions{Timeout: 8 * time.Second})
+}
+
+func randomDoubanBID() string {
+	const charset = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	var out [11]byte
+	for i := range out {
+		n, err := crand.Int(crand.Reader, big.NewInt(int64(len(charset))))
+		if err != nil {
+			out[i] = charset[(int(time.Now().UnixNano())+i)%len(charset)]
+			continue
+		}
+		out[i] = charset[n.Int64()]
+	}
+	return string(out[:])
+}
+
+var (
+	doubanSuggestURL      = "https://movie.douban.com/j/subject_suggest?q="
+	doubanRexxarSearchURL = "https://m.douban.com/rexxar/api/v2/search/movie?count=15&q="
+)
+
+type doubanSuggestHit struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	SubTitle string `json:"sub_title"`
+	Year     string `json:"year"`
+	Img      string `json:"img"`
+	Type     string `json:"type"`
+}
+
+func fetchDoubanSuggest(ctx context.Context, hc *http.Client, qURL string) ([]doubanSuggestHit, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, qURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", "https://movie.douban.com/")
+	req.Header.Set("Origin", "https://movie.douban.com")
+	req.Header.Set("Accept", "application/json, text/javascript, */*; q=0.01")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	req.Header.Set("Cookie", "bid="+randomDoubanBID())
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("douban suggest request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("douban suggest http %d", resp.StatusCode)
+	}
+	var hits []doubanSuggestHit
+	if err := json.NewDecoder(resp.Body).Decode(&hits); err != nil {
+		return nil, fmt.Errorf("douban suggest decode: %w", err)
+	}
+	return hits, nil
+}
+
+func fetchDoubanRexxarSearch(ctx context.Context, hc *http.Client, title, mediaType string) ([]TMDBSearchHit, error) {
+	qURL := doubanRexxarSearchURL + url.QueryEscape(title)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, qURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50")
+	req.Header.Set("Referer", "https://servicewechat.com/wx2f9b06c1de1ccfca/91/page-frame.html")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("douban rexxar request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("douban rexxar http %d", resp.StatusCode)
+	}
+	var payload struct {
+		Items []struct {
+			TargetType string `json:"target_type"`
+			TypeName   string `json:"type_name"`
+			Target     struct {
+				ID       string `json:"id"`
+				Title    string `json:"title"`
+				Year     string `json:"year"`
+				CoverURL string `json:"cover_url"`
+				Rating   struct {
+					Value float64 `json:"value"`
+				} `json:"rating"`
+			} `json:"target"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("douban rexxar decode: %w", err)
+	}
+	out := make([]TMDBSearchHit, 0, len(payload.Items))
+	for _, item := range payload.Items {
+		id := strings.TrimSpace(item.Target.ID)
+		tTitle := strings.TrimSpace(item.Target.Title)
+		if id == "" || tTitle == "" {
+			continue
+		}
+		mt := strings.ToLower(strings.TrimSpace(item.TargetType))
+		if mt != "movie" && mt != "tv" {
+			continue
+		}
+		if (mediaType == "movie" || mediaType == "tv") && mt != mediaType {
+			continue
+		}
+		poster := ""
+		if u := strings.TrimSpace(item.Target.CoverURL); u != "" {
+			poster = "/api/v1/douban/poster?u=" + url.QueryEscape(u)
+		}
+		out = append(out, TMDBSearchHit{
+			DoubanID:  id,
+			Source:    "douban",
+			MediaType: mt,
+			Title:     tTitle,
+			Year:      strings.TrimSpace(item.Target.Year),
+			PosterURL: poster,
+			Rating:    item.Target.Rating.Value,
+		})
+	}
+	return out, nil
+}
+
+func (s *Service) doubanHits(ctx context.Context, query, mediaType string) ([]TMDBSearchHit, error) {
 	title, _ := ExtractTitleAndYear(query, nil)
 	if title == "" {
 		title = strings.TrimSpace(query)
 	}
 	if title == "" {
-		return nil
+		return nil, ErrUnavailable
 	}
-	hc := &http.Client{Timeout: 8 * time.Second}
-	qURL := "https://movie.douban.com/j/subject_suggest?q=" + url.QueryEscape(title)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, qURL, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
-	req.Header.Set("Referer", "https://movie.douban.com/")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	var hits []struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		SubTitle string `json:"sub_title"`
-		Year     string `json:"year"`
-		Img      string `json:"img"`
-		Type     string `json:"type"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&hits); err != nil {
-		return nil
-	}
-	var out []TMDBSearchHit
-	for _, h := range hits {
-		if h.ID == "" {
-			continue
+	hc := s.doubanHTTPClient()
+	qURL := doubanSuggestURL + url.QueryEscape(title)
+
+	hits, suggestErr := fetchDoubanSuggest(ctx, hc, qURL)
+	if suggestErr != nil && ctx.Err() == nil {
+		timer := time.NewTimer(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
 		}
-		mt := mediaType
-		if mt == "" || mt == "auto" {
-			mt = "tv"
-		}
-		poster := ""
-		if h.Img != "" {
-			poster = "/api/v1/douban/poster?u=" + url.QueryEscape(h.Img)
-		}
-		out = append(out, TMDBSearchHit{
-			DoubanID:      h.ID,
-			Source:        "douban",
-			MediaType:     mt,
-			Title:         h.Title,
-			OriginalTitle: h.SubTitle,
-			Year:          h.Year,
-			PosterURL:     poster,
-		})
+		hits, suggestErr = fetchDoubanSuggest(ctx, hc, qURL)
 	}
-	return out
+	if suggestErr == nil {
+		var out []TMDBSearchHit
+		for _, h := range hits {
+			if h.ID == "" || (h.Type != "" && h.Type != "movie" && h.Type != "tv") {
+				continue
+			}
+			mt := mediaType
+			if mt == "" || mt == "auto" {
+				mt = "movie"
+				if h.Type == "tv" {
+					mt = "tv"
+				}
+			}
+			poster := ""
+			if h.Img != "" {
+				poster = "/api/v1/douban/poster?u=" + url.QueryEscape(h.Img)
+			}
+			out = append(out, TMDBSearchHit{
+				DoubanID:      h.ID,
+				Source:        "douban",
+				MediaType:     mt,
+				Title:         h.Title,
+				OriginalTitle: h.SubTitle,
+				Year:          h.Year,
+				PosterURL:     poster,
+			})
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+
+	// 通道 2：PC suggest 限流返回空数组或请求异常时，自动切换移动端 Rexxar 搜索接口
+	rexxarHits, rexxarErr := fetchDoubanRexxarSearch(ctx, hc, title, mediaType)
+	if rexxarErr == nil {
+		return rexxarHits, nil
+	}
+	if suggestErr != nil {
+		return nil, fmt.Errorf("suggest: %w; rexxar: %v", suggestErr, rexxarErr)
+	}
+	return nil, rexxarErr
 }
 
 func (s *Service) ScrapeByDoubanID(ctx context.Context, doubanID, mediaType, fallbackTitle, fallbackYear, fallbackPosterURL string) *ScrapedMetadata {
-	hc := &http.Client{Timeout: 8 * time.Second}
+	return s.doubanDetail(ctx, doubanID, mediaType, fallbackTitle, fallbackYear, fallbackPosterURL, true)
+}
+
+func (s *Service) doubanDetail(ctx context.Context, doubanID, mediaType, fallbackTitle, fallbackYear, fallbackPosterURL string, legacy bool) *ScrapedMetadata {
+	if !numericID.MatchString(doubanID) {
+		return &ScrapedMetadata{}
+	}
+	hc := s.doubanHTTPClient()
 	detailKind := "movie"
 	if mediaType == "tv" {
 		detailKind = "tv"
@@ -809,6 +907,9 @@ func (s *Service) ScrapeByDoubanID(ctx context.Context, doubanID, mediaType, fal
 				}
 				if json.NewDecoder(dResp.Body).Decode(&det) == nil {
 					if det.Title != "" {
+						meta.Source = "douban"
+						meta.SourceID = doubanID
+						meta.DoubanID = doubanID
 						meta.Title = det.Title
 					}
 					if det.Year != "" {
@@ -819,19 +920,17 @@ func (s *Service) ScrapeByDoubanID(ctx context.Context, doubanID, mediaType, fal
 					if len(det.Genres) > 0 {
 						meta.Genres = strings.Join(det.Genres, " / ")
 					}
-					if fallbackPosterURL == "" {
-						if det.Pic.Large != "" {
-							fallbackPosterURL = det.Pic.Large
-						} else if det.Pic.Normal != "" {
-							fallbackPosterURL = det.Pic.Normal
-						}
+					if det.Pic.Large != "" {
+						fallbackPosterURL = det.Pic.Large
+					} else if det.Pic.Normal != "" && fallbackPosterURL == "" {
+						fallbackPosterURL = det.Pic.Normal
 					}
 				}
 			}
 			dResp.Body.Close()
 		}
 	}
-	if strings.TrimSpace(meta.Overview) == "" {
+	if legacy && strings.TrimSpace(meta.Overview) == "" {
 		o, g, r, b := s.LookupOverviewFallback(ctx, meta.Title, meta.Year, mediaType)
 		meta.Overview = o
 		if g != "" {
@@ -844,13 +943,12 @@ func (s *Service) ScrapeByDoubanID(ctx context.Context, doubanID, mediaType, fal
 			meta.BackdropPath = b
 		}
 	}
-	if rawU := strings.TrimSpace(fallbackPosterURL); rawU != "" {
-		if strings.HasPrefix(rawU, "/api/v1/douban/poster?u=") {
-			if parsed, perr := url.QueryUnescape(strings.TrimPrefix(rawU, "/api/v1/douban/poster?u=")); perr == nil {
-				rawU = parsed
-			}
+	if rawU := rawDoubanPosterURL(fallbackPosterURL); rawU != "" {
+		u, err := url.Parse(rawU)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !httpx.IsDoubanPosterHost(u.Hostname()) {
+			return meta
 		}
-		if localName, derr := s.downloadURLPoster(ctx, hc, rawU, "douban_"+doubanID); derr == nil {
+		if localName, derr := s.downloadURLPoster(ctx, hc, rawU, imageKey("douban", mediaType, doubanID, "poster", rawU)); derr == nil {
 			meta.PosterPath = "/api/v1/posters/" + localName
 		}
 	}
@@ -904,9 +1002,6 @@ func (s *Service) IsPosterFilePresent(posterPath string) bool {
 		info, err := os.Stat(fullPath)
 		return err == nil && !info.IsDir() && info.Size() > 0 && !httpx.IsPoisonedWebFile(fullPath)
 	}
-	if strings.HasPrefix(p, "/api/v1/douban/poster") || strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
-		return true
-	}
 	return false
 }
 
@@ -927,7 +1022,23 @@ func (s *Service) RepairMediaPoster(ctx context.Context, userID int64, item *dat
 		return posterPath, backdropPath
 	}
 
-	if item.TMDBID > 0 {
+	if item.MetadataSourceID != "" && s.Sources(ctx).enabled(item.MetadataSource, "title") {
+		meta, err := s.resolve(ctx, Candidate{SourceID: item.MetadataSourceID, TMDBSearchHit: TMDBSearchHit{Source: item.MetadataSource, MediaType: item.MediaType}})
+		if err == nil {
+			if !hasPoster && meta.PosterPath != "" {
+				posterPath = meta.PosterPath
+				hasPoster = true
+			}
+			if !hasBackdrop && meta.BackdropPath != "" {
+				backdropPath = meta.BackdropPath
+				hasBackdrop = true
+			}
+		}
+		if hasPoster && hasBackdrop {
+			return posterPath, backdropPath
+		}
+	}
+	if item.TMDBID > 0 && s.Sources(ctx).enabled("tmdb", "title") {
 		if meta, err := s.Scrape(ctx, item.Title, nil, item.MediaType, item.TMDBID); err == nil && meta != nil {
 			if !hasPoster && s.IsPosterFilePresent(meta.PosterPath) {
 				posterPath = strings.TrimSpace(meta.PosterPath)
@@ -950,7 +1061,7 @@ func (s *Service) RepairMediaPoster(ctx context.Context, userID int64, item *dat
 
 // QuickPosterByKeyword 根据观看历史标题/搜索关键词快速补全海报：
 // 1. 优先复用当前用户 media_items / watch_history 已有海报（0 外部网络请求，且验证磁盘文件真实存在）；
-// 2. 未命中或磁盘文件已缺失则走 TMDB / 豆瓣双源刮削（带 10 分钟同词冷却缓存）。
+// 2. 未命中或磁盘文件已缺失则按设置顺序刮削（带 10 分钟且绑定配置版本的冷却缓存）。
 func (s *Service) QuickPosterByKeyword(ctx context.Context, userID int64, keyword string) string {
 	if s == nil || s.db == nil {
 		return ""
@@ -965,8 +1076,9 @@ func (s *Service) QuickPosterByKeyword(ctx context.Context, userID int64, keywor
 		return reused
 	}
 
-	// 10 分钟进程内冷却缓存，防止同一关键词短时间反复请求外部源
-	cacheKey := strings.ToLower(cleanKW)
+	_, _, digest := s.scraperSettings(ctx)
+	// 10 分钟进程内冷却缓存（含配置摘要，改Cookie或源排序自动失效）
+	cacheKey := digest + ":" + strings.ToLower(cleanKW)
 	now := time.Now()
 	if val, ok := s.quickPosterCooldown.Load(cacheKey); ok {
 		if entry, ok2 := val.(quickPosterCooldownEntry); ok2 && now.Before(entry.expiresAt) {
@@ -980,35 +1092,42 @@ func (s *Service) QuickPosterByKeyword(ctx context.Context, userID int64, keywor
 	}
 
 	var poster string
-	client, apiKey := s.newClient(ctx)
-	if apiKey != "" {
+	list := s.Sources(ctx)
+	for _, id := range list.Order {
+		if !list.enabled(id, "title") || ctx.Err() != nil {
+			continue
+		}
 		for _, mt := range []string{"movie", "tv"} {
-			results, err := client.Search(ctx, cleanKW, nil, mt)
-			if err != nil || len(results) == 0 {
-				continue
+			if ctx.Err() != nil {
+				break
 			}
-			maps := rules.RawJSONListToMaps(results)
-			best := rules.PickTMDBSearchMatchForYear(maps, nil, mt, cleanKW)
-			if best == nil {
-				continue
-			}
-			posterPath, _ := best["poster_path"].(string)
-			idFloat, _ := best["id"].(float64)
-			tmdbID := int(idFloat)
-			if strings.TrimSpace(posterPath) != "" && tmdbID > 0 {
-				if localName, derr := s.downloadPoster(ctx, client, posterPath, "w500", fmt.Sprintf("%s_%d_poster", mt, tmdbID)); derr == nil && localName != "" {
-					poster = "/api/v1/posters/" + localName
+			sub, cancel := context.WithTimeout(ctx, 6*time.Second)
+			hits, err := s.searchOne(sub, id, Query{Text: cleanKW, Type: mt, KeywordType: "title"})
+			if err == nil && len(hits) > 0 {
+				cand := uniqueMatch(hits, cleanKW)
+				if cand == nil {
+					for i := range hits {
+						if strings.EqualFold(strings.TrimSpace(hits[i].Title), cleanKW) || strings.EqualFold(strings.TrimSpace(hits[i].OriginalTitle), cleanKW) {
+							cand = &hits[i]
+							break
+						}
+					}
+					if cand == nil {
+						cand = &hits[0]
+					}
+				}
+				if meta, e := s.resolve(sub, *cand); e == nil && meta != nil && s.IsPosterFilePresent(meta.PosterPath) {
+					poster = meta.PosterPath
+					cancel()
 					break
 				}
 			}
+			cancel()
+		}
+		if poster != "" {
+			break
 		}
 	}
-	if poster == "" {
-		if dbMeta := s.scrapeFromDouban(ctx, cleanKW, "", ""); dbMeta != nil && s.IsPosterFilePresent(dbMeta.PosterPath) {
-			poster = strings.TrimSpace(dbMeta.PosterPath)
-		}
-	}
-
 	s.quickPosterCooldown.Store(cacheKey, quickPosterCooldownEntry{
 		poster:    poster,
 		expiresAt: now.Add(10 * time.Minute),

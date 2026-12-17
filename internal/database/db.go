@@ -262,6 +262,15 @@ func (d *DB) migrate() error {
 	if err := d.ensureColumn("watch_history", "tmdb_id", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	if err := d.ensureColumn("media_items", "metadata_source", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := d.ensureColumn("media_items", "metadata_source_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := d.ensureColumn("media_items", "metadata_revision", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if err := d.ensureColumn("media_items", "user_id", `INTEGER NOT NULL DEFAULT 1`); err != nil {
 		return err
 	}
@@ -761,18 +770,22 @@ func (d *DB) ReactivatePreviewSession(ctx context.Context, sessionID string) err
 // ---- Library & Episodes (User-Isolated) ----
 
 type MediaItem struct {
-	ID            int64          `json:"id"`
-	UserID        int64          `json:"user_id"`
-	TMDBID        int            `json:"tmdb_id"`
-	MediaType     string         `json:"media_type"`
-	Title         string         `json:"title"`
-	OriginalTitle string         `json:"original_title"`
-	Year          string         `json:"year"`
-	Overview      string         `json:"overview"`
-	PosterPath    string         `json:"poster_path"`
-	BackdropPath  string         `json:"backdrop_path"`
-	Rating        float64        `json:"rating"`
-	Genres        string         `json:"genres"`
+	MetadataSource   string `json:"metadata_source,omitempty"`
+	MetadataSourceID string `json:"metadata_source_id,omitempty"`
+	MetadataRevision int64  `json:"metadata_revision"`
+
+	ID              int64          `json:"id"`
+	UserID          int64          `json:"user_id"`
+	TMDBID          int            `json:"tmdb_id"`
+	MediaType       string         `json:"media_type"`
+	Title           string         `json:"title"`
+	OriginalTitle   string         `json:"original_title"`
+	Year            string         `json:"year"`
+	Overview        string         `json:"overview"`
+	PosterPath      string         `json:"poster_path"`
+	BackdropPath    string         `json:"backdrop_path"`
+	Rating          float64        `json:"rating"`
+	Genres          string         `json:"genres"`
 	QuarkDirFID     string         `json:"quark_dir_fid"`
 	ShareURL        string         `json:"share_url"`
 	SharePwd        string         `json:"share_pwd,omitempty"`
@@ -810,9 +823,9 @@ func (d *DB) InsertMediaItem(ctx context.Context, m *MediaItem) (int64, error) {
 		m.UserID = 1
 	}
 	res, err := d.sql.ExecContext(ctx,
-		`INSERT INTO media_items(user_id, tmdb_id, media_type, title, original_title, year, overview, poster_path, backdrop_path, rating, genres, quark_dir_fid, share_url, share_pwd, share_sub_path, created_at, updated_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		m.UserID, m.TMDBID, m.MediaType, m.Title, m.OriginalTitle, m.Year, m.Overview, m.PosterPath, m.BackdropPath, m.Rating, m.Genres, m.QuarkDirFID, m.ShareURL, m.SharePwd, m.ShareSubPath, m.CreatedAt, m.UpdatedAt)
+		`INSERT INTO media_items(user_id, metadata_source, metadata_source_id, metadata_revision, tmdb_id, media_type, title, original_title, year, overview, poster_path, backdrop_path, rating, genres, quark_dir_fid, share_url, share_pwd, share_sub_path, created_at, updated_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.UserID, m.MetadataSource, m.MetadataSourceID, m.MetadataRevision, m.TMDBID, m.MediaType, m.Title, m.OriginalTitle, m.Year, m.Overview, m.PosterPath, m.BackdropPath, m.Rating, m.Genres, m.QuarkDirFID, m.ShareURL, m.SharePwd, m.ShareSubPath, m.CreatedAt, m.UpdatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -822,11 +835,35 @@ func (d *DB) InsertMediaItem(ctx context.Context, m *MediaItem) (int64, error) {
 }
 
 func (d *DB) UpdateMediaItem(ctx context.Context, m *MediaItem) error {
-	m.UpdatedAt = time.Now().Unix()
-	_, err := d.sql.ExecContext(ctx,
-		`UPDATE media_items SET tmdb_id=?, media_type=?, title=?, original_title=?, year=?, overview=?, poster_path=?, backdrop_path=?, rating=?, genres=?, updated_at=? WHERE id=?`,
-		m.TMDBID, m.MediaType, m.Title, m.OriginalTitle, m.Year, m.Overview, m.PosterPath, m.BackdropPath, m.Rating, m.Genres, m.UpdatedAt, m.ID)
+	ok, err := d.UpdateMediaMetadata(ctx, m)
+	if err == nil && !ok {
+		return ErrMetadataConflict
+	}
 	return err
+}
+
+var ErrMetadataConflict = errors.New("媒体元数据已变更，请刷新后重试")
+
+// UpdateMediaMetadata only updates the owner's expected revision. A stale
+// background scrape must never overwrite a more recent manual selection.
+func (d *DB) UpdateMediaMetadata(ctx context.Context, m *MediaItem) (bool, error) {
+	now := time.Now().Unix()
+	res, err := d.sql.ExecContext(ctx,
+		`UPDATE media_items SET metadata_source=?, metadata_source_id=?, metadata_revision=metadata_revision+1,
+		 tmdb_id=?, media_type=?, title=?, original_title=?, year=?, overview=?, poster_path=?, backdrop_path=?,
+		 rating=?, genres=?, updated_at=? WHERE id=? AND user_id=? AND metadata_revision=?`,
+		m.MetadataSource, m.MetadataSourceID, m.TMDBID, m.MediaType, m.Title, m.OriginalTitle, m.Year,
+		m.Overview, m.PosterPath, m.BackdropPath, m.Rating, m.Genres, now, m.ID, m.UserID, m.MetadataRevision)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	m.MetadataRevision++
+	m.UpdatedAt = now
+	return true, nil
 }
 
 func (d *DB) UpdateMediaItemPoster(ctx context.Context, id int64, posterPath, backdropPath string) error {
@@ -850,6 +887,18 @@ func (d *DB) UpdateMediaItemPoster(ctx context.Context, id int64, posterPath, ba
 	q := "UPDATE media_items SET " + strings.Join(setParts, ", ") + " WHERE id=?"
 	_, err := d.sql.ExecContext(ctx, q, args...)
 	return err
+}
+
+// RepairMediaImages must not overwrite a newer manual selection or invalidate an in-flight initial scrape.
+func (d *DB) RepairMediaImages(ctx context.Context, m *MediaItem, poster, backdrop string) (bool, error) {
+	res, err := d.sql.ExecContext(ctx, `UPDATE media_items SET poster_path=COALESCE(NULLIF(?,''),poster_path),
+ backdrop_path=COALESCE(NULLIF(?,''),backdrop_path) WHERE id=? AND user_id=? AND metadata_revision=?`,
+		poster, backdrop, m.ID, m.UserID, m.MetadataRevision)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (d *DB) ListReferencedPosterPaths(ctx context.Context) ([]string, error) {
@@ -977,7 +1026,7 @@ func (d *DB) SaveMediaEpisodesBatch(ctx context.Context, mediaItemID int64, eps 
 }
 
 func (d *DB) ListMediaItems(ctx context.Context, userID int64, mediaType, q string) ([]MediaItem, error) {
-	query := `SELECT m.id, m.user_id, m.tmdb_id, m.media_type, m.title, m.original_title, m.year, m.overview, m.poster_path, m.backdrop_path, m.rating, m.genres, m.quark_dir_fid, m.share_url, m.share_pwd, m.share_sub_path, m.created_at, m.updated_at,
+	query := `SELECT m.id, m.user_id, m.metadata_source, m.metadata_source_id, m.metadata_revision, m.tmdb_id, m.media_type, m.title, m.original_title, m.year, m.overview, m.poster_path, m.backdrop_path, m.rating, m.genres, m.quark_dir_fid, m.share_url, m.share_pwd, m.share_sub_path, m.created_at, m.updated_at,
 		(SELECT COUNT(*) FROM media_episodes e WHERE e.media_item_id = m.id) AS ep_cnt,
 		(SELECT COALESCE(MAX(enabled),0) FROM tv_subscriptions t WHERE t.media_item_id = m.id) AS tr_en
 		FROM media_items m WHERE m.user_id=?`
@@ -1000,7 +1049,7 @@ func (d *DB) ListMediaItems(ctx context.Context, userID int64, mediaType, q stri
 	for rows.Next() {
 		var m MediaItem
 		var trEn int
-		if err := rows.Scan(&m.ID, &m.UserID, &m.TMDBID, &m.MediaType, &m.Title, &m.OriginalTitle, &m.Year, &m.Overview, &m.PosterPath, &m.BackdropPath, &m.Rating, &m.Genres, &m.QuarkDirFID, &m.ShareURL, &m.SharePwd, &m.ShareSubPath, &m.CreatedAt, &m.UpdatedAt, &m.EpisodeCount, &trEn); err != nil {
+		if err := rows.Scan(&m.ID, &m.UserID, &m.MetadataSource, &m.MetadataSourceID, &m.MetadataRevision, &m.TMDBID, &m.MediaType, &m.Title, &m.OriginalTitle, &m.Year, &m.Overview, &m.PosterPath, &m.BackdropPath, &m.Rating, &m.Genres, &m.QuarkDirFID, &m.ShareURL, &m.SharePwd, &m.ShareSubPath, &m.CreatedAt, &m.UpdatedAt, &m.EpisodeCount, &trEn); err != nil {
 			return nil, err
 		}
 		m.TrackingEnabled = trEn == 1
@@ -1013,10 +1062,10 @@ func (d *DB) GetMediaItem(ctx context.Context, id int64) (*MediaItem, error) {
 	var m MediaItem
 	var trEn int
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT m.id, m.user_id, m.tmdb_id, m.media_type, m.title, m.original_title, m.year, m.overview, m.poster_path, m.backdrop_path, m.rating, m.genres, m.quark_dir_fid, m.share_url, m.share_pwd, m.share_sub_path, m.created_at, m.updated_at,
+		`SELECT m.id, m.user_id, m.metadata_source, m.metadata_source_id, m.metadata_revision, m.tmdb_id, m.media_type, m.title, m.original_title, m.year, m.overview, m.poster_path, m.backdrop_path, m.rating, m.genres, m.quark_dir_fid, m.share_url, m.share_pwd, m.share_sub_path, m.created_at, m.updated_at,
 		 (SELECT COALESCE(MAX(enabled),0) FROM tv_subscriptions t WHERE t.media_item_id = m.id)
 		 FROM media_items m WHERE m.id=?`, id).
-		Scan(&m.ID, &m.UserID, &m.TMDBID, &m.MediaType, &m.Title, &m.OriginalTitle, &m.Year, &m.Overview, &m.PosterPath, &m.BackdropPath, &m.Rating, &m.Genres, &m.QuarkDirFID, &m.ShareURL, &m.SharePwd, &m.ShareSubPath, &m.CreatedAt, &m.UpdatedAt, &trEn)
+		Scan(&m.ID, &m.UserID, &m.MetadataSource, &m.MetadataSourceID, &m.MetadataRevision, &m.TMDBID, &m.MediaType, &m.Title, &m.OriginalTitle, &m.Year, &m.Overview, &m.PosterPath, &m.BackdropPath, &m.Rating, &m.Genres, &m.QuarkDirFID, &m.ShareURL, &m.SharePwd, &m.ShareSubPath, &m.CreatedAt, &m.UpdatedAt, &trEn)
 	m.TrackingEnabled = trEn == 1
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -1208,7 +1257,41 @@ func (d *DB) FindMergeTargetTV(ctx context.Context, userID int64, tmdbID int, ti
 	return nil, nil
 }
 
+// Match persisted rows by stable identifiers only. When both rows have an
+// identifier from the same system, contradictory identifiers veto the merge.
+const metadataTVMatch = ` FROM media_items src JOIN media_items dst ON src.user_id=dst.user_id
+	WHERE src.id=? AND src.user_id=? AND src.metadata_revision=? AND src.id<>dst.id
+	AND src.media_type='tv' AND dst.media_type='tv'
+	AND (src.year='' OR dst.year='' OR src.year=dst.year)
+	AND (src.tmdb_id=0 OR dst.tmdb_id=0 OR src.tmdb_id=dst.tmdb_id)
+	AND (src.metadata_source='' OR src.metadata_source<>dst.metadata_source
+	     OR src.metadata_source_id='' OR dst.metadata_source_id='' OR src.metadata_source_id=dst.metadata_source_id)
+	AND ((src.tmdb_id>0 AND src.tmdb_id=dst.tmdb_id)
+	     OR (src.metadata_source<>'' AND src.metadata_source=dst.metadata_source
+	         AND src.metadata_source_id<>'' AND src.metadata_source_id=dst.metadata_source_id))`
+
+func (d *DB) FindMetadataMergeTargetTV(ctx context.Context, m *MediaItem) (*MediaItem, error) {
+	var id int64
+	err := d.sql.QueryRowContext(ctx, `SELECT dst.id`+metadataTVMatch+` ORDER BY dst.updated_at DESC, dst.id DESC LIMIT 1`,
+		m.ID, m.UserID, m.MetadataRevision).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return d.GetMediaItem(ctx, id)
+}
+
+func (d *DB) MergeMetadataTV(ctx context.Context, from, target *MediaItem) (*MediaItem, error) {
+	return d.mergeMediaItemInto(ctx, from.ID, target.ID, from, target)
+}
+
 func (d *DB) MergeMediaItemInto(ctx context.Context, fromID, targetID int64) (*MediaItem, error) {
+	return d.mergeMediaItemInto(ctx, fromID, targetID, nil, nil)
+}
+
+func (d *DB) mergeMediaItemInto(ctx context.Context, fromID, targetID int64, from, target *MediaItem) (*MediaItem, error) {
 	if fromID <= 0 || targetID <= 0 {
 		return nil, errors.New("invalid media item id")
 	}
@@ -1222,11 +1305,17 @@ func (d *DB) MergeMediaItemInto(ctx context.Context, fromID, targetID int64) (*M
 	defer func() { _ = tx.Rollback() }()
 
 	var fromQuarkDirFID string
-	if err := tx.QueryRowContext(ctx, `SELECT quark_dir_fid FROM media_items WHERE id=?`, fromID).Scan(&fromQuarkDirFID); err != nil {
-		return nil, err
+	if from != nil {
+		err = tx.QueryRowContext(ctx, `SELECT src.quark_dir_fid`+metadataTVMatch+` AND dst.id=? AND dst.metadata_revision=?`,
+			fromID, from.UserID, from.MetadataRevision, targetID, target.MetadataRevision).Scan(&fromQuarkDirFID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrMetadataConflict
+		}
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT src.quark_dir_fid FROM media_items src JOIN media_items dst
+			ON src.user_id=dst.user_id WHERE src.id=? AND dst.id=?`, fromID, targetID).Scan(&fromQuarkDirFID)
 	}
-	var targetExists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM media_items WHERE id=?`, targetID).Scan(&targetExists); err != nil {
+	if err != nil {
 		return nil, err
 	}
 
@@ -1858,6 +1947,40 @@ func (d *DB) UpdateWatchHistoryPosterByID(ctx context.Context, userID, id int64,
 	_, err := d.sql.ExecContext(ctx,
 		`UPDATE watch_history SET poster_path=? WHERE user_id=? AND id=?`,
 		posterPath, userID, id)
+	return err
+}
+
+// SyncMediaPosterAndTitleToHistory keeps watch_history entries for lib:<id>/library:<id>/media:<id>
+// in sync when metadata or posters are replaced, unpinning obsolete poster files from protection.
+func (d *DB) SyncMediaPosterAndTitleToHistory(ctx context.Context, userID, mediaItemID int64, title, posterPath string, replacePoster bool) error {
+	if userID <= 0 || mediaItemID <= 0 {
+		return nil
+	}
+	libKey := fmt.Sprintf("lib:%d", mediaItemID)
+	libraryKey := fmt.Sprintf("library:%d", mediaItemID)
+	mediaKey := fmt.Sprintf("media:%d", mediaItemID)
+	title = strings.TrimSpace(title)
+	posterPath = strings.TrimSpace(posterPath)
+	var setParts []string
+	var args []any
+	if title != "" {
+		setParts = append(setParts, "title=?")
+		args = append(args, title)
+	}
+	if replacePoster {
+		setParts = append(setParts, "poster_path=?")
+		args = append(args, posterPath)
+	} else if posterPath != "" {
+		setParts = append(setParts, "poster_path=CASE WHEN poster_path='' THEN ? ELSE poster_path END")
+		args = append(args, posterPath)
+	}
+	if len(setParts) == 0 {
+		return nil
+	}
+	args = append(args, userID, libKey, libraryKey, mediaKey)
+	_, err := d.sql.ExecContext(ctx,
+		"UPDATE watch_history SET "+strings.Join(setParts, ", ")+" WHERE user_id=? AND media_key IN (?, ?, ?)",
+		args...)
 	return err
 }
 

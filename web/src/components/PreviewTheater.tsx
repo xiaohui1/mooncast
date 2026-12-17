@@ -1,3 +1,4 @@
+import { MetadataMatchDialog } from './MetadataMatchDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Hls from 'hls.js';
@@ -49,7 +50,7 @@ import type {
   PreviewSession,
   ShareFileItem,
   SkipMark,
-  TMDBSearchHit,
+  ScraperCandidate,
   TranscodeStream,
   UserMe,
 } from '../types';
@@ -309,9 +310,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [enableTracking, setEnableTracking] = useState(
     (input.shareEpisodes?.length || 0) > 1 || input.session?.media_type === 'tv'
   );
-  const [tmdbHits, setTmdbHits] = useState<TMDBSearchHit[]>([]);
-  const [selectedTmdbId, setSelectedTmdbId] = useState<number | undefined>(undefined);
-  const [searchingTmdb, setSearchingTmdb] = useState(false);
+  const [matching, setMatching] = useState(false);
+
   const [collecting, setCollecting] = useState(false);
   const [libTracking, setLibTracking] = useState(false);
   const [libChecking, setLibChecking] = useState(false);
@@ -1902,20 +1902,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const handleSearchTMDB = async () => {
-    if (!collectTitle.trim()) return;
-    setSearchingTmdb(true);
-    try {
-      const hits = await api.searchTMDB(collectTitle.trim(), collectType);
-      setTmdbHits(hits || []);
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '搜索 TMDB 失败', 'error');
-    } finally {
-      setSearchingTmdb(false);
-    }
-  };
-
-  const handleCollect = async () => {
+  const handleCollect = async (selection?: ScraperCandidate) => {
     if (!sessionState || collecting) return;
     setCollecting(true);
     try {
@@ -1928,10 +1915,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       }
       const extraIds = extraSet.size > 0 ? Array.from(extraSet) : undefined;
       const res = await api.collectPreview(sessionState.id, {
-        media_type: collectType,
-        title: collectTitle.trim() || input.title,
-        tmdb_id: selectedTmdbId,
-        enable_tracking: collectType === 'tv' && enableTracking,
+        media_type: selection?.media_type ?? collectType,
+        title: selection?.title || collectTitle.trim() || input.title,
+        source: selection?.source,
+        source_id: selection?.source_id,
+        year: selection?.year,
+        enable_tracking: (selection?.media_type ?? collectType) === 'tv' && enableTracking,
         extra_file_ids: extraIds,
         share_sub_path: input.folderPath || '',
       });
@@ -1939,6 +1928,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       onCollected(res.media_item.title);
       onClose(false);
     } catch (err: unknown) {
+      if (selection) throw err;
       onNotify(err instanceof Error ? err.message : '收藏入库失败', 'error');
     } finally {
       setCollecting(false);
@@ -3857,19 +3847,19 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Collect & TMDB Scrape Sheet */}
+        {/* Collect & metadata */}
         <AnimatePresence>
           {showCollect && input.mode === 'preview' && sessionState && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              className="border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-5 py-4 space-y-3 overflow-hidden shrink-0"
+              className="border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-5 py-4 space-y-3 max-h-[70dvh] overflow-y-auto overscroll-contain shrink-0"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[13px] font-medium">
                   <Sparkles className="w-4 h-4 text-amber-500" />
-                  收藏至我的个人影库并自动刮削 TMDB 海报
+                  收藏至个人影库
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -3898,26 +3888,26 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                   type="text"
                   value={collectTitle}
                   onChange={(e) => setCollectTitle(e.target.value)}
-                  placeholder="片名（用于 TMDB 精准匹配）"
+                  placeholder="输入影片名称"
                   className="flex-1 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
                 />
                 <button
                   type="button"
-                  onClick={handleSearchTMDB}
-                  disabled={searchingTmdb}
+                  onClick={() => setMatching(true)}
+                  disabled={collecting}
                   className="px-3.5 py-2 rounded-xl subtle-chip subtle-chip-hover text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {searchingTmdb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                  手动匹配 TMDB
+                  <Search className="w-3.5 h-3.5" />
+                  手动匹配
                 </button>
                 <button
                   type="button"
-                  onClick={handleCollect}
+                  onClick={() => handleCollect()}
                   disabled={collecting}
                   className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {collecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4 fill-current" />}
-                  确认入库
+                  自动匹配并入库
                 </button>
               </div>
 
@@ -3947,29 +3937,15 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 )}
               </div>
 
-              {tmdbHits.length > 0 && (
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {tmdbHits.map((hit) => (
-                    <button
-                      key={`${hit.media_type}-${hit.tmdb_id}`}
-                      type="button"
-                      onClick={() => {
-                        setSelectedTmdbId(hit.tmdb_id);
-                        setCollectTitle(hit.title);
-                      }}
-                      className={`shrink-0 px-3 py-1.5 rounded-xl text-left text-[12px] border cursor-pointer ${
-                        selectedTmdbId === hit.tmdb_id
-                          ? 'bg-[#2563EB]/15 border-[#2563EB] text-[#2563EB]'
-                          : 'subtle-chip border-transparent'
-                      }`}
-                    >
-                      <div className="font-medium">{hit.title}</div>
-                      <div className="text-[10px] text-[var(--text-tertiary)]">
-                        {hit.year || '未知'} · ★ {hit.rating?.toFixed(1) || '—'}
-                      </div>
-                    </button>
-                  ))}
-                </div>
+              {matching && (
+                <MetadataMatchDialog
+                  title={collectTitle || input.title}
+                  mediaType={collectType}
+                  busy={collecting}
+                  confirmLabel="确认收藏"
+                  onClose={() => setMatching(false)}
+                  onConfirm={handleCollect}
+                />
               )}
             </motion.div>
           )}

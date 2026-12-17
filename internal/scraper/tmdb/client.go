@@ -580,3 +580,15 @@ func retryExhausted(err error, retries int) error {
 	}
 	return fmt.Errorf("%w（已重试 %d 次）", err, retries)
 }
+
+// FindIMDb resolves an external ID without using a fuzzy title search.
+func (c *Client) FindIMDb(ctx context.Context, id string) (map[string][]json.RawMessage, error) {
+	q := url.Values{"api_key": {c.apiKey}, "language": {c.language}, "external_source": {"imdb_id"}}
+	raw, err := c.get(ctx, c.apiBaseURL()+"/find/"+url.PathEscape(id), q)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string][]json.RawMessage
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}

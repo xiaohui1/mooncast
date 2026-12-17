@@ -122,7 +122,7 @@ var defaultTierConfigs = map[rateTier]tierConfig{
 	tierHeavy:  {ratePerSec: 2.0, burst: 6},   // 分享解析/刮削/开房/追更执行
 	tierPlay:   {ratePerSec: 12.0, burst: 30}, // 播放解析/预览/选集/房间（放宽，保障切集顺畅）
 	tierStream: {ratePerSec: 40.0, burst: 90}, // 302/M3U8/TS分片/字幕流（最宽松，4K拖拽无感）
-	tierMedia:  {ratePerSec: 25.0, burst: 60}, // 静态页面资源与海报图片（首屏24张图并发无感）
+	tierMedia:  {ratePerSec: 40.0, burst: 120}, // 静态页面资源、候选缩略图与海报图片（多源并发无感）
 	tierAPI:    {ratePerSec: 8.0, burst: 20},  // 其余常规业务 API
 }
 
@@ -195,8 +195,8 @@ func classifyRateTier(method, p string) rateTier {
 		return tierHome
 	}
 
-	// 海报图片代理
-	if p == "/api/v1/douban/poster" || strings.HasPrefix(p, "/api/v1/posters/") {
+	// 海报与刮削候选缩略图（多源一次返回 30-40 条 + 302 重定向，需走宽松媒体通道）
+	if p == "/api/v1/douban/poster" || strings.HasPrefix(p, "/api/v1/posters/") || strings.HasPrefix(p, "/api/v1/scraper/thumb/") {
 		return tierMedia
 	}
 

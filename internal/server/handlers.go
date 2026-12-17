@@ -31,6 +31,7 @@ import (
 	"mooncast/internal/quark"
 	"mooncast/internal/room"
 	"mooncast/internal/scraper"
+	"mooncast/internal/scraper/fnos"
 	"mooncast/internal/subtitle"
 	"mooncast/internal/tracker"
 	"mooncast/internal/updater"
@@ -1328,6 +1329,8 @@ func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Source    string `json:"source"`
+		SourceID  string `json:"source_id"`
 		Title     string `json:"title"`
 		TMDBID    int    `json:"tmdb_id"`
 		DoubanID  string `json:"douban_id"`
@@ -1335,7 +1338,10 @@ func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
 		Year      string `json:"year"`
 		MediaType string `json:"media_type"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		writeJSONError(w, 400, "validation", "请求格式无效")
+		return
+	}
 	mt := body.MediaType
 	if mt != "movie" && mt != "tv" {
 		mt = item.MediaType
@@ -1344,8 +1350,19 @@ func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
 	if hint == "" {
 		hint = item.Title
 	}
+	defer h.scraper.HoldPosters()()
 	var meta *scraper.ScrapedMetadata
-	if strings.TrimSpace(body.DoubanID) != "" {
+	if body.Source != "" || body.SourceID != "" {
+		if body.TMDBID != 0 || body.DoubanID != "" {
+			writeJSONError(w, 400, "validation", "请只指定一个刮削来源")
+			return
+		}
+		meta, err = h.scraper.ResolveSelection(r.Context(), claims.UserID, body.Source, body.SourceID, mt)
+		if err != nil {
+			writeScraperError(w, err)
+			return
+		}
+	} else if strings.TrimSpace(body.DoubanID) != "" {
 		meta = h.scraper.ScrapeByDoubanID(r.Context(), strings.TrimSpace(body.DoubanID), mt, hint, body.Year, body.PosterURL)
 	} else {
 		meta, err = h.scraper.Scrape(r.Context(), hint, nil, mt, body.TMDBID)
@@ -1354,27 +1371,33 @@ func (h *Handler) rescrapeLibraryItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	item.TMDBID = meta.TMDBID
-	item.MediaType = mt
-	item.Title = meta.Title
-	item.OriginalTitle = meta.OriginalTitle
-	item.Year = meta.Year
-	item.Overview = meta.Overview
-	item.PosterPath = meta.PosterPath
-	item.BackdropPath = meta.BackdropPath
-	item.Rating = meta.Rating
-	item.Genres = meta.Genres
-	if err := h.db.UpdateMediaItem(r.Context(), item); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+	if meta.SourceID == "" {
+		writeScraperError(w, scraper.ErrUnavailable)
 		return
 	}
+	meta.Apply(item)
+	updated, err := h.db.UpdateMediaMetadata(r.Context(), item)
+	if err != nil {
+		writeJSONError(w, 500, "internal", "元数据保存失败")
+		return
+	}
+	if !updated {
+		writeJSONError(w, 409, "conflict", "条目已更新，请刷新后重试")
+		return
+	}
+	_ = h.db.SyncMediaPosterAndTitleToHistory(r.Context(), claims.UserID, item.ID, item.Title, item.PosterPath, true)
 	if item.MediaType == "tv" {
-		if target, merr := h.db.FindMergeTargetTV(r.Context(), claims.UserID, item.TMDBID, item.Title, item.ID); merr == nil && target != nil {
-			mergedItem, merr2 := h.db.MergeMediaItemInto(r.Context(), item.ID, target.ID)
+		if target, merr := h.db.FindMetadataMergeTargetTV(r.Context(), item); merr == nil && target != nil {
+			mergedItem, merr2 := h.db.MergeMetadataTV(r.Context(), item, target)
+			if merr2 == database.ErrMetadataConflict {
+				writeJSONError(w, 409, "conflict", merr2.Error())
+				return
+			}
 			if merr2 != nil {
 				writeJSONError(w, http.StatusInternalServerError, "internal", merr2.Error())
 				return
 			}
+			_ = h.db.SyncMediaPosterAndTitleToHistory(r.Context(), claims.UserID, mergedItem.ID, mergedItem.Title, mergedItem.PosterPath, true)
 			writeJSON(w, http.StatusOK, struct {
 				*database.MediaItem
 				Merged bool `json:"merged"`
@@ -1434,34 +1457,9 @@ func (h *Handler) splitLibrarySeason(w http.ResponseWriter, r *http.Request) {
 		scrapeTitle = newItem.Title
 	}
 	if h.scraper != nil && scrapeTitle != "" {
-		if meta, serr := h.scraper.Scrape(r.Context(), scrapeTitle, nil, "tv", 0); serr == nil && meta != nil {
-			if meta.TMDBID > 0 {
-				newItem.TMDBID = meta.TMDBID
-			}
-			if strings.TrimSpace(meta.Title) != "" {
-				newItem.Title = meta.Title
-			}
-			if strings.TrimSpace(meta.OriginalTitle) != "" {
-				newItem.OriginalTitle = meta.OriginalTitle
-			}
-			if strings.TrimSpace(meta.Year) != "" {
-				newItem.Year = meta.Year
-			}
-			if strings.TrimSpace(meta.Overview) != "" {
-				newItem.Overview = meta.Overview
-			}
-			if strings.TrimSpace(meta.PosterPath) != "" {
-				newItem.PosterPath = meta.PosterPath
-			}
-			if strings.TrimSpace(meta.BackdropPath) != "" {
-				newItem.BackdropPath = meta.BackdropPath
-			}
-			if meta.Rating > 0 {
-				newItem.Rating = meta.Rating
-			}
-			if strings.TrimSpace(meta.Genres) != "" {
-				newItem.Genres = meta.Genres
-			}
+		defer h.scraper.HoldPosters()()
+		if meta, serr := h.scraper.Scrape(r.Context(), scrapeTitle, nil, "tv", 0); serr == nil && meta != nil && meta.SourceID != "" {
+			meta.Apply(newItem)
 			_ = h.db.UpdateMediaItem(r.Context(), newItem)
 		}
 	}
@@ -1552,6 +1550,14 @@ func (h *Handler) servePoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=604800")
+	if f, err := os.Open(p); err == nil {
+		var buf [512]byte
+		n, _ := f.Read(buf[:])
+		f.Close()
+		if mime := httpx.DetectImageContentType(buf[:n]); mime != "" {
+			w.Header().Set("Content-Type", mime)
+		}
+	}
 	http.ServeFile(w, r, p)
 }
 
@@ -2619,6 +2625,48 @@ func (h *Handler) testTMDB(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "elapsed_ms": ms, "message": msg})
 }
 
+func (h *Handler) getFnosOAuthURL(w http.ResponseWriter, r *http.Request) {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		scheme = "https"
+	}
+	info := h.scraper.FnosOAuthURL(r.Context(), scheme, r.Host)
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (h *Handler) syncFnosCookie(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Cookie string `json:"cookie"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	rawCookie := strings.TrimSpace(body.Cookie)
+	if rawCookie == "" {
+		if ck, err := r.Cookie("Trim-MC-token"); err == nil {
+			rawCookie = strings.TrimSpace(ck.Value)
+		}
+	}
+	if rawCookie == "" {
+		writeJSONError(w, http.StatusBadRequest, "cookie_missing", "未检测到浏览器中的 Trim-MC-token，请确认已完成飞牛授权且与月映同 IP/域名访问，或手动粘贴 Cookie")
+		return
+	}
+	tok, err := h.scraper.ValidateFnosCookie(r.Context(), rawCookie)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "cookie_invalid", "飞牛 Cookie 验证失败: "+err.Error())
+		return
+	}
+	if err := h.db.SetSetting(r.Context(), "fnos_cookie", tok); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	h.scraper.InvalidateCaches()
+	sources := h.scraper.CheckSources(r.Context(), true)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                  true,
+		"fnos_cookie_preview": fnos.MaskCookie(tok),
+		"sources":             sources,
+	})
+}
+
 func (h *Handler) testProxy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProxyURL string `json:"proxy_url"`
@@ -2692,32 +2740,42 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if len(tmdbKey) > 8 {
 		tmdbPreview = tmdbKey[:4] + "****" + tmdbKey[len(tmdbKey)-4:]
 	}
+	fnosTok := fnos.NormalizeCookieToken(all["fnos_cookie"])
 
 	ckStatus, ckReason := h.quark.CookieHealth()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"admin_username":         all["admin_username"],
-		"allow_register":         all["allow_register"] != "0",
-		"tmp_quark_path":         all["tmp_quark_path"],
-		"library_quark_path":     all["library_quark_path"],
-		"guest_hourly_limit":     all["guest_hourly_limit"],
-		"guest_daily_limit":      all["guest_daily_limit"],
-		"guest_max_concurrent":   all["guest_max_concurrent"],
-		"guest_max_resolution":   all["guest_max_resolution"],
-		"preview_cache_hours":    all["preview_cache_hours"],
-		"preview_cache_max_gb":   all["preview_cache_max_gb"],
-		"has_quark_cookie":       ck != "",
-		"quark_cookie_preview":   ckPreview,
-		"quark_cookie_status":    ckStatus,
-		"quark_cookie_reason":    ckReason,
-		"quarktv":                tvStatus,
-		"tmdb_api_key_preview":   tmdbPreview,
-		"has_tmdb_key":           tmdbKey != "",
-		"tmdb_api_host":          all["tmdb_api_host"],
-		"tmdb_image_host":        all["tmdb_image_host"],
-		"tmdb_language":          all["tmdb_language"],
-		"tmdb_proxy_url":         all["tmdb_proxy_url"],
-		"log_retention_days":     func() string { if v := strings.TrimSpace(all["log_retention_days"]); v != "" { return v }; return "14" }(),
+		"admin_username":       all["admin_username"],
+		"allow_register":       all["allow_register"] != "0",
+		"tmp_quark_path":       all["tmp_quark_path"],
+		"library_quark_path":   all["library_quark_path"],
+		"guest_hourly_limit":   all["guest_hourly_limit"],
+		"guest_daily_limit":    all["guest_daily_limit"],
+		"guest_max_concurrent": all["guest_max_concurrent"],
+		"guest_max_resolution": all["guest_max_resolution"],
+		"preview_cache_hours":  all["preview_cache_hours"],
+		"preview_cache_max_gb": all["preview_cache_max_gb"],
+		"has_quark_cookie":     ck != "",
+		"quark_cookie_preview": ckPreview,
+		"quark_cookie_status":  ckStatus,
+		"quark_cookie_reason":  ckReason,
+		"quarktv":              tvStatus,
+		"fnos_media_url":       all["fnos_media_url"],
+		"has_fnos_cookie":      fnosTok != "",
+		"fnos_cookie_preview":  fnos.MaskCookie(fnosTok),
+		"tmdb_api_key_preview": tmdbPreview,
+		"scraper_source_order": scraper.SourceOrder(all["scraper_source_order"]),
+		"has_tmdb_key":         tmdbKey != "",
+		"tmdb_api_host":        all["tmdb_api_host"],
+		"tmdb_image_host":      all["tmdb_image_host"],
+		"tmdb_language":        all["tmdb_language"],
+		"tmdb_proxy_url":       all["tmdb_proxy_url"],
+		"log_retention_days": func() string {
+			if v := strings.TrimSpace(all["log_retention_days"]); v != "" {
+				return v
+			}
+			return "14"
+		}(),
 		"pansou_proxy":           all["pansou_proxy"],
 		"pansou_stats":           psStats,
 		"pansou_enabled_plugins": enabledPlugins,
@@ -2728,43 +2786,78 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		TMDBAPIKey           *string  `json:"tmdb_api_key"`
-		TMDBAPIHost          *string  `json:"tmdb_api_host"`
-		TMDBImageHost        *string  `json:"tmdb_image_host"`
-		TMDBLanguage         *string  `json:"tmdb_language"`
-		TMDBProxyURL         *string  `json:"tmdb_proxy_url"`
-		LogRetentionDays     *string  `json:"log_retention_days"`
-		PanSouProxy          *string  `json:"pansou_proxy"`
-		PanSouEnabledPlugins []string `json:"pansou_enabled_plugins"`
-		AllowRegister        *bool    `json:"allow_register"`
-		TmpQuarkPath         *string  `json:"tmp_quark_path"`
-		LibraryQuarkPath     *string  `json:"library_quark_path"`
-		GuestHourlyLimit     *string  `json:"guest_hourly_limit"`
-		GuestDailyLimit      *string  `json:"guest_daily_limit"`
-		GuestMaxConcurrent   *string  `json:"guest_max_concurrent"`
-		GuestMaxResolution   *string  `json:"guest_max_resolution"`
-		PreviewCacheHours    *string  `json:"preview_cache_hours"`
-		PreviewCacheMaxGB    *string  `json:"preview_cache_max_gb"`
+		ScraperSourceOrder   *[]string `json:"scraper_source_order"`
+		FnosMediaURL         *string   `json:"fnos_media_url"`
+		FnosCookie           *string   `json:"fnos_cookie"`
+		ClearFnosCookie      *bool     `json:"clear_fnos_cookie"`
+		TMDBAPIKey           *string   `json:"tmdb_api_key"`
+		TMDBAPIHost          *string   `json:"tmdb_api_host"`
+		TMDBImageHost        *string   `json:"tmdb_image_host"`
+		TMDBLanguage         *string   `json:"tmdb_language"`
+		TMDBProxyURL         *string   `json:"tmdb_proxy_url"`
+		LogRetentionDays     *string   `json:"log_retention_days"`
+		PanSouProxy          *string   `json:"pansou_proxy"`
+		PanSouEnabledPlugins []string  `json:"pansou_enabled_plugins"`
+		AllowRegister        *bool     `json:"allow_register"`
+		TmpQuarkPath         *string   `json:"tmp_quark_path"`
+		LibraryQuarkPath     *string   `json:"library_quark_path"`
+		GuestHourlyLimit     *string   `json:"guest_hourly_limit"`
+		GuestDailyLimit      *string   `json:"guest_daily_limit"`
+		GuestMaxConcurrent   *string   `json:"guest_max_concurrent"`
+		GuestMaxResolution   *string   `json:"guest_max_resolution"`
+		PreviewCacheHours    *string   `json:"preview_cache_hours"`
+		PreviewCacheMaxGB    *string   `json:"preview_cache_max_gb"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
 	}
 	kv := map[string]string{}
+	needScraperReload := false
+	if body.ScraperSourceOrder != nil {
+		if !scraper.ValidOrder(*body.ScraperSourceOrder) {
+			writeJSONError(w, 400, "validation", "请至少保留一个有效来源，且不能重复")
+			return
+		}
+		raw, _ := json.Marshal(*body.ScraperSourceOrder)
+		kv["scraper_source_order"] = string(raw)
+		needScraperReload = true
+	}
+	if body.FnosMediaURL != nil {
+		kv["fnos_media_url"] = strings.TrimRight(strings.TrimSpace(*body.FnosMediaURL), "/")
+		needScraperReload = true
+	}
+	if body.ClearFnosCookie != nil && *body.ClearFnosCookie {
+		kv["fnos_cookie"] = ""
+		needScraperReload = true
+	} else if body.FnosCookie != nil && strings.TrimSpace(*body.FnosCookie) != "" {
+		tok := fnos.NormalizeCookieToken(*body.FnosCookie)
+		if tok == "" {
+			writeJSONError(w, http.StatusBadRequest, "validation", "飞牛 Cookie 格式无效，请粘贴 Trim-MC-token 或完整 Cookie")
+			return
+		}
+		kv["fnos_cookie"] = tok
+		needScraperReload = true
+	}
 	if body.TMDBAPIKey != nil && strings.TrimSpace(*body.TMDBAPIKey) != "" {
 		kv["tmdb_api_key"] = strings.TrimSpace(*body.TMDBAPIKey)
+		needScraperReload = true
 	}
 	if body.TMDBAPIHost != nil {
 		kv["tmdb_api_host"] = strings.TrimSpace(*body.TMDBAPIHost)
+		needScraperReload = true
 	}
 	if body.TMDBImageHost != nil {
 		kv["tmdb_image_host"] = strings.TrimSpace(*body.TMDBImageHost)
+		needScraperReload = true
 	}
 	if body.TMDBLanguage != nil {
 		kv["tmdb_language"] = strings.TrimSpace(*body.TMDBLanguage)
+		needScraperReload = true
 	}
 	if body.TMDBProxyURL != nil {
 		kv["tmdb_proxy_url"] = strings.TrimSpace(*body.TMDBProxyURL)
+		needScraperReload = true
 	}
 	if body.LogRetentionDays != nil {
 		if n, err := strconv.Atoi(strings.TrimSpace(*body.LogRetentionDays)); err == nil {
@@ -2836,6 +2929,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if needPanSouReload {
 		_ = h.pansou.ReloadConfig(r.Context())
+	}
+	if needScraperReload && h.scraper != nil {
+		h.scraper.InvalidateCaches()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -3315,7 +3411,7 @@ func clearRootPosterFilesProtected(dir string, protected map[string]struct{}) (d
 }
 
 func (h *Handler) scheduleLibraryOverviewBackfill(item database.MediaItem) {
-	if h.scraper == nil || h.db == nil || item.ID <= 0 {
+	if h.scraper == nil || h.db == nil || item.ID <= 0 || item.MetadataSourceID != "" {
 		return
 	}
 	key := fmt.Sprintf("overview:%d", item.ID)
@@ -3338,7 +3434,7 @@ func (h *Handler) scheduleLibraryOverviewBackfill(item database.MediaItem) {
 			return
 		}
 		fresh, err := h.db.GetMediaItem(bgCtx, it.ID)
-		if err != nil || fresh == nil || strings.TrimSpace(fresh.Overview) != "" {
+		if err != nil || fresh == nil || fresh.MetadataRevision != it.MetadataRevision || strings.TrimSpace(fresh.Overview) != "" {
 			return
 		}
 		fresh.Overview = overview
@@ -3364,8 +3460,8 @@ func (h *Handler) scheduleLibraryPosterRepair(userID int64, items []database.Med
 		if dispatched >= 8 {
 			break
 		}
-		missingPoster := h.isLocalPosterMissing(item.PosterPath)
-		missingBackdrop := strings.TrimSpace(item.BackdropPath) != "" && h.isLocalPosterMissing(item.BackdropPath)
+		missingPoster := !h.scraper.IsPosterFilePresent(item.PosterPath)
+		missingBackdrop := strings.TrimSpace(item.BackdropPath) != "" && !h.scraper.IsPosterFilePresent(item.BackdropPath)
 		if !missingPoster && !missingBackdrop {
 			continue
 		}
@@ -3379,6 +3475,7 @@ func (h *Handler) scheduleLibraryPosterRepair(userID int64, items []database.Med
 			defer h.posterBackfillInflight.Delete(dedupKey)
 			bgCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
+			defer h.scraper.HoldPosters()()
 			posterPath, backdropPath := h.scraper.RepairMediaPoster(bgCtx, userID, &it)
 			var updPoster, updBackdrop string
 			if missingPoster && posterPath != "" {
@@ -3388,7 +3485,10 @@ func (h *Handler) scheduleLibraryPosterRepair(userID int64, items []database.Med
 				updBackdrop = backdropPath
 			}
 			if updPoster != "" || updBackdrop != "" {
-				_ = h.db.UpdateMediaItemPoster(bgCtx, it.ID, updPoster, updBackdrop)
+				ok, err := h.db.RepairMediaImages(bgCtx, &it, updPoster, updBackdrop)
+				if err != nil || !ok {
+					return
+				}
 			}
 			if updPoster != "" {
 				mediaKey := fmt.Sprintf("lib:%d", it.ID)
@@ -3425,7 +3525,7 @@ func (h *Handler) scheduleHistoryPosterRepair(userID int64, items []database.Wat
 		it := item
 		go func() {
 			defer h.posterBackfillInflight.Delete(dedupKey)
-			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			if poster := h.scraper.QuickPosterByKeyword(bgCtx, userID, strings.TrimSpace(it.Title)); poster != "" {
 				_ = h.db.UpdateWatchHistoryPosterByID(bgCtx, userID, it.ID, poster)
@@ -3579,6 +3679,9 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 			)
 		}
 	case "posters":
+		if h.scraper != nil {
+			defer h.scraper.LockPosterCleanup()()
+		}
 		rootProtected, doubanProtected := h.collectProtectedPosters(r.Context())
 		var deleted, kept int
 		if h.douban != nil {
@@ -3633,7 +3736,6 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 		"stats":   h.buildCacheStatsPayload(),
 	})
 }
-
 
 // ---- Shared Watch Together Rooms ----
 

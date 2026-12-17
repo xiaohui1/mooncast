@@ -321,6 +321,41 @@ export interface TMDBSearchHit {
   rating: number;
 }
 
+export interface ScraperSources {
+  host_kind: string;
+  local_status: string;
+  detail_status: string;
+  order: string[];
+  sources: { id: string; available: boolean; reason: string; keyword_types: string[] }[];
+}
+
+export interface FnosOAuthInfo {
+  authorize_url: string;
+  desktop_url: string;
+  client_id: string;
+  redirect_uri: string;
+  same_host_hint: boolean;
+}
+
+export interface ScraperCandidate extends TMDBSearchHit {
+  source: string;
+  source_id: string;
+  poster_path?: string;
+  season_count?: number;
+}
+
+export interface ScraperDetail {
+  title: string;
+  year: string;
+  overview: string;
+  poster_path?: string;
+  genres?: string;
+  rating?: number;
+  season_count?: number;
+  director?: string;
+  cast?: string;
+}
+
 export interface TVSubscription {
   id: number;
   user_id?: number;
@@ -386,6 +421,7 @@ export interface QuarkProfile {
 }
 
 export interface SettingsResponse {
+  scraper_source_order?: string[];
   admin_username: string;
   allow_register: boolean;
   tmp_quark_path?: string;
@@ -401,6 +437,9 @@ export interface SettingsResponse {
   quark_cookie_status?: string;
   quark_cookie_reason?: string;
   quarktv: QuarkTVStatus;
+  fnos_media_url?: string;
+  has_fnos_cookie?: boolean;
+  fnos_cookie_preview?: string;
   tmdb_api_key_preview: string;
   has_tmdb_key: boolean;
   tmdb_api_host: string;

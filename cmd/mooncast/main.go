@@ -117,6 +117,12 @@ func main() {
 
 	doubanSvc := douban.NewService(dataDir, logOut)
 	scraperSvc := scraper.NewService(db, dataDir, logOut)
+	go func() {
+		list := scraperSvc.Sources(ctx)
+		for _, src := range list.Sources {
+			logOut.Info("刮削源启动检测", "host", list.HostKind, "source", src.ID, "available", src.Available, "reason", src.Reason)
+		}
+	}()
 	lcSvc := lifecycle.NewService(db, qClient, playSvc, scraperSvc, logOut)
 	qClient.StartCookieKeepalive(ctx)
 	lcSvc.StartSweeper(ctx)

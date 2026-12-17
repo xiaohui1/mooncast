@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
+import { ArrowDown, ArrowUp, Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
 import { api, formatBytes } from '../api';
-import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, SettingsResponse } from '../types';
+import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
 import { AdminResetPasswordModal } from './PasswordModals';
@@ -58,12 +58,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [cookieInput, setCookieInput] = useState('');
   const [savingCookie, setSavingCookie] = useState(false);
 
+  const [sourceOrder, setSourceOrder] = useState<string[]>([]);
+  const [sourceStatus, setSourceStatus] = useState<ScraperSources | null>(null);
+  const [checkingSources, setCheckingSources] = useState(false);
+  const sourceNames: Record<string, string> = { fnos: '飞牛影视', tmdb: 'TMDB', douban: '豆瓣' };
+
+  const checkSources = async (refresh = false) => {
+    setCheckingSources(true);
+    try {
+      setSourceStatus(await (refresh ? api.checkScraperSources() : api.scraperSources()));
+    } catch {
+      onNotify('读取刮削源状态失败', 'error');
+    } finally {
+      setCheckingSources(false);
+    }
+  };
+
+  function moveSource(index: number, offset: number) {
+    const next = [...sourceOrder];
+    next.splice(index + offset, 0, next.splice(index, 1)[0]);
+    setSourceOrder(next);
+  }
+
+  const [fnosMediaUrl, setFnosMediaUrl] = useState('');
+  const [fnosCookie, setFnosCookie] = useState('');
+  const [clearingFnosCookie, setClearingFnosCookie] = useState(false);
+  const [awaitingFnosOAuth, setAwaitingFnosOAuth] = useState(false);
+  const [fnosSyncing, setFnosSyncing] = useState(false);
   const [tmdbApiKey, setTmdbApiKey] = useState('');
   const [tmdbApiHost, setTmdbApiHost] = useState('https://api.themoviedb.org');
   const [tmdbImageHost, setTmdbImageHost] = useState('https://image.tmdb.org');
   const [tmdbLanguage, setTmdbLanguage] = useState('zh-CN');
   const [tmdbProxy, setTmdbProxy] = useState('');
-  const [testingTmdb, setTestingTmdb] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
   const [pansouProxy, setPansouProxy] = useState('');
   const [logRetentionDays, setLogRetentionDays] = useState('14');
@@ -190,6 +216,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         api.adminListUsers(),
       ]);
       setSettings(s);
+      setSourceOrder(s.scraper_source_order ?? ['douban', 'fnos', 'tmdb']);
+      void checkSources();
+      setFnosMediaUrl(s.fnos_media_url || '');
       setTmdbApiHost(s.tmdb_api_host || 'https://api.themoviedb.org');
       setTmdbImageHost(s.tmdb_image_host || 'https://image.tmdb.org');
       setTmdbLanguage(s.tmdb_language || 'zh-CN');
@@ -223,6 +252,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
     load();
     loadCacheStats();
   }, []);
+
+  const readBrowserFnosCookie = () => {
+    if (typeof document === 'undefined') return '';
+    for (const part of document.cookie.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim();
+      if (k.toLowerCase() === 'trim-mc-token') {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return '';
+  };
+
+  const handleSyncFnosCookie = async (silent = false) => {
+    if (fnosSyncing) return;
+    setFnosSyncing(true);
+    try {
+      const browserTok = readBrowserFnosCookie();
+      const res = await api.syncFnosCookie(browserTok || undefined);
+      setAwaitingFnosOAuth(false);
+      setFnosCookie('');
+      setSourceStatus(res.sources);
+      onNotify(`飞牛 Cookie 自动同步成功 (${res.fnos_cookie_preview})`);
+      await load();
+    } catch (err: unknown) {
+      if (!silent) {
+        onNotify(err instanceof Error ? err.message : '自动同步飞牛 Cookie 失败，请手动粘贴', 'error');
+      }
+    } finally {
+      setFnosSyncing(false);
+    }
+  };
+
+  const handleJumpFnosOAuth = async () => {
+    try {
+      const info = await api.getFnosOAuthURL();
+      const win = window.open(info.authorize_url, '_blank');
+      setAwaitingFnosOAuth(true);
+      if (!win) {
+        window.location.href = info.authorize_url;
+        return;
+      }
+      onNotify(
+        info.same_host_hint
+          ? '已打开飞牛授权页：点击「授权」完成登录后切回本页面，将自动同步 Cookie'
+          : '已打开飞牛授权页；因与当前访问域名不同，授权后请复制 Trim-MC-token 粘贴保存'
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '生成飞牛授权链接失败', 'error');
+    }
+  };
+
+  useEffect(() => {
+    if (!awaitingFnosOAuth) return;
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      void handleSyncFnosCookie(true);
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [awaitingFnosOAuth]);
 
   useEffect(() => {
     if (!cookieQrToken) return;
@@ -442,18 +537,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
     }
   };
 
-  const handleTestTmdb = async () => {
-    setTestingTmdb(true);
-    try {
-      const res = await api.testTMDB();
-      onNotify(`${res.message || "刮削源连通正常"}（耗时 ${res.elapsed_ms} ms）`);
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'TMDB 连通性测试失败', 'error');
-    } finally {
-      setTestingTmdb(false);
-    }
-  };
-
   const handleTestProxy = async () => {
     setTestingProxy(true);
     try {
@@ -476,6 +559,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
     setSavingSys(true);
     try {
       await api.updateSettings({
+        scraper_source_order: sourceOrder,
+        fnos_media_url: fnosMediaUrl,
+        fnos_cookie: fnosCookie.trim() || undefined,
         tmdb_api_key: tmdbApiKey.trim() || undefined,
         tmdb_api_host: tmdbApiHost,
         tmdb_image_host: tmdbImageHost,
@@ -493,8 +579,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         preview_cache_hours: normalizedPreviewHours,
         preview_cache_max_gb: previewCacheMaxGB,
       });
+      setFnosCookie('');
+      setTmdbApiKey('');
       onNotify('系统配置已保存');
-      load();
+      await load();
+      void checkSources(true);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '保存失败', 'error');
     } finally {
@@ -829,80 +918,237 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
               </AnimatePresence>
             </section>
 
-            {/* 3. TMDB 与元数据刮削设置 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            {/* 3. 元数据刮削设置（按来源独立分块，清晰隔离） */}
+            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-violet-500/12 text-violet-500 flex items-center justify-center shrink-0">
                     <Film className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold">TMDB 与刮削设置</h3>
+                    <h3 className="text-[15px] font-semibold">元数据刮削</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      Key 状态：{settings.has_tmdb_key ? `已配置 (${settings.tmdb_api_key_preview})` : '未配置（将自动使用豆瓣直连刮削）'}
+                      按来源分块配置；保存后立即生效并刷新刮削缓存
                     </p>
                   </div>
                 </div>
-                <MacButton size="sm" onClick={handleTestTmdb} disabled={testingTmdb} className="self-start sm:self-auto">
-                  <RefreshCw className={`w-3.5 h-3.5 ${testingTmdb ? 'animate-spin' : ''}`} />
-                  {testingTmdb ? '测试中...' : '测试连通性'}
+                <MacButton size="sm" onClick={() => checkSources(true)} disabled={checkingSources}>
+                  {checkingSources ? '检测中…' : '重新检测'}
                 </MacButton>
               </div>
 
-              <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB API Key（留空保持不变）</label>
-                  <input
-                    type="password"
-                    value={tmdbApiKey}
-                    onChange={(e) => setTmdbApiKey(e.target.value)}
-                    placeholder={settings.has_tmdb_key ? settings.tmdb_api_key_preview : '填写 v3 API Key'}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
+              {/* 区块一：刮削源优先级 */}
+              <div className="rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">1. 刮削源优先级</h4>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">
+                    按上到下顺序优先执行；来源失效或抓不到海报时自动往下顺延（历史记录海报爬取同理）
+                  </span>
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">搜索语言</label>
-                  <select
-                    value={tmdbLanguage}
-                    onChange={(e) => setTmdbLanguage(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  >
-                    <option value="zh-CN">简体中文 (zh-CN)</option>
-                    <option value="zh-TW">繁体中文 (zh-TW)</option>
-                    <option value="en-US">English (en-US)</option>
-                  </select>
+                <div className="space-y-2">
+                  {[...sourceOrder, ...Object.keys(sourceNames).filter(id => !sourceOrder.includes(id))].map(id => {
+                    const index = sourceOrder.indexOf(id);
+                    const status = sourceStatus?.sources.find(s => s.id === id);
+                    return (
+                      <div key={id} className="subtle-chip rounded-xl px-3 py-2 flex items-center gap-2">
+                        <label className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer">
+                          <input type="checkbox" className="size-4 shrink-0 accent-blue-500" checked={index >= 0}
+                            disabled={index >= 0 && sourceOrder.length === 1}
+                            onChange={e => setSourceOrder(e.target.checked ? [...sourceOrder, id] : sourceOrder.filter(v => v !== id))} />
+                          <span className="min-w-0 text-sm">
+                            <span className="inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{sourceNames[id]}</span>
+                              {id === 'fnos' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
+                                  测试功能 · 随时可能失效
+                                </span>
+                              )}
+                              {index >= 0 && status && !status.available && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/12 text-red-500 font-medium">
+                                  已顺延下一源
+                                </span>
+                              )}
+                            </span>
+                            <span className="block text-xs text-[var(--text-secondary)]">
+                              {!status ? '待检测' : status.reason || '连接正常'}
+                            </span>
+                          </span>
+                        </label>
+                        {index >= 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              title="上移"
+                              aria-label="上移"
+                              className="w-8 h-8 rounded-lg subtle-chip subtle-chip-hover flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                              disabled={index === 0}
+                              onClick={() => moveSource(index, -1)}
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="下移"
+                              aria-label="下移"
+                              className="w-8 h-8 rounded-lg subtle-chip subtle-chip-hover flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                              disabled={index === sourceOrder.length - 1}
+                              onClick={() => moveSource(index, 1)}
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB API 主域名</label>
-                  <input
-                    type="text"
-                    value={tmdbApiHost}
-                    onChange={(e) => setTmdbApiHost(e.target.value)}
-                    placeholder="https://api.themoviedb.org"
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
+              </div>
+
+              <form onSubmit={handleSaveSys} className="space-y-4">
+                {/* 区块二：飞牛影视授权（测试功能 · 随时可能失效，失败自动按序往下顺延） */}
+                <div className="rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-sm font-semibold">2. 飞牛影视授权</h4>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
+                          测试功能 · 随时可能失效
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        Cookie：{settings.has_fnos_cookie ? `已授权 (${settings.fnos_cookie_preview})` : '未配置（云端免密搜索/详情可用；授权后可取本地海报）'}；飞牛接口属于测试功能，失效或无图时将按上方优先级顺序自动往下顺延到豆瓣 / TMDB。
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <MacButton type="button" size="sm" variant="primary" onClick={() => void handleJumpFnosOAuth()}>
+                        跳转飞牛授权获取
+                      </MacButton>
+                      <MacButton type="button" size="sm" onClick={() => void handleSyncFnosCookie(false)} disabled={fnosSyncing}>
+                        {fnosSyncing ? '同步中…' : '读取浏览器 Cookie'}
+                      </MacButton>
+                      {settings.has_fnos_cookie && (
+                        <MacButton
+                          type="button"
+                          size="sm"
+                          disabled={clearingFnosCookie}
+                          onClick={async () => {
+                            setClearingFnosCookie(true);
+                            try {
+                              await api.updateSettings({ clear_fnos_cookie: true });
+                              setFnosCookie('');
+                              onNotify('已清除飞牛 Cookie');
+                              await load();
+                              void checkSources(true);
+                            } catch (err: unknown) {
+                              onNotify(err instanceof Error ? err.message : '清除失败', 'error');
+                            } finally {
+                              setClearingFnosCookie(false);
+                            }
+                          }}
+                        >
+                          {clearingFnosCookie ? '清除中' : '清除'}
+                        </MacButton>
+                      )}
+                    </div>
+                  </div>
+                  {awaitingFnosOAuth && (
+                    <p className="text-xs text-[#2563EB] bg-blue-500/8 rounded-xl px-3 py-2">
+                      正在等待飞牛授权完成：请在打开的飞牛页面点击「授权」并完成跳转后切回本页（同 IP/域名下将自动抓取 Trim-MC-token），也可点上方「读取浏览器 Cookie」。
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">
+                        飞牛 Cookie（留空保持不变）
+                      </label>
+                      <input
+                        type="password"
+                        value={fnosCookie}
+                        onChange={(e) => setFnosCookie(e.target.value)}
+                        placeholder={settings.has_fnos_cookie ? settings.fnos_cookie_preview : '自动同步失败时可手动粘贴 Trim-MC-token'}
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">
+                        本机影视地址（飞牛宿主留空自动探测 :8005）
+                      </label>
+                      <input
+                        type="text"
+                        value={fnosMediaUrl}
+                        onChange={(e) => setFnosMediaUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:8005"
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB 图片主域名</label>
-                  <input
-                    type="text"
-                    value={tmdbImageHost}
-                    onChange={(e) => setTmdbImageHost(e.target.value)}
-                    placeholder="https://image.tmdb.org"
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
+
+                {/* 区块三：TMDB 配置 */}
+                <div className="rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-semibold">3. TMDB 配置</h4>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      API Key：{settings.has_tmdb_key ? `已配置 (${settings.tmdb_api_key_preview})` : '未配置'}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB API Key（留空保持不变）</label>
+                      <input
+                        type="password"
+                        value={tmdbApiKey}
+                        onChange={(e) => setTmdbApiKey(e.target.value)}
+                        placeholder={settings.has_tmdb_key ? settings.tmdb_api_key_preview : '填写 v3 API Key'}
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">搜索语言</label>
+                      <select
+                        value={tmdbLanguage}
+                        onChange={(e) => setTmdbLanguage(e.target.value)}
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      >
+                        <option value="zh-CN">简体中文 (zh-CN)</option>
+                        <option value="zh-TW">繁体中文 (zh-TW)</option>
+                        <option value="en-US">English (en-US)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB API 主域名</label>
+                      <input
+                        type="text"
+                        value={tmdbApiHost}
+                        onChange={(e) => setTmdbApiHost(e.target.value)}
+                        placeholder="https://api.themoviedb.org"
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB 图片主域名</label>
+                      <input
+                        type="text"
+                        value={tmdbImageHost}
+                        onChange={(e) => setTmdbImageHost(e.target.value)}
+                        placeholder="https://image.tmdb.org"
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB 代理地址（留空直连）</label>
+                      <input
+                        type="text"
+                        value={tmdbProxy}
+                        onChange={(e) => setTmdbProxy(e.target.value)}
+                        placeholder="如 http://127.0.0.1:7890"
+                        className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">TMDB 代理地址（留空直连）</label>
-                  <input
-                    type="text"
-                    value={tmdbProxy}
-                    onChange={(e) => setTmdbProxy(e.target.value)}
-                    placeholder="如 http://127.0.0.1:7890"
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
-                </div>
-                <div className="flex items-end justify-end">
+
+                <div className="flex justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
                     {savingSys ? '保存中...' : '保存刮削设置'}
                   </MacButton>

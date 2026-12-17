@@ -157,3 +157,9 @@ func TestIPRateLimiterTiersSearchIsolationAndAutoBan(t *testing.T) {
 		t.Fatalf("expected unbanned after 61s, got %d", recAfter.Code)
 	}
 }
+
+func TestScraperThumbTierClassification(t *testing.T) {
+	if got := classifyRateTier(http.MethodGet, "/api/v1/scraper/thumb/abc123"); got != tierMedia {
+		t.Fatalf("expected /api/v1/scraper/thumb/ classified as tierMedia, got %q", got)
+	}
+}

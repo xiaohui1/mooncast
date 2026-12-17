@@ -1,6 +1,13 @@
 package scraper
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 func TestSanitizeTitleHint(t *testing.T) {
 	tests := []struct {
@@ -96,5 +103,94 @@ func TestExtractTitleAndYear(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSourceOrderDefaults(t *testing.T) {
+	for _, raw := range []string{"", "[]", `["unknown"]`, `["douban","douban"]`} {
+		got := SourceOrder(raw)
+		if len(got) != 3 || got[0] != "douban" || got[1] != "fnos" || got[2] != "tmdb" {
+			t.Fatalf("order: %v", got)
+		}
+	}
+	got := SourceOrder(`["tmdb","douban"]`)
+	if len(got) != 2 || got[0] != "tmdb" {
+		t.Fatalf("saved order changed: %v", got)
+	}
+}
+
+func TestDoubanHTTPClientNeverUsesProxy(t *testing.T) {
+	svc := NewService(nil, t.TempDir(), nil)
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{name: "NewService", client: svc.doubanHTTPClient()},
+		{name: "ZeroValueFallback", client: (&Service{}).doubanHTTPClient()},
+	} {
+		tr, ok := tc.client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("%s: expected *http.Transport, got %T", tc.name, tc.client.Transport)
+		}
+		if tr == http.DefaultTransport {
+			t.Fatalf("%s: douban HTTP transport must be isolated from http.DefaultTransport", tc.name)
+		}
+		if tr.Proxy != nil {
+			t.Fatalf("%s: douban HTTP transport Proxy must be nil", tc.name)
+		}
+	}
+}
+
+func TestDoubanDualChannelFallback(t *testing.T) {
+	var suggestMode string
+	suggestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if suggestMode == "403" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, `[]`)
+	}))
+	defer suggestSrv.Close()
+
+	rexxarSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Referer"), "servicewechat.com") {
+			t.Errorf("expected wechat referer, got %q", r.Header.Get("Referer"))
+		}
+		fmt.Fprint(w, `{"items":[
+			{"target_type":"movie","type_name":"电影","target":{"id":"26266893","title":"流浪地球","year":"2019","cover_url":"https://qnmob3-sign.doubanio.com/p2545472803.jpg","rating":{"value":7.9}}},
+			{"target_type":"tv","type_name":"电视剧","target":{"id":"35861087","title":"凡人修仙传","year":"2025","cover_url":"https://qnmob3-sign.doubanio.com/p29.jpg","rating":{"value":7.5}}},
+			{"target_type":"book","type_name":"图书","target":{"id":"999999","title":"忽略图书","year":"2020"}}
+		]}`)
+	}))
+	defer rexxarSrv.Close()
+
+	origSuggest, origRexxar := doubanSuggestURL, doubanRexxarSearchURL
+	doubanSuggestURL = suggestSrv.URL + "/suggest?q="
+	doubanRexxarSearchURL = rexxarSrv.URL + "/rexxar?q="
+	t.Cleanup(func() {
+		doubanSuggestURL = origSuggest
+		doubanRexxarSearchURL = origRexxar
+	})
+
+	svc := NewService(nil, t.TempDir(), nil)
+
+	// 1. Silent rate-limit (200 []) falls back to Rexxar and parses movie + tv while skipping book
+	suggestMode = "empty"
+	hits, err := svc.doubanHits(context.Background(), "流浪地球", "auto")
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("expected 2 hits from rexxar fallback on empty suggest, got hits=%+v err=%v", hits, err)
+	}
+	if hits[0].DoubanID != "26266893" || hits[0].MediaType != "movie" || hits[0].Rating != 7.9 || !strings.HasPrefix(hits[0].PosterURL, "/api/v1/douban/poster?u=") {
+		t.Fatalf("unexpected first rexxar hit: %+v", hits[0])
+	}
+	if hits[1].DoubanID != "35861087" || hits[1].MediaType != "tv" || hits[1].Year != "2025" {
+		t.Fatalf("unexpected second rexxar hit: %+v", hits[1])
+	}
+
+	// 2. HTTP 403 on suggest also falls back to Rexxar and honors mediaType filter
+	suggestMode = "403"
+	tvHits, err := svc.doubanHits(context.Background(), "凡人修仙传", "tv")
+	if err != nil || len(tvHits) != 1 || tvHits[0].DoubanID != "35861087" {
+		t.Fatalf("expected 1 filtered tv hit on 403 suggest, got hits=%+v err=%v", tvHits, err)
 	}
 }

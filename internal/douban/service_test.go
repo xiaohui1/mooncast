@@ -215,3 +215,25 @@ func TestServePosterAntiBotMirrorAndSelfHealing(t *testing.T) {
 		t.Fatalf("expected valid protected JPEG kept, err=%v", err)
 	}
 }
+
+func TestDoubanServiceClientsNeverUseProxy(t *testing.T) {
+	svc := NewService(t.TempDir(), nil)
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{name: "http", client: svc.http},
+		{name: "posterHTTP", client: svc.posterHTTP},
+	} {
+		tr, ok := tc.client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("%s: expected *http.Transport, got %T", tc.name, tc.client.Transport)
+		}
+		if tr == http.DefaultTransport {
+			t.Fatalf("%s: douban HTTP transport must be isolated from http.DefaultTransport", tc.name)
+		}
+		if tr.Proxy != nil {
+			t.Fatalf("%s: douban HTTP transport Proxy must be nil", tc.name)
+		}
+	}
+}

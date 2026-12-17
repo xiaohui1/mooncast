@@ -86,6 +86,7 @@ func NewRouter(h *Handler) http.Handler {
 		api.Get("/stream/subtitle/{fid}", h.streamSubtitle)
 
 		// 海报静态资源缓存（浏览器 <img> 标签直接加载）
+		api.Get("/scraper/thumb/{token}", h.scraperThumbnail)
 		api.Get("/posters/{filename}", h.servePoster)
 		api.Get("/douban/poster", h.serveDoubanPoster)
 
@@ -134,6 +135,9 @@ func NewRouter(h *Handler) http.Handler {
 			usr.Post("/library/{id}/replace-source", h.replaceLibrarySource)
 			usr.Delete("/library/{id}", h.deleteLibraryItem)
 			usr.Get("/tmdb/search", h.searchTMDB)
+			usr.Get("/scraper/sources", h.scraperSources)
+			usr.Get("/scraper/search", h.scraperSearch)
+			usr.Get("/scraper/detail", h.scraperDetail)
 
 			usr.Get("/subscriptions", h.listSubscriptions)
 			usr.Post("/subscriptions", h.upsertSubscription)
@@ -186,6 +190,9 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Post("/settings/quarktv/qr/start", h.startQuarkTVQR)
 			adm.Get("/settings/quarktv/qr/poll", h.pollQuarkTVQR)
 			adm.Post("/settings/tmp/cleanup", h.cleanupTmp)
+			adm.Post("/settings/scraper/test", h.checkScraperSources)
+			adm.Get("/settings/fnos/oauth-url", h.getFnosOAuthURL)
+			adm.Post("/settings/fnos/sync-cookie", h.syncFnosCookie)
 			adm.Post("/settings/tmdb/test", h.testTMDB)
 			adm.Post("/settings/proxy/test", h.testProxy)
 			adm.Get("/settings/update/check", h.checkSystemUpdate)
@@ -220,6 +227,9 @@ func NewRouter(h *Handler) http.Handler {
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			if f, err := sub.Open(clean); err == nil {
 				_ = f.Close()
+				if clean == "index.html" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				fileServer.ServeHTTP(w, req)
 				return
 			}

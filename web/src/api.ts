@@ -27,6 +27,9 @@ import type {
   SkipMark,
   SubtitleBinding,
   TMDBSearchHit,
+  ScraperSources,
+  ScraperCandidate,
+  ScraperDetail,
   TVSubscription,
   TrackSchedule,
   UserMe,
@@ -187,6 +190,9 @@ export const api = {
     share_url: string;
     share_pwd?: string;
     file_ids: string[];
+    source?: string;
+    source_id?: string;
+    year?: string;
     title: string;
     media_type?: 'movie' | 'tv';
     enable_tracking?: boolean;
@@ -222,6 +228,9 @@ export const api = {
       media_type: 'movie' | 'tv';
       title: string;
       tmdb_id?: number;
+      source?: string;
+      source_id?: string;
+      year?: string;
       enable_tracking?: boolean;
       extra_file_ids?: string[];
       share_sub_path?: string;
@@ -240,7 +249,7 @@ export const api = {
 
   getLibraryItem: (id: number) => request<MediaItem>(`/api/v1/library/${id}`),
 
-  rescrapeLibraryItem: (id: number, payload: { title?: string; tmdb_id?: number; douban_id?: string; poster_url?: string; year?: string; media_type?: 'movie' | 'tv' }) =>
+  rescrapeLibraryItem: (id: number, payload: { source?: string; source_id?: string; title?: string; tmdb_id?: number; douban_id?: string; poster_url?: string; year?: string; media_type?: 'movie' | 'tv' }) =>
     request<MediaItem & { merged?: boolean }>(`/api/v1/library/${id}/scrape`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -297,6 +306,30 @@ export const api = {
     request<{ deleted: boolean }>(`/api/v1/library/${id}?delete_cloud=${deleteCloud ? '1' : '0'}`, {
       method: 'DELETE',
     }),
+
+  checkScraperSources: () =>
+    request<ScraperSources>('/api/v1/settings/scraper/test', { method: 'POST' }),
+
+  getFnosOAuthURL: () =>
+    request<import('./types').FnosOAuthInfo>('/api/v1/settings/fnos/oauth-url'),
+
+  syncFnosCookie: (cookie?: string) =>
+    request<{ ok: boolean; fnos_cookie_preview: string; sources: ScraperSources }>(
+      '/api/v1/settings/fnos/sync-cookie',
+      { method: 'POST', body: JSON.stringify(cookie ? { cookie } : {}) }
+    ),
+
+  scraperSources: (signal?: AbortSignal) =>
+    request<ScraperSources>('/api/v1/scraper/sources', { signal }),
+
+  searchCandidates: (params: Record<string, string>, signal: AbortSignal) =>
+    request<ScraperCandidate[]>(`/api/v1/scraper/search?${new URLSearchParams(params)}`, { signal }),
+
+  scraperDetail: ({ source, source_id, media_type }: ScraperCandidate, signal: AbortSignal) =>
+    request<ScraperDetail>(
+      `/api/v1/scraper/detail?${new URLSearchParams({ source, source_id, media_type })}`,
+      { signal }
+    ),
 
   searchTMDB: (q: string, type = 'auto') =>
     request<TMDBSearchHit[]>(`/api/v1/tmdb/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`),
