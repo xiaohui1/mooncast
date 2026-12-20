@@ -3,6 +3,7 @@ FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 WORKDIR /app/web
 COPY web/package*.json ./
 RUN npm ci
+COPY CHANGELOG.md /app/CHANGELOG.md
 COPY web/ ./
 RUN npm run build
 
