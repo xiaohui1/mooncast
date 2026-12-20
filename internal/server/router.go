@@ -198,6 +198,8 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Get("/settings/update/check", h.checkSystemUpdate)
 			adm.Post("/settings/update/probe", h.probeUpdateNodes)
 			adm.Post("/settings/update/apply", h.applySystemUpdate)
+			adm.Post("/settings/update/jobs", h.applySystemUpdate)
+			adm.Get("/settings/update/jobs/current", h.currentSystemUpdate)
 
 			adm.Get("/admin/users", h.adminListUsers)
 			adm.Post("/admin/users", h.adminCreateUser)

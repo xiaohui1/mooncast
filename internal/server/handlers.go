@@ -2603,17 +2603,37 @@ func (h *Handler) checkSystemUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (h *Handler) currentSystemUpdate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, updater.Current())
+}
 func (h *Handler) applySystemUpdate(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Node string `json:"node"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	logs, newVer, err := updater.ApplyBinaryUpdate(r.Context(), body.Node)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error(), "logs": logs, "target_version": newVer})
+	var body updater.Request
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil {
+		writeJSONError(w, 400, "invalid_request", "请刷新页面重新检查")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "logs": logs, "target_version": newVer})
+	job, done, err := updater.Start(body)
+	legacy := strings.HasSuffix(r.URL.Path, "/apply")
+	if err != nil {
+		if legacy {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "logs": []string{}, "target_version": body.Target})
+			return
+		}
+		writeJSONError(w, 409, "update_conflict", err.Error())
+		return
+	}
+	if !legacy {
+		writeJSON(w, 202, job)
+		return
+	}
+	select {
+	case <-r.Context().Done():
+		return
+	case <-done:
+	}
+	result := updater.Current()
+	writeJSON(w, 200, map[string]any{"ok": result.ID == job.ID && result.Stage == "restarting", "logs": result.Logs, "target_version": job.Target, "error": result.Reason})
 }
 
 func (h *Handler) testTMDB(w http.ResponseWriter, r *http.Request) {

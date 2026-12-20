@@ -4,7 +4,7 @@
   const VERSION_CODE = __MOONCAST_VERSION_CODE__;
   const VERSION_NAME = __MOONCAST_VERSION_NAME__;
 
-  if (!TRUSTED_ORIGIN || window.location.origin !== TRUSTED_ORIGIN) {
+  if (!TRUSTED_ORIGIN || window.location.origin.toLowerCase() !== TRUSTED_ORIGIN.toLowerCase()) {
     return;
   }
 
@@ -193,4 +193,8 @@
       void invokeCommand('native_set_window_theme', { dark });
     },
   };
+
+  try {
+    window.dispatchEvent(new CustomEvent('mooncast:native-ready'));
+  } catch (_) {}
 })();

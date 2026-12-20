@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowDown, ArrowUp, Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
-import { api, formatBytes } from '../api';
+import { api, formatBytes, type UpdateJob } from '../api';
+declare const __BUNDLED_RELEASES__: {version:string;notes:string}[];
+const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
+const ReleaseNotes = React.lazy(() => import('./ReleaseNotes'));
 import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
@@ -467,19 +470,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [showUpdateLogs, setShowUpdateLogs] = useState(false);
   const [updateStatusText, setUpdateStatusText] = useState('');
 
-  const openSystemUpdate = async () => {
-    setUpdateModalOpen(true);
+  const [job,setJob] = useState<UpdateJob|null>(null);
+  const [showRemoteNotes,setShowRemoteNotes] = useState(false);
+  const [checkFailed,setCheckFailed] = useState(false);
+  const localNotes = updateInfo?.current_notes || bundledCurrent?.notes;
+  const remoteNotes = updateInfo?.notes || (!updateInfo || updateInfo.latest_version===bundledPrevious?.version ? bundledPrevious?.notes : '');
+  const visibleNotes = showRemoteNotes ? remoteNotes : localNotes;
+  const sequence = React.useRef(0);
+  const checkVersion = async (node:string) => {
+    const seq = ++sequence.current;
     setUpdateChecking(true);
-    setUpdateStatusText('');
+    setCheckFailed(false);
+    setUpdateInfo(null);
+    setShowRemoteNotes(true);
     try {
-      const info = await api.checkSystemUpdate(selectedNode);
-      setUpdateInfo(info);
+      const info = await api.checkSystemUpdate(node);
+      if(seq===sequence.current) {setUpdateInfo(info);setShowRemoteNotes(!!info.notes || !info.current_notes);}
     } catch (err: unknown) {
+      if(seq!==sequence.current) return;
+      setCheckFailed(true);
       onNotify(err instanceof Error ? err.message : '检查更新失败', 'error');
     } finally {
-      setUpdateChecking(false);
+      if(seq===sequence.current) setUpdateChecking(false);
     }
   };
+  const openSystemUpdate = () => {
+    setUpdateModalOpen(true);
+    void checkVersion(selectedNode);
+  };
+
+  const [pollKey,setPollKey] = useState('');
+  useEffect(()=>{
+    if(!updateModalOpen) return;
+    let closed=false;
+    let timer:number|undefined;
+    let attempts=0;
+    let restarting=false;
+    let target='';
+    const tick=async()=>{
+      try {
+        const current=await api.updateJob();
+        if(closed || !current.job_id) return;
+        if(pollKey && current.job_id!==pollKey && updating) return;
+        setJob(current);
+        setUpdateLogs(current.logs || []);
+        target=current.target_version;
+        const stage=current.stage;
+        const text:Record<string,string>={checking:'正在核对校验信息',connecting:'正在连接下载节点',download:'正在下载更新包',verifying:'正在校验 SHA-256',installing:'正在解压与替换',restarting:'正在等待服务重启',success:'正在核对运行版本',failed:'更新失败'};
+        setUpdateStatusText(stage==='failed' ? current.logs?.at(-1)||'升级未完成' : text[stage]);
+        if(stage==='failed'){setUpdating(false);setShowUpdateLogs(true);return}
+        setUpdating(true);
+        setUpdatePct(current.total_bytes ? Math.min(100,Math.floor(100*current.downloaded_bytes/current.total_bytes)):0);
+        restarting=stage==='restarting'||stage==='success';
+        if(restarting){
+          const health=await api.health();
+          if(closed) return;
+          if(health.status==='ok'&&health.version===target){
+            setUpdatePct(100);setUpdating(false);
+            setUpdateStatusText(`已升级至 v${target}，服务运行正常`);
+            setUpdateInfo(old=>old?{...old,current_version:target,has_update:false,can_apply:false}:old);
+            return;
+          }
+        } else attempts=0;
+      } catch {
+        if(closed) return;
+        setUpdateStatusText('正在重新连接更新服务…');
+      }
+      if(++attempts>60){
+        setUpdating(false);
+        setUpdateStatusText(restarting?`未确认 v${target} 启动，请检查服务`:'连接中断，请重新打开更新窗口');
+        return;
+      }
+      if(!closed) timer=window.setTimeout(tick,1000);
+    };
+    void tick();
+    return ()=>{closed=true;window.clearTimeout(timer)};
+  },[updateModalOpen,pollKey]);
 
   const handleProbeNodes = async () => {
     setProbingNodes(true);
@@ -495,45 +561,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   };
 
   const handleApplyUpdate = async () => {
-    setUpdating(true);
-    setUpdatePct(25);
-    setShowUpdateLogs(true);
-    setUpdateStatusText('正在下载更新包并校验 SHA256...');
-    setUpdateLogs(['[start] 正在发起系统更新...']);
+    if(!updateInfo?.can_apply || updating) return;
+    setUpdating(true);setShowUpdateLogs(true);setUpdatePct(0);setJob(null);
+    setUpdateStatusText('正在核对校验信息');setUpdateLogs([]);
     try {
-      const res = await api.applySystemUpdate(selectedNode);
-      setUpdateLogs(res.logs || []);
-      if (!res.ok) {
-        setUpdatePct(0);
-        setUpdateStatusText(res.error || '更新未能完成');
-        onNotify(res.error || '更新失败', 'error');
-        setUpdating(false);
-        return;
-      }
-      setUpdatePct(75);
-      setUpdateStatusText('服务重启中，正在检测健康状态...');
-      for (let i = 0; i < 16; i++) {
-        await new Promise((r) => setTimeout(r, 800));
-        try {
-          const h = await api.health();
-          if (h.status === 'ok') {
-            setUpdatePct(100);
-            setUpdateStatusText(`已成功升级至 v${h.version || res.target_version}，服务健康验收通过！`);
-            setUpdateLogs((prev) => [...prev, `[health] status=${h.status} version=${h.version || res.target_version}`]);
-            const latest = await api.checkSystemUpdate(selectedNode).catch(() => null);
-            if (latest) setUpdateInfo(latest);
-            setUpdating(false);
-            return;
-          }
-        } catch {
-          // restarting
-        }
-      }
-      setUpdateStatusText('服务重启超时，请手动刷新页面确认');
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '更新失败', 'error');
-    } finally {
-      setUpdating(false);
+      const current=await api.startUpdate(selectedNode,updateInfo.latest_version,updateInfo.expected_sha256 || '');
+      setPollKey(current.job_id);
+    }catch(err){
+      setUpdating(false);setUpdateStatusText(err instanceof Error?err.message:'启动失败');
     }
   };
 
@@ -1774,14 +1809,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 <div>
                   <h3 className="text-[16px] font-bold">系统更新</h3>
                   <p className="text-[12px] text-[var(--text-tertiary)]">
-                    当前版本：{updateInfo?.current_version ? `v${updateInfo.current_version}` : '检测中...'} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : '...'}
+                    当前版本：{updateInfo?.current_version ? `v${updateInfo.current_version}` : `v${bundledCurrent.version}`} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : checkFailed ? '暂不可用' : '检测中…'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={openSystemUpdate}
-                    disabled={updateChecking}
+                    disabled={updateChecking || updating}
                     className="w-8 h-8 rounded-full subtle-chip flex items-center justify-center cursor-pointer"
                     title="重新检查"
                   >
@@ -1801,42 +1836,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 <div className="rounded-2xl subtle-chip border border-[var(--border-hairline)] p-4 space-y-3">
                   <div className="flex items-center gap-3">
                     <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                      updateInfo?.has_update ? 'bg-[#2563EB]/15 text-[#2563EB]' : 'bg-emerald-500/15 text-emerald-600'
+                      checkFailed ? 'bg-amber-500/15 text-amber-600' : updateInfo?.has_update ? 'bg-[#2563EB]/15 text-[#2563EB]' : 'bg-emerald-500/15 text-emerald-600'
                     }`}>
-                      <CheckCircle2 className="w-5 h-5" />
+                      {checkFailed ? <ShieldAlert className="w-5 h-5" /> : updateChecking ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[15px] font-bold">
                           {!updateInfo
-                            ? '正在检查更新...'
+                            ? (checkFailed?'暂时无法连接发布源，显示内置说明':'正在检查更新...')
                             : updateInfo.has_update
                               ? `发现新版本 v${updateInfo.latest_version}`
-                              : `当前已是最新版本 v${updateInfo.current_version}`}
+                              : `当前运行 v${updateInfo.current_version}`}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
-                          {updateInfo?.deploy_mode === 'docker' ? 'Docker 部署模式' : '一键更新就绪'}
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${updateInfo?.verification_status==="verified"?"bg-emerald-500/15 text-emerald-600":"bg-amber-500/15 text-amber-600"}`}>
+                          {updateInfo?.deploy_mode === 'docker' ? 'Docker 部署模式' : !updateInfo ? (checkFailed?'离线 · 仅供查看':'待核验') : updateInfo.verification_status==='verified' ? `v${updateInfo.latest_version} · SHA-256 已就绪` : updateInfo.verification_status==='missing_sha256' ? `v${updateInfo.latest_version} 缺少 SHA-256 · 禁止安装` : `v${updateInfo.latest_version} 校验信息异常 · 禁止安装`}
                         </span>
                       </div>
                       <div className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
-                        {updateInfo?.published_at ? `发布时间：${updateInfo.published_at}` : '已连接月映官方发布源'}
+                        {updateInfo?.published_at ? `发布时间：${updateInfo.published_at}` : ''}
                         {updateInfo?.asset_size ? ` · 更新包 ${(updateInfo.asset_size / (1024 * 1024)).toFixed(1)} MB` : ''}
                       </div>
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-[12px] font-semibold">更新日志</div>
-                    <pre className="rounded-xl bg-black/5 dark:bg-black/30 p-3 text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap max-h-44 overflow-y-auto font-sans leading-relaxed">
-                      {updateInfo?.notes ? updateInfo.notes : (updateChecking ? '正在读取更新日志...' : '暂无更新说明')}
-                    </pre>
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-semibold pb-1">
+                      {localNotes ? <>
+                        <button className={!showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(false)}>当前版本 · {updateInfo?.current_version || bundledCurrent.version}</button>
+                        <button className={showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(true)}>{updateInfo?.notes?'线上版本':'内置记录'} · {updateInfo?.notes?updateInfo.latest_version:bundledPrevious?.version}</button>
+                      </> : '更新说明'}
+                    </div>
+                    {visibleNotes ? <React.Suspense fallback={<div>正在排版…</div>}>
+                      <ReleaseNotes key={selectedNode+showRemoteNotes+visibleNotes.length} source={visibleNotes}/>
+                    </React.Suspense> : <div className="text-xs">{updateChecking?'正在读取更新说明…':checkFailed?'读取失败，请重试':'暂无更新说明'}</div>}
                     <a
-                      href={updateInfo?.release_url || 'https://github.com/xiaohui1/mooncast/releases'}
+                      href={updateInfo?.release_url?.startsWith('https://github.com/xiaohui1/mooncast/releases/') ? updateInfo.release_url : 'https://github.com/xiaohui1/mooncast/releases'}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[12px] text-[#2563EB] hover:underline"
                     >
-                      查看完整发布信息 <ExternalLink className="w-3.5 h-3.5" />
+                      查看线上发布信息 <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
                 </div>
@@ -1844,7 +1884,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 {(updating || updatePct > 0 || updateStatusText) && (
                   <div className="rounded-2xl subtle-chip border border-[var(--border-hairline)] p-4 space-y-2">
                     <div className="flex items-center justify-between text-[13px] font-semibold">
-                      <span>{updatePct === 100 ? '更新已完成' : '更新进度'}</span>
+                      <span>{updateStatusText.startsWith('已升级') ? '更新已完成' : '下载进度'}</span>
                       <span>{updatePct}%</span>
                     </div>
                     <div className="w-full h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
@@ -1854,15 +1894,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                       />
                     </div>
                     <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
-                      <span>{updateStatusText}</span>
+                      <span className="break-words">{updateStatusText}</span>
                       <button
                         type="button"
                         onClick={() => setShowUpdateLogs((v) => !v)}
                         className="text-[#2563EB] hover:underline cursor-pointer"
                       >
-                        {showUpdateLogs ? '收起更新日志' : '查看详细更新日志'}
+                        {showUpdateLogs ? '收起安装日志' : '查看安装日志'}
                       </button>
                     </div>
+                    {job && job.total_bytes>0 && <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                      <span>{job.node} · 第 {job.attempt} 次</span>
+                      <span>{formatBytes(job.downloaded_bytes)} / {formatBytes(job.total_bytes)}</span>
+                      {['download','connecting'].includes(job.stage) && <>
+                        <span>{formatBytes(job.speed_bps)}/s</span>
+                        <span>{job.idle_seconds>=5?`已等待 ${job.idle_seconds} 秒，暂无新数据`:job.eta_seconds==null?'剩余时间估算中':`预计剩余 ${job.eta_seconds} 秒`}</span>
+                      </>}
+                    </div>}
                     {showUpdateLogs && updateLogs.length > 0 && (
                       <pre className="rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] font-mono max-h-36 overflow-y-auto">
                         {updateLogs.join('\n')}
@@ -1878,7 +1926,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                   <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                     <select
                       value={selectedNode}
-                      onChange={(e) => setSelectedNode(e.target.value)}
+                      disabled={updating} onChange={(e) => {setSelectedNode(e.target.value);void checkVersion(e.target.value)}}
                       className="flex-1 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
                     >
                       <option value="auto">自动选择（优先 Gitee 国内源）</option>
@@ -1907,7 +1955,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                     </div>
                   )}
                   <p className="text-[11px] text-[var(--text-tertiary)]">
-                    自动选择会并发实测并剔除超时节点；下载中途遇卡顿会自动切换备用线路。
+                    自动模式优先使用 Gitee，下载失败时自动回退到其他同版本节点，安装前强制校验 SHA-256。手动选择后固定使用该线路。
                   </p>
                 </div>
               </div>
@@ -1916,13 +1964,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 <MacButton size="sm" onClick={() => setUpdateModalOpen(false)}>
                   关闭
                 </MacButton>
-                {updateInfo?.has_update && (
+                {updateInfo?.can_apply && (
                   <MacButton variant="primary" size="sm" onClick={handleApplyUpdate} disabled={updating}>
                     <Download className="w-3.5 h-3.5" />
                     {updating ? '更新中...' : '立即更新'}
                   </MacButton>
                 )}
-                <MacButton variant="primary" size="sm" onClick={openSystemUpdate} disabled={updateChecking}>
+                <MacButton variant="primary" size="sm" onClick={openSystemUpdate} disabled={updateChecking || updating}>
                   重新检查
                 </MacButton>
               </div>

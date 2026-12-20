@@ -137,7 +137,19 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
   const [dissolving, setDissolving] = useState(false);
-  const hasNativePlayer = isNativePlayerAvailable();
+  const [hasNativePlayer, setHasNativePlayer] = useState(() => isNativePlayerAvailable());
+  useEffect(() => {
+    const syncNative = () => {
+      if (isNativePlayerAvailable()) setHasNativePlayer(true);
+    };
+    syncNative();
+    window.addEventListener('mooncast:native-ready', syncNative);
+    window.addEventListener('load', syncNative);
+    return () => {
+      window.removeEventListener('mooncast:native-ready', syncNative);
+      window.removeEventListener('load', syncNative);
+    };
+  }, []);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [nativePlayerActive, setNativePlayerActive] = useState(false);
   const [syncTip, setSyncTip] = useState('');

@@ -64,6 +64,19 @@ jobs:
         shell: pwsh
         run: ./desktop/scripts/fetch-mpv.ps1
 
+      - name: Smoke test mooncast_osc.lua with bundled mpv
+        shell: pwsh
+        run: |
+          $mpv = "desktop/binaries/mpv-x86_64-pc-windows-msvc.exe"
+          $script = "desktop/binaries/resources/scripts/mooncast_osc.lua"
+          $out = & $mpv --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 `
+            --msg-level=all=warn,mooncast_osc=info `
+            "--script=$script" "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 | Out-String
+          Write-Host $out
+          if ($out -match "Lua error|render error|stack traceback") {
+            throw "mooncast_osc.lua failed mpv smoke test!"
+          }
+
       - name: Run Rust unit tests (release profile)
         working-directory: desktop/src-tauri
         env:

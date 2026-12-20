@@ -502,8 +502,16 @@ export const api = {
       '/api/v1/settings/update/probe',
       { method: 'POST' }
     ),
+  updateJob: () => request<UpdateJob>('/api/v1/settings/update/jobs/current'),
+  startUpdate: (node: string, target_version: string, expected_sha256: string) =>
+    request<UpdateJob>('/api/v1/settings/update/jobs', { method: 'POST', body: JSON.stringify({ node, target_version, expected_sha256 }) }),
   checkSystemUpdate: (node?: string) =>
     request<{
+      current_notes?: string;
+      verification_status: string;
+      can_apply: boolean;
+      reason_code: string;
+      expected_sha256?: string;
       current_version: string;
       commit: string;
       latest_version: string;
@@ -603,4 +611,10 @@ export function formatBytes(bytes: number): string {
     idx++;
   }
   return `${val.toFixed(idx >= 2 ? 2 : 0)} ${units[idx]}`;
+}
+
+export interface UpdateJob {
+  job_id:string; target_version:string; stage:string; node:string; attempt:number;
+  downloaded_bytes:number; total_bytes:number; speed_bps:number; eta_seconds:number|null;
+  idle_seconds:number; reason_code:string; logs:string[];
 }

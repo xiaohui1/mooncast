@@ -8,6 +8,8 @@ pub mod state;
 pub mod ui;
 pub mod update;
 
+use std::time::Duration;
+
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, WebviewWindow, WindowEvent};
 
@@ -61,18 +63,35 @@ pub fn run() {
             }
         })
         .on_page_load(|webview, payload| {
-            if payload.event() != PageLoadEvent::Finished {
-                return;
-            }
             if webview.label() != "main" {
                 return;
             }
-            let app_handle = webview.app_handle();
-            if let (Some(state), Some(main_win)) = (
-                app_handle.try_state::<AppState>(),
-                app_handle.get_webview_window("main"),
-            ) {
-                inject_on_main_window(&main_win, &state, payload.url());
+            let app_handle = webview.app_handle().clone();
+            match payload.event() {
+                PageLoadEvent::Started => {
+                    // Proactively inject before slow external images delay PageLoadEvent::Finished.
+                    tauri::async_runtime::spawn(async move {
+                        for delay_ms in [250_u64, 700, 1600] {
+                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                            if let (Some(state), Some(main_win)) = (
+                                app_handle.try_state::<AppState>(),
+                                app_handle.get_webview_window("main"),
+                            ) {
+                                if let Ok(cur_url) = main_win.url() {
+                                    inject_on_main_window(&main_win, &state, &cur_url);
+                                }
+                            }
+                        }
+                    });
+                }
+                PageLoadEvent::Finished => {
+                    if let (Some(state), Some(main_win)) = (
+                        app_handle.try_state::<AppState>(),
+                        app_handle.get_webview_window("main"),
+                    ) {
+                        inject_on_main_window(&main_win, &state, payload.url());
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![

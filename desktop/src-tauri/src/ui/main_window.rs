@@ -85,6 +85,26 @@ impl MainWindowController {
         }
     }
 
+    pub fn is_trusted_or_https_upgrade(trusted: &str, page_origin: &str) -> bool {
+        if page_origin.eq_ignore_ascii_case(trusted) {
+            return true;
+        }
+        // Allow safe same-host http -> https reverse-proxy upgrade (never downgrade https -> http).
+        let Some(trusted_rest) = trusted
+            .strip_prefix("http://")
+            .or_else(|| trusted.strip_prefix("HTTP://"))
+        else {
+            return false;
+        };
+        let Some(page_rest) = page_origin
+            .strip_prefix("https://")
+            .or_else(|| page_origin.strip_prefix("HTTPS://"))
+        else {
+            return false;
+        };
+        !trusted_rest.is_empty() && page_rest.eq_ignore_ascii_case(trusted_rest)
+    }
+
     pub fn inject_bridge_if_trusted(window: &WebviewWindow, state: &AppState, page_url: &Url) {
         let Some(trusted) = state.get_trusted_origin() else {
             return;
@@ -92,16 +112,27 @@ impl MainWindowController {
         let Some(page_origin) = origin_of(page_url.as_str()) else {
             return;
         };
-        if page_origin.eq_ignore_ascii_case(&trusted) {
-            let script = Self::build_init_script(&trusted);
+        if Self::is_trusted_or_https_upgrade(&trusted, &page_origin) {
+            let effective_origin = if page_origin.eq_ignore_ascii_case(&trusted) {
+                trusted
+            } else {
+                state.set_trusted_origin(Some(page_origin.clone()));
+                state.diag.info(
+                    "bridge",
+                    &format!("upgraded trusted origin to HTTPS: {page_origin}"),
+                );
+                page_origin
+            };
+            let script = Self::build_init_script(&effective_origin);
             if let Err(err) = window.eval(&script) {
                 state
                     .diag
                     .warn("bridge", &format!("failed to inject MoonCastNative: {err}"));
             } else {
-                state
-                    .diag
-                    .info("bridge", &format!("injected MoonCastNative for {trusted}"));
+                state.diag.info(
+                    "bridge",
+                    &format!("injected MoonCastNative for {effective_origin}"),
+                );
             }
         }
     }
@@ -117,5 +148,34 @@ impl MainWindowController {
             "if (typeof window.__mooncastNativeCallback === 'function') {{ window.__mooncastNativeCallback({event_json}, {payload_json}); }}"
         );
         window.eval(&js).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MainWindowController;
+
+    #[test]
+    fn trusted_origin_allows_exact_and_same_host_https_upgrade() {
+        assert!(MainWindowController::is_trusted_or_https_upgrade(
+            "http://127.0.0.1:5220",
+            "http://127.0.0.1:5220"
+        ));
+        assert!(MainWindowController::is_trusted_or_https_upgrade(
+            "http://nas.example.com",
+            "https://nas.example.com"
+        ));
+        assert!(!MainWindowController::is_trusted_or_https_upgrade(
+            "https://nas.example.com",
+            "http://nas.example.com"
+        ));
+        assert!(!MainWindowController::is_trusted_or_https_upgrade(
+            "http://nas.example.com",
+            "https://evil.example.com"
+        ));
+        assert!(!MainWindowController::is_trusted_or_https_upgrade(
+            "http://nas.example.com:5220",
+            "https://nas.example.com:5221"
+        ));
     }
 }

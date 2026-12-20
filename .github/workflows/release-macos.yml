@@ -67,6 +67,20 @@ jobs:
           chmod +x desktop/scripts/fetch-mpv-macos.sh
           ./desktop/scripts/fetch-mpv-macos.sh aarch64-apple-darwin
 
+      - name: Smoke test mooncast_osc.lua with bundled mpv
+        run: |
+          set -euo pipefail
+          MPV_BIN="desktop/binaries/mpv-aarch64-apple-darwin"
+          OUT="$("$MPV_BIN" --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 \
+            --msg-level=all=warn,mooncast_osc=info \
+            --script="desktop/binaries/resources/scripts/mooncast_osc.lua" \
+            "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 || true)"
+          echo "$OUT"
+          if echo "$OUT" | grep -Eq "Lua error|render error|stack traceback"; then
+            echo "ERROR: mooncast_osc.lua failed mpv smoke test!" >&2
+            exit 1
+          fi
+
       - name: Run Rust unit tests
         working-directory: desktop/src-tauri
         env:

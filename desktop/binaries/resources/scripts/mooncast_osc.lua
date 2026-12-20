@@ -4,6 +4,7 @@
 -- Zero skip-intro / skip-outro logic by design.
 
 local mp = require("mp")
+local msg = require("mp.msg")
 local utils = require("mp.utils")
 local assdraw = require("mp.assdraw")
 
@@ -73,11 +74,11 @@ local state = {
 
 local SPEEDS = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 }
 local ASPECT_MODES = {
-    { label = "原始", toast = "画面比例: 原始比例", keepaspect = "yes", panscan = 0.0, override = "-1",   zoom = 0.0 },
+    { label = "原始", toast = "画面比例: 原始比例", keepaspect = "yes", panscan = 0.0, override = "no",   zoom = 0.0 },
     { label = "16:9", toast = "画面比例: 16:9",     keepaspect = "yes", panscan = 0.0, override = "16:9", zoom = 0.0 },
     { label = "4:3",  toast = "画面比例: 4:3",      keepaspect = "yes", panscan = 0.0, override = "4:3",  zoom = 0.0 },
-    { label = "铺满", toast = "画面比例: 铺满屏幕", keepaspect = "yes", panscan = 1.0, override = "-1",   zoom = 0.0 },
-    { label = "拉伸", toast = "画面比例: 拉伸铺满", keepaspect = "no",  panscan = 0.0, override = "-1",   zoom = 0.0 },
+    { label = "铺满", toast = "画面比例: 铺满屏幕", keepaspect = "yes", panscan = 1.0, override = "no",   zoom = 0.0 },
+    { label = "拉伸", toast = "画面比例: 拉伸铺满", keepaspect = "no",  panscan = 0.0, override = "no",   zoom = 0.0 },
 }
 
 local function clamp(v, lo, hi)
@@ -109,7 +110,10 @@ end
 local function live_speed_bps()
     local spd = tonumber(state.proxySpeedBps) or 0
     if spd > 0 then return spd end
-    return tonumber(mp.get_property_number("cache-speed", 0)) or 0
+    -- Assign to a local variable first so Lua discards mp.get_property_number's
+    -- second error-string return value before passing it into tonumber().
+    local cache_spd = mp.get_property_number("cache-speed", 0)
+    return tonumber(cache_spd) or 0
 end
 
 local function esc_ass(str)
@@ -675,7 +679,7 @@ local function render_simple_popover(ass, dock_y, osd_w)
     end
 end
 
-function render()
+local function render_inner()
     local osd_w, osd_h = mp.get_osd_size()
     if not osd_w or osd_w <= 0 then osd_w, osd_h = 1152, 648 end
 
@@ -1046,6 +1050,13 @@ function render()
 
     overlay.data = ass.text
     overlay:update()
+end
+
+function render()
+    local ok, err = pcall(render_inner)
+    if not ok then
+        msg.error("mooncast_osc render error: " .. tostring(err))
+    end
 end
 
 local function reset_hide_timer()

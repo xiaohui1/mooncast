@@ -341,8 +341,17 @@ export function App() {
   };
 
   useEffect(() => {
-    setNativeShell(isNativePlayerAvailable());
-    return subscribeNativeCallbacks({
+    const syncNative = () => {
+      if (isNativePlayerAvailable()) {
+        setNativeShell(true);
+      }
+    };
+    syncNative();
+    window.addEventListener('mooncast:native-ready', syncNative);
+    window.addEventListener('load', syncNative);
+    const t1 = window.setTimeout(syncNative, 400);
+    const t2 = window.setTimeout(syncNative, 1500);
+    const unsub = subscribeNativeCallbacks({
       onPlayerClosed: () => {
         setHistoryRefresh((n) => n + 1);
         window.dispatchEvent(new CustomEvent('mooncast:history-updated'));
@@ -352,6 +361,13 @@ export function App() {
         window.dispatchEvent(new CustomEvent('mooncast:history-updated'));
       },
     });
+    return () => {
+      window.removeEventListener('mooncast:native-ready', syncNative);
+      window.removeEventListener('load', syncNative);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
