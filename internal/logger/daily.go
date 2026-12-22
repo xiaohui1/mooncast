@@ -23,11 +23,42 @@ var (
 	keepLegacyTailByte = int64(1 << 20)
 
 	KnownModules = []string{
-		"播放记录", "账号鉴权", "预览会话", "影库收藏", "共享房间",
+		"播放记录", "安全防护", "账号鉴权", "预览会话", "影库收藏", "共享房间",
 		"播放诊断", "播放服务", "搜片验活", "剧集追更",
 		"缓存管理", "夸克凭证", "豆瓣发现", "元数据刮削", "日志运维", "系统服务",
 	}
 )
+
+type requestActorCtxKey struct{}
+
+type RequestActor struct {
+	User string
+	IP   string
+}
+
+func WithRequestActor(ctx context.Context, user, ip string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prev, _ := ctx.Value(requestActorCtxKey{}).(RequestActor)
+	u := strings.TrimSpace(user)
+	if u == "" {
+		u = prev.User
+	}
+	addr := strings.TrimSpace(ip)
+	if addr == "" {
+		addr = prev.IP
+	}
+	return context.WithValue(ctx, requestActorCtxKey{}, RequestActor{User: u, IP: addr})
+}
+
+func RequestActorFromContext(ctx context.Context) (user, ip string) {
+	if ctx == nil {
+		return "", ""
+	}
+	a, _ := ctx.Value(requestActorCtxKey{}).(RequestActor)
+	return a.User, a.IP
+}
 
 type PlayerLogEntry struct {
 	Timestamp    string `json:"ts"`
@@ -218,6 +249,24 @@ func (m *Manager) LogAction(module, user, title, detail string) {
 	m.slog.Info(title, args...)
 }
 
+func (m *Manager) LogWarnAction(module, user, ip, title, detail string) {
+	if m == nil || m.slog == nil {
+		return
+	}
+	u := strings.TrimSpace(user)
+	if u == "" {
+		u = "guest"
+	}
+	args := []any{"module", module, "user", u}
+	if addr := strings.TrimSpace(ip); addr != "" {
+		args = append(args, "ip", addr)
+	}
+	if d := strings.TrimSpace(detail); d != "" {
+		args = append(args, "detail", d)
+	}
+	m.slog.Warn(title, args...)
+}
+
 func (m *Manager) LogPlayerEvent(entry PlayerLogEntry) {
 	if m == nil {
 		return
@@ -240,6 +289,7 @@ func (m *Manager) LogPlayerEvent(entry PlayerLogEntry) {
 		m.slog.Warn("播放器诊断日志",
 			"module", "播放诊断",
 			"user", entry.User,
+			"ip", entry.IP,
 			"stage", entry.Stage,
 			"fid", entry.FileID,
 			"file", entry.FileName,
@@ -1098,13 +1148,19 @@ func parseServerLogLine(ln string) (LogRecord, bool) {
 
 	attrs := make(map[string]string, len(kvs))
 	var extras []string
+	var ipVal string
 	for _, kv := range kvs {
 		attrs[kv[0]] = kv[1]
 		switch kv[0] {
 		case "time", "level", "msg", "module", "user":
+		case "ip":
+			ipVal = strings.TrimSpace(kv[1])
 		default:
 			extras = append(extras, kv[0]+"="+kv[1])
 		}
+	}
+	if ipVal != "" {
+		extras = append([]string{"ip=" + ipVal}, extras...)
 	}
 
 	ts := attrs["time"]
@@ -1142,6 +1198,10 @@ func parseServerLogLine(ln string) (LogRecord, bool) {
 
 func inferModuleFromMsg(msg string) string {
 	switch {
+	case strings.Contains(msg, "限流") || strings.Contains(msg, "封禁") || strings.Contains(msg, "高频") ||
+		strings.Contains(msg, "越权") || strings.Contains(msg, "拦截") || strings.Contains(msg, "强制登录") ||
+		strings.Contains(msg, "登录失败") || strings.Contains(msg, "压测"):
+		return "安全防护"
 	case strings.Contains(msg, "刮削"):
 		return "元数据刮削"
 	case strings.Contains(msg, "搜") || strings.Contains(msg, "PanSou"):

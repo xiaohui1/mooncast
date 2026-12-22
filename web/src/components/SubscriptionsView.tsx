@@ -18,6 +18,7 @@ import { MacButton, MacSwitch } from './MacControls';
 import { ReplaceSourceModal } from './ReplaceSourceModal';
 
 interface SubscriptionsViewProps {
+  isAdmin?: boolean;
   refreshTrigger?: number;
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
   onOpenLibrary?: () => void;
@@ -34,6 +35,7 @@ const WEEK_DAYS = [
 ];
 
 export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
+  isAdmin = false,
   refreshTrigger = 0,
   onNotify,
   onOpenLibrary,
@@ -237,14 +239,20 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap">
-            <span>定时自动追更</span>
-            <MacSwitch
-              checked={scheduleEnabled}
-              disabled={savingSchedule}
-              onChange={handleToggleScheduleEnabled}
-            />
-          </div>
+          {isAdmin ? (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap">
+              <span>定时自动追更</span>
+              <MacSwitch
+                checked={scheduleEnabled}
+                disabled={savingSchedule}
+                onChange={handleToggleScheduleEnabled}
+              />
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+              <span>定时自动追更：{scheduleEnabled ? '已开启' : '已暂停'}</span>
+            </div>
+          )}
           <MacButton variant="primary" size="sm" onClick={handleRunAll} disabled={runningAll}>
             <RefreshCw className={`w-3.5 h-3.5 ${runningAll ? 'animate-spin' : ''}`} />
             {runningAll ? '巡检中...' : '全部检查更新'}
@@ -259,15 +267,21 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
             <Clock className="w-4 h-4 text-[#2563EB]" />
             自动刷新时间计划
           </div>
-          <div className="flex items-center gap-2">
-            <MacButton size="sm" onClick={addSchedule} disabled={!scheduleEnabled}>
-              <Plus className="w-3.5 h-3.5" /> 添加时段
-            </MacButton>
-            <MacButton variant="primary" size="sm" onClick={handleSaveSchedule} disabled={savingSchedule}>
-              <Save className="w-3.5 h-3.5" />
-              {savingSchedule ? '保存中...' : '保存计划'}
-            </MacButton>
-          </div>
+          {isAdmin ? (
+            <div className="flex items-center gap-2">
+              <MacButton size="sm" onClick={addSchedule} disabled={!scheduleEnabled}>
+                <Plus className="w-3.5 h-3.5" /> 添加时段
+              </MacButton>
+              <MacButton variant="primary" size="sm" onClick={handleSaveSchedule} disabled={savingSchedule}>
+                <Save className="w-3.5 h-3.5" />
+                {savingSchedule ? '保存中...' : '保存计划'}
+              </MacButton>
+            </div>
+          ) : (
+            <span className="text-[11.5px] text-[var(--text-tertiary)]">
+              全局追更计划仅管理员可修改
+            </span>
+          )}
         </div>
 
         {!scheduleEnabled && (
@@ -277,9 +291,9 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
         )}
 
         <div
-          aria-disabled={!scheduleEnabled}
+          aria-disabled={!isAdmin || !scheduleEnabled}
           className={`space-y-2.5 transition-opacity ${
-            !scheduleEnabled ? 'opacity-50 pointer-events-none select-none' : ''
+            !scheduleEnabled ? 'opacity-50 pointer-events-none select-none' : !isAdmin ? 'opacity-80 pointer-events-none select-none' : ''
           }`}
         >
           {schedules.map((sc, idx) => (

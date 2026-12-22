@@ -92,9 +92,14 @@ export function isShareInvalidError(err: unknown): boolean {
 export const api = {
   me: () => request<UserMe>('/api/v1/auth/me'),
   publicStats: () =>
-    request<{ plugin_count: number; channel_count: number; tg_reachable: boolean; allow_register: boolean }>(
-      '/api/v1/public/stats'
-    ),
+    request<{
+      plugin_count: number;
+      channel_count: number;
+      tg_reachable: boolean;
+      allow_register: boolean;
+      require_login?: boolean;
+      guest_search_enabled?: boolean;
+    }>('/api/v1/public/stats'),
   login: (username: string, password: string) =>
     request<UserMe & { token: string }>('/api/v1/auth/login', {
       method: 'POST',
@@ -474,7 +479,7 @@ export const api = {
 
   getSettings: () => request<SettingsResponse>('/api/v1/settings'),
   updateSettings: (payload: Record<string, unknown>) =>
-    request<{ ok: boolean }>('/api/v1/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+    request<{ ok: boolean; relogin_required?: boolean }>('/api/v1/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   updateCookie: (cookie: string) =>
     request<QuarkProfile>('/api/v1/settings/cookie', { method: 'PUT', body: JSON.stringify({ cookie }) }),
   startCookieQR: () =>

@@ -8,6 +8,9 @@ export interface UserMe {
   display_name?: string;
   role: UserRole;
   allow_register: boolean;
+  require_login?: boolean;
+  guest_search_enabled?: boolean;
+  session_expired?: boolean;
   tmp_quark_path?: string;
   library_quark_path?: string;
   guest_hourly_limit?: string;
@@ -424,6 +427,8 @@ export interface SettingsResponse {
   scraper_source_order?: string[];
   admin_username: string;
   allow_register: boolean;
+  require_login?: boolean;
+  guest_search_enabled?: boolean;
   tmp_quark_path?: string;
   library_quark_path?: string;
   guest_hourly_limit?: string;

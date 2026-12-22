@@ -829,8 +829,15 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     []
   );
 
+  const guestSearchBlocked = !user.authenticated && user.guest_search_enabled === false;
+
   const runSearch = useCallback(
     async (kw: string, refresh = false, posterUrl?: string) => {
+      if (guestSearchBlocked) {
+        onNotify('管理员已关闭游客搜片功能，请登录后使用', 'error');
+        onOpenAuth();
+        return;
+      }
       const trimmed = kw.trim();
       if (!trimmed) return;
 
@@ -888,6 +895,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
       } catch (err: unknown) {
         if (seq !== searchSeqRef.current || ctrl.signal.aborted || isAbortError(err)) return;
+        if (err instanceof ApiError && err.errCode === 'guest_search_disabled') {
+          onNotify(err.message || '管理员已关闭游客搜片功能，请登录后使用', 'error');
+          onOpenAuth();
+          return;
+        }
         onNotify(err instanceof Error ? err.message : '搜索失败', 'error');
       } finally {
         if (seq === searchSeqRef.current) {
@@ -895,7 +907,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
       }
     },
-    [cancelActiveSearch, onNotify, recordHistory, scheduleAutoFill]
+    [cancelActiveSearch, guestSearchBlocked, onNotify, onOpenAuth, recordHistory, scheduleAutoFill]
   );
 
   const loadMore = useCallback(async () => {
@@ -993,6 +1005,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
   const handleToggleInspect = useCallback(
     async (item: SearchItem) => {
+      if (guestSearchBlocked) {
+        onNotify('管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
+        onOpenAuth();
+        return;
+      }
       if (expandedURLRef.current === item.url) {
         setExpandedURL(null);
         return;
@@ -1012,6 +1029,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
         setInspectedFiles((prev) => ({ ...prev, [item.url]: files }));
       } catch (err: unknown) {
+        if (err instanceof ApiError && err.errCode === 'guest_search_disabled') {
+          onNotify(err.message || '管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
+          setExpandedURL(null);
+          onOpenAuth();
+          return;
+        }
         dropDeadIfMatched(item.url, err);
         onNotify(err instanceof Error ? err.message : '解析分享文件列表失败', 'error');
         setExpandedURL(null);
@@ -1019,7 +1042,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         setInspectingURL(null);
       }
     },
-    [dropDeadIfMatched, onNotify]
+    [dropDeadIfMatched, guestSearchBlocked, onNotify, onOpenAuth]
   );
 
   const handlePreview = useCallback(
@@ -1192,22 +1215,39 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       ref={inputRef}
                       type="text"
                       value={query}
+                      disabled={guestSearchBlocked}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder={
-                        isNarrow
-                          ? '搜索电影、剧集、4K 资源...'
-                          : '搜索电影、剧集、4K 原盘 / 杜比视界...'
+                        guestSearchBlocked
+                          ? '游客搜片已关闭，请先登录后搜索'
+                          : isNarrow
+                            ? '搜索电影、剧集、4K 资源...'
+                            : '搜索电影、剧集、4K 原盘 / 杜比视界...'
                       }
-                      className="w-full min-w-0 bg-transparent text-[15px] outline-none placeholder:text-[var(--text-tertiary)]"
+                      className="w-full min-w-0 bg-transparent text-[15px] outline-none placeholder:text-[var(--text-tertiary)] disabled:cursor-not-allowed"
                     />
-                    <kbd className="hidden sm:inline-flex px-2 py-0.5 text-[11px] text-[var(--text-tertiary)] bg-white/70 dark:bg-white/10 rounded-md border border-black/5 dark:border-white/10">
-                      ⌘K
-                    </kbd>
+                    {!guestSearchBlocked && (
+                      <kbd className="hidden sm:inline-flex px-2 py-0.5 text-[11px] text-[var(--text-tertiary)] bg-white/70 dark:bg-white/10 rounded-md border border-black/5 dark:border-white/10">
+                        ⌘K
+                      </kbd>
+                    )}
                     <MacButton type="submit" variant="primary" size="sm">
-                      搜片
+                      {guestSearchBlocked ? '登录后搜片' : '搜片'}
                     </MacButton>
                   </div>
                 </form>
+
+                {guestSearchBlocked && (
+                  <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0 text-[12.5px] text-amber-700 dark:text-amber-300">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>管理员已关闭游客搜片与分享解析功能，请登录后使用。</span>
+                    </div>
+                    <MacButton variant="primary" size="sm" onClick={onOpenAuth}>
+                      立即登录
+                    </MacButton>
+                  </div>
+                )}
 
                 {searchHistory.length > 0 && (
                   <div className="space-y-2">

@@ -16,6 +16,7 @@ import (
 
 	"mooncast/internal/database"
 	"mooncast/internal/domain"
+	"mooncast/internal/logger"
 	"mooncast/internal/quark"
 	"mooncast/internal/scraper"
 	"mooncast/internal/scraper/rules"
@@ -737,7 +738,11 @@ func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUse
 					return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
 				}
 				if s.log != nil {
-					s.log.Warn("清理临时预览目录失败", "session", sessionID, "dir_fid", sess.QuarkTmpDirFID, "err", err)
+					_, ip := logger.RequestActorFromContext(ctx)
+					if ip == "" {
+						ip = "local"
+					}
+					s.log.Warn("清理临时预览目录失败", "ip", ip, "session", sessionID, "dir_fid", sess.QuarkTmpDirFID, "err", err)
 				}
 				return err
 			}
@@ -1073,10 +1078,14 @@ func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 	s.orphanMu.Unlock()
 
 	if len(toDelete) > 0 {
+		_, ip := logger.RequestActorFromContext(ctx)
+		if ip == "" {
+			ip = "local"
+		}
 		if err := s.quark.PermanentDelete(ctx, toDelete); err != nil && s.log != nil {
-			s.log.Warn("清理孤儿临时预览目录失败", "count", len(toDelete), "err", err)
+			s.log.Warn("清理孤儿临时预览目录失败", "ip", ip, "count", len(toDelete), "err", err)
 		} else if s.log != nil {
-			s.log.Info("已清理孤儿临时预览目录", "count", len(toDelete))
+			s.log.Info("已清理孤儿临时预览目录", "ip", ip, "count", len(toDelete))
 		}
 	}
 }
@@ -1091,7 +1100,7 @@ func (s *Service) SweepExpired(ctx context.Context) {
 	protected, err := s.db.ListRecentHistoryProtectedKeys(ctx, 0)
 	if err != nil {
 		if s.log != nil {
-			s.log.Warn("查询观看历史时间戳失败，跳过本次临时缓存清理", "err", err)
+			s.log.Warn("查询观看历史时间戳失败，跳过本次临时缓存清理", "ip", "local", "err", err)
 		}
 		return
 	}
@@ -1126,7 +1135,7 @@ func (s *Service) SweepExpired(ctx context.Context) {
 			}
 			if tooOld {
 				if derr := s.DestroyPreview(ctx, sess.ID, 0, "", true, true); derr == nil && s.log != nil {
-					s.log.Info("异步淘汰临时预览缓存", "session", sess.ID, "reason", "超过保留时长", "file", sess.FileName)
+					s.log.Info("异步淘汰临时预览缓存", "ip", "local", "session", sess.ID, "reason", "超过保留时长", "file", sess.FileName)
 				}
 				continue
 			}
@@ -1228,7 +1237,7 @@ func (s *Service) SweepExpired(ctx context.Context) {
 						if g.hasHistory {
 							reason = "超出临时缓存容量上限（淘汰最老历史缓存）"
 						}
-						s.log.Info("异步淘汰临时预览缓存", "session", item.sess.ID, "reason", reason, "file", item.sess.FileName)
+						s.log.Info("异步淘汰临时预览缓存", "ip", "local", "session", item.sess.ID, "reason", reason, "file", item.sess.FileName)
 					}
 				} else {
 					evictedAll = false

@@ -12,6 +12,8 @@ import { AdminResetPasswordModal } from './PasswordModals';
 
 interface SettingsViewProps {
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
+  onAccessPolicyChanged?: () => void;
+  onSessionsInvalidated?: () => void;
 }
 
 function formatCacheBytes(bytes?: number): string {
@@ -54,7 +56,7 @@ const CACHE_SCOPE_LABELS: Record<CacheClearScope, string> = {
   subtitles: '在线字幕缓存',
 };
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPolicyChanged, onSessionsInvalidated }) => {
   const [subTab, setSubTab] = useState<'system' | 'users' | 'logs'>('system');
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [profile, setProfile] = useState<QuarkProfile | null>(null);
@@ -97,6 +99,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [pansouProxy, setPansouProxy] = useState('');
   const [logRetentionDays, setLogRetentionDays] = useState('14');
   const [allowRegister, setAllowRegister] = useState(false);
+  const [requireLogin, setRequireLogin] = useState(false);
+  const [guestSearchEnabled, setGuestSearchEnabled] = useState(true);
   const [tmpQuarkPath, setTmpQuarkPath] = useState('/_MoonCast_Tmp');
   const [libraryQuarkPath, setLibraryQuarkPath] = useState('/MoonCast_Library');
   const [guestHourlyLimit, setGuestHourlyLimit] = useState('3');
@@ -229,6 +233,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       setPansouProxy(s.pansou_proxy || '');
       setLogRetentionDays(s.log_retention_days || '14');
       setAllowRegister(s.allow_register);
+      setRequireLogin(Boolean(s.require_login));
+      setGuestSearchEnabled(s.guest_search_enabled !== false);
       setTmpQuarkPath(s.tmp_quark_path || '/_MoonCast_Tmp');
       setLibraryQuarkPath(s.library_quark_path || '/MoonCast_Library');
       setGuestHourlyLimit(s.guest_hourly_limit || '3');
@@ -593,7 +599,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         : '72';
     setSavingSys(true);
     try {
-      await api.updateSettings({
+      const res = await api.updateSettings({
         scraper_source_order: sourceOrder,
         fnos_media_url: fnosMediaUrl,
         fnos_cookie: fnosCookie.trim() || undefined,
@@ -605,6 +611,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         pansou_proxy: pansouProxy,
         log_retention_days: logRetentionDays,
         allow_register: allowRegister,
+        require_login: requireLogin,
+        guest_search_enabled: guestSearchEnabled,
         tmp_quark_path: tmpQuarkPath,
         library_quark_path: libraryQuarkPath,
         guest_hourly_limit: guestHourlyLimit,
@@ -616,7 +624,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       });
       setFnosCookie('');
       setTmdbApiKey('');
+      if (res?.relogin_required) {
+        onNotify('已开启强制登录，全员登录凭证已重置，请重新登录');
+        onSessionsInvalidated?.();
+        return;
+      }
       onNotify('系统配置已保存');
+      onAccessPolicyChanged?.();
       await load();
       void checkSources(true);
     } catch (err: unknown) {
@@ -1400,57 +1414,117 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
               })()}
             </section>
 
-            {/* 5. 游客防风控与注册权限 */}
+            {/* 5. 游客防风控与访问权限 */}
             <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
                   <ShieldAlert className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-[15px] font-semibold">游客防风控与注册权限</h3>
+                  <h3 className="text-[15px] font-semibold">游客防风控与访问权限</h3>
                   <p className="text-[12px] text-[var(--text-secondary)]">
-                    控制未登录游客的试看配额、画质上限与开放自助注册开关
+                    控制私有强制登录门禁、游客搜片权限、试看配额与自助注册开关
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客每小时预览上限（0=禁用）</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={999}
-                    value={guestHourlyLimit}
-                    onChange={(e) => setGuestHourlyLimit(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客每天预览上限（0=禁用）</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={999}
-                    value={guestDailyLimit}
-                    onChange={(e) => setGuestDailyLimit(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客最高画质限制</label>
-                  <select
-                    value={guestMaxResolution}
-                    onChange={(e) => setGuestMaxResolution(e.target.value)}
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+              <form onSubmit={handleSaveSys} className="space-y-4">
+                <div className="space-y-2.5">
+                  <div
+                    className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 transition-colors ${
+                      requireLogin
+                        ? 'bg-rose-500/8 border-rose-500/30'
+                        : 'subtle-chip border-[var(--border-hairline)]'
+                    }`}
                   >
-                    <option value="4k">4K 极清（不限制，默认）</option>
-                    <option value="super">1080P 高清</option>
-                    <option value="high">720P 清晰</option>
-                    <option value="low">360P 流畅</option>
-                  </select>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-semibold">强制登录后访问（关闭游客模式）</span>
+                        {requireLogin && (
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                            已关闭全部游客入口
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                        开启后未登录访客无法访问发现页、搜片、预览等全部业务接口，并立即使全员（含管理员）既有登录 Cookie/Token 失效，需重新登录
+                      </p>
+                    </div>
+                    <MacSwitch checked={requireLogin} onChange={setRequireLogin} />
+                  </div>
+
+                  <div
+                    className={`rounded-2xl p-3.5 border subtle-chip border-[var(--border-hairline)] flex items-center justify-between gap-3 transition-opacity ${
+                      requireLogin ? 'opacity-60' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-semibold">允许游客使用搜片与分享解析</span>
+                        {requireLogin ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-slate-500/15 text-[var(--text-secondary)]">
+                            强制登录模式下已自动关闭
+                          </span>
+                        ) : !guestSearchEnabled ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                            游客搜片已关闭
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                        关闭后未登录游客不可调用搜片验活、分享目录解析及在线字幕搜索，防止刷接口消耗夸克账号配额
+                      </p>
+                    </div>
+                    <MacSwitch
+                      checked={!requireLogin && guestSearchEnabled}
+                      disabled={requireLogin}
+                      onChange={setGuestSearchEnabled}
+                    />
+                  </div>
                 </div>
-                <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客每小时预览上限（0=禁用）</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      disabled={requireLogin}
+                      value={guestHourlyLimit}
+                      onChange={(e) => setGuestHourlyLimit(e.target.value)}
+                      className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客每天预览上限（0=禁用）</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      disabled={requireLogin}
+                      value={guestDailyLimit}
+                      onChange={(e) => setGuestDailyLimit(e.target.value)}
+                      className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">游客最高画质限制</label>
+                    <select
+                      disabled={requireLogin}
+                      value={guestMaxResolution}
+                      onChange={(e) => setGuestMaxResolution(e.target.value)}
+                      className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none disabled:opacity-50"
+                    >
+                      <option value="4k">4K 极清（不限制，默认）</option>
+                      <option value="super">1080P 高清</option>
+                      <option value="high">720P 清晰</option>
+                      <option value="low">360P 流畅</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div className="inline-flex items-center gap-2.5 text-[12px]">
                     <span>允许游客自助注册新用户账号</span>
                     <MacSwitch checked={allowRegister} onChange={setAllowRegister} />

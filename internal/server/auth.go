@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"regexp"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"mooncast/internal/database"
+	"mooncast/internal/logger"
 )
 
 const (
@@ -29,11 +32,19 @@ type UserClaims struct {
 }
 
 type Auth struct {
-	db *database.DB
+	db              *database.DB
+	onSecurityBlock func(ip, user, reason, path, detail string)
 }
 
 func NewAuth(db *database.DB) *Auth {
 	return &Auth{db: db}
+}
+
+func (a *Auth) SetSecurityBlockHook(fn func(ip, user, reason, path, detail string)) {
+	if a == nil {
+		return
+	}
+	a.onSecurityBlock = fn
 }
 
 func (a *Auth) jwtSecret(ctx context.Context) []byte {
@@ -199,8 +210,9 @@ func (a *Auth) ClearAuthCookie(w http.ResponseWriter, r *http.Request) {
 type ctxKey string
 
 const (
-	ctxClaimsKey  ctxKey = "mooncast_claims"
-	ctxVisitorKey ctxKey = "mooncast_visitor"
+	ctxClaimsKey       ctxKey = "mooncast_claims"
+	ctxVisitorKey      ctxKey = "mooncast_visitor"
+	ctxInvalidTokenKey ctxKey = "mooncast_invalid_token"
 )
 
 func GetClaims(ctx context.Context) *UserClaims {
@@ -211,6 +223,19 @@ func GetClaims(ctx context.Context) *UserClaims {
 func GetVisitorID(ctx context.Context) string {
 	v, _ := ctx.Value(ctxVisitorKey).(string)
 	return v
+}
+
+func HadInvalidToken(ctx context.Context) bool {
+	v, _ := ctx.Value(ctxInvalidTokenKey).(bool)
+	return v
+}
+
+func (a *Auth) RotateJWTSecret(ctx context.Context) error {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	return a.db.SetSetting(ctx, "jwt_secret", hex.EncodeToString(b))
 }
 
 func (a *Auth) extractToken(r *http.Request) string {
@@ -243,19 +268,61 @@ func (a *Auth) OptionalAuth(next http.Handler) http.Handler {
 		}
 		ctx = context.WithValue(ctx, ctxVisitorKey, vid)
 
+		var claims *UserClaims
 		if raw := a.extractToken(r); raw != "" {
-			if claims, ok := a.VerifyToken(ctx, raw); ok {
-				ctx = context.WithValue(ctx, ctxClaimsKey, claims)
+			if c, ok := a.VerifyToken(ctx, raw); ok {
+				claims = c
+				ctx = context.WithValue(ctx, ctxClaimsKey, c)
+			} else {
+				ctx = context.WithValue(ctx, ctxInvalidTokenKey, true)
+				if _, err := r.Cookie(authCookieName); err == nil {
+					a.ClearAuthCookie(w, r)
+				}
 			}
 		}
+		actor := "guest"
+		if claims != nil && claims.Username != "" {
+			actor = claims.Username
+		}
+		ctx = logger.WithRequestActor(ctx, actor, resolvedClientIP(r))
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (a *Auth) IsRequireLogin(ctx context.Context) bool {
+	v, _ := a.db.GetSetting(ctx, "require_login")
+	v = strings.TrimSpace(v)
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+func (a *Auth) RequireLoginIfEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if GetClaims(r.Context()) == nil && a.IsRequireLogin(r.Context()) {
+			if HadInvalidToken(r.Context()) {
+				if a.onSecurityBlock != nil {
+					a.onSecurityBlock(resolvedClientIP(r), "guest", "session_expired", r.URL.Path, "method="+r.Method)
+				}
+				writeJSONError(w, http.StatusUnauthorized, "login_required", "登录凭证已失效，请重新登录（电视端请前往「设置」退出登录后重新扫码配对）")
+				return
+			}
+			if a.onSecurityBlock != nil {
+				a.onSecurityBlock(resolvedClientIP(r), "guest", "login_required", r.URL.Path, "method="+r.Method)
+			}
+			writeJSONError(w, http.StatusUnauthorized, "login_required", "管理员已开启强制登录访问，请先登录后使用")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
 func (a *Auth) RequireUser(next http.Handler) http.Handler {
 	return a.OptionalAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if GetClaims(r.Context()) == nil {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized", "请先登录后使用此功能")
+			msg := "请先登录后使用此功能"
+			if HadInvalidToken(r.Context()) {
+				msg = "登录凭证已失效，请重新登录（电视端请前往「设置」退出登录后重新扫码配对）"
+			}
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized", msg)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -266,7 +333,11 @@ func (a *Auth) RequireAdmin(next http.Handler) http.Handler {
 	return a.OptionalAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := GetClaims(r.Context())
 		if claims == nil {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized", "请先使用管理员账号登录")
+			msg := "请先使用管理员账号登录"
+			if HadInvalidToken(r.Context()) {
+				msg = "登录凭证已失效，请重新登录（电视端请前往「设置」退出登录后重新扫码配对）"
+			}
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized", msg)
 			return
 		}
 		if claims.Role != "admin" {

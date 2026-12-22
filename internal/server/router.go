@@ -22,10 +22,15 @@ type metaResponseWriter struct {
 	http.ResponseWriter
 	method string
 	path   string
+	ip     string
 }
 
 func (w *metaResponseWriter) RequestMeta() (string, string) {
 	return w.method, w.path
+}
+
+func (w *metaResponseWriter) RequestIP() string {
+	return w.ip
 }
 
 func (w *metaResponseWriter) Unwrap() http.ResponseWriter {
@@ -47,7 +52,12 @@ func (w *metaResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func requestErrorMetaMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&metaResponseWriter{ResponseWriter: w, method: r.Method, path: r.URL.Path}, r)
+		next.ServeHTTP(&metaResponseWriter{
+			ResponseWriter: w,
+			method:         r.Method,
+			path:           r.URL.Path,
+			ip:             resolvedClientIP(r),
+		}, r)
 	})
 }
 
@@ -90,29 +100,32 @@ func NewRouter(h *Handler) http.Handler {
 		api.Get("/posters/{filename}", h.servePoster)
 		api.Get("/douban/poster", h.serveDoubanPoster)
 
-		// 1. 游客默认放行路由（OptionalAuth：允许游客免登录直接看发现页、搜片与阅后即焚预览）
+		// 1. 游客可选鉴权路由（/auth/me 始终放行以同步门禁状态；其余业务接口受 require_login 总开关控制）
 		api.Group(func(pub chi.Router) {
 			pub.Use(h.auth.OptionalAuth)
 			pub.Get("/auth/me", h.me)
-			pub.Get("/public/stats", h.publicStats)
-			pub.Get("/douban/home", h.doubanHome)
-			pub.Get("/douban/category", h.doubanCategory)
-			pub.Post("/logs/player", h.reportPlayerLog)
-			pub.Get("/search", h.search)
-			pub.Post("/share/inspect", h.inspectShare)
-			pub.Post("/preview/prepare", h.preparePreview)
-			pub.Post("/preview/{id}/heartbeat", h.heartbeatPreview)
-			pub.Post("/preview/{id}/switch-share-file", h.switchShareFile)
-			pub.Post("/preview/{id}/subtitle", h.fetchShareSubtitle)
-			pub.Delete("/preview/{id}", h.destroyPreview)
-			pub.Get("/play/{fid}", h.resolvePlay)
 
-			// 在线字幕搜索、采纳与缓存推荐
-			pub.Get("/subtitles/online/search", h.searchOnlineSubtitles)
-			pub.Post("/subtitles/online/adopt", h.adoptOnlineSubtitle)
-			pub.Get("/subtitles/cached", h.listCachedSubtitles)
-			pub.Get("/subtitles/cached/{id}/content", h.getCachedSubtitleContent)
-			pub.Patch("/subtitles/cached/{id}/offset", h.updateCachedSubtitleOffset)
+			pub.Group(func(guest chi.Router) {
+				guest.Use(h.auth.RequireLoginIfEnabled)
+				guest.Get("/public/stats", h.publicStats)
+				guest.Get("/douban/home", h.doubanHome)
+				guest.Get("/douban/category", h.doubanCategory)
+				guest.Post("/logs/player", h.reportPlayerLog)
+				guest.Get("/search", h.search)
+				guest.Post("/share/inspect", h.inspectShare)
+				guest.Post("/preview/prepare", h.preparePreview)
+				guest.Post("/preview/{id}/heartbeat", h.heartbeatPreview)
+				guest.Post("/preview/{id}/switch-share-file", h.switchShareFile)
+				guest.Post("/preview/{id}/subtitle", h.fetchShareSubtitle)
+				guest.Delete("/preview/{id}", h.destroyPreview)
+				guest.Get("/play/{fid}", h.resolvePlay)
+
+				// 在线字幕搜索、采纳与缓存推荐
+				guest.Get("/subtitles/online/search", h.searchOnlineSubtitles)
+				guest.Post("/subtitles/online/adopt", h.adoptOnlineSubtitle)
+				guest.Get("/subtitles/cached", h.listCachedSubtitles)
+				guest.Get("/subtitles/cached/{id}/content", h.getCachedSubtitleContent)
+			})
 		})
 
 		// 2. 登录用户路由（RequireUser：普通用户与管理员完全平等享有独立个人影库、追更、历史与跳过标记）
@@ -121,6 +134,7 @@ func NewRouter(h *Handler) http.Handler {
 			usr.Post("/auth/password", h.changePassword)
 			usr.Put("/auth/profile", h.updateProfile)
 			usr.Post("/auth/tv-qr/confirm", h.confirmTVQR)
+			usr.Patch("/subtitles/cached/{id}/offset", h.updateCachedSubtitleOffset)
 
 			usr.Post("/preview/{id}/collect", h.collectPreview)
 			usr.Post("/share/collect", h.collectShareDirect)

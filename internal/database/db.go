@@ -301,6 +301,8 @@ func (d *DB) migrate() error {
 		"guest_daily_limit":      "8",
 		"guest_max_concurrent":   "1",
 		"guest_max_resolution":   "4k",
+		"require_login":          "0",
+		"guest_search_enabled":   "1",
 		"track_schedules_json":   `[{"mode":"daily","days":[],"time":"03:00"}]`,
 		"track_schedule_enabled": "1",
 		"preview_cache_hours":    "72",

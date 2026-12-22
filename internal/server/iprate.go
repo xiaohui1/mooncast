@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mooncast/internal/logger"
 )
 
 type realIPCtxKey struct{}
@@ -81,7 +84,9 @@ func trustedRealIPMiddleware(next http.Handler) http.Handler {
 		realIP := extractTrustedClientIP(r)
 		if realIP != "" {
 			r.RemoteAddr = realIP
-			r = r.WithContext(context.WithValue(r.Context(), realIPCtxKey{}, realIP))
+			ctx := context.WithValue(r.Context(), realIPCtxKey{}, realIP)
+			ctx = logger.WithRequestActor(ctx, "", realIP)
+			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -133,7 +138,13 @@ const (
 	ipBanRejectTrigger     = 25
 	ipBanDuration          = 60 * time.Second
 	maxPerIPInflightSearch = 2
+	ipAlertWindow          = 10 * time.Second
 )
+
+type alertWindow struct {
+	lastLogged time.Time
+	suppressed int
+}
 
 type tokenBucket struct {
 	tokens     float64
@@ -151,8 +162,10 @@ type ipClientState struct {
 type ipRateLimiter struct {
 	mu          sync.Mutex
 	clients     map[string]*ipClientState
+	alerts      map[string]*alertWindow
 	configs     map[rateTier]tierConfig
 	log         *slog.Logger
+	logMgr      *logger.Manager
 	lastCleanup time.Time
 	nowFn       func() time.Time
 }
@@ -164,10 +177,79 @@ func newIPRateLimiter(log *slog.Logger) *ipRateLimiter {
 	}
 	return &ipRateLimiter{
 		clients:     make(map[string]*ipClientState, 256),
+		alerts:      make(map[string]*alertWindow, 128),
 		configs:     cfg,
 		log:         log,
 		lastCleanup: time.Now(),
 		nowFn:       time.Now,
+	}
+}
+
+func (l *ipRateLimiter) SetLogManager(m *logger.Manager) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.logMgr = m
+	l.mu.Unlock()
+}
+
+func (l *ipRateLimiter) LogSecurityEvent(ip, user, reason, reqPath, title, detail string, force bool) {
+	if l == nil {
+		return
+	}
+	ipStr := strings.TrimSpace(ip)
+	if ipStr == "" {
+		ipStr = "unknown"
+	}
+	u := strings.TrimSpace(user)
+	if u == "" {
+		u = "guest"
+	}
+	now := l.nowFn()
+	key := ipStr + "|" + reason
+
+	l.mu.Lock()
+	if l.alerts == nil {
+		l.alerts = make(map[string]*alertWindow, 64)
+	}
+	aw, ok := l.alerts[key]
+	if !ok {
+		aw = &alertWindow{}
+		l.alerts[key] = aw
+	}
+	emit := force || aw.lastLogged.IsZero() || now.Sub(aw.lastLogged) >= ipAlertWindow
+	hits := 1
+	if emit {
+		hits = 1 + aw.suppressed
+		aw.lastLogged = now
+		aw.suppressed = 0
+	} else {
+		aw.suppressed++
+	}
+	logMgr := l.logMgr
+	slogLog := l.log
+	l.mu.Unlock()
+
+	if !emit {
+		return
+	}
+	var parts []string
+	if reason != "" {
+		parts = append(parts, "reason="+reason)
+	}
+	if reqPath != "" {
+		parts = append(parts, "path="+reqPath)
+	}
+	if d := strings.TrimSpace(detail); d != "" {
+		parts = append(parts, d)
+	}
+	parts = append(parts, fmt.Sprintf("hits=%d", hits))
+	fullDetail := strings.Join(parts, " ")
+	if logMgr != nil {
+		logMgr.LogWarnAction("安全防护", u, ipStr, title, fullDetail)
+	} else if slogLog != nil {
+		slogLog.Warn(title, "module", "安全防护", "user", u, "ip", ipStr, "detail", fullDetail)
 	}
 }
 
@@ -214,8 +296,8 @@ func classifyRateTier(method, p string) rateTier {
 		return tierPlay
 	}
 
-	// 登录 / 注册 / 验证码
-	if p == "/api/v1/auth/login" || p == "/api/v1/auth/register" || p == "/api/v1/auth/captcha" {
+	// 登录 / 注册 / 验证码 / TV 配对启动
+	if p == "/api/v1/auth/login" || p == "/api/v1/auth/register" || p == "/api/v1/auth/captcha" || p == "/api/v1/auth/tv-qr/start" {
 		return tierAuth
 	}
 
@@ -237,8 +319,13 @@ func classifyRateTier(method, p string) rateTier {
 
 // Allow 返回是否放行、拒绝时建议的 Retry-After 秒数、以及是否处于自动封禁状态。
 func (l *ipRateLimiter) Allow(ip string, tier rateTier) (allowed bool, retryAfterSec int, banned bool) {
+	allowed, retryAfterSec, banned, _ = l.allowDetailed(ip, tier)
+	return
+}
+
+func (l *ipRateLimiter) allowDetailed(ip string, tier rateTier) (allowed bool, retryAfterSec int, banned bool, justBanned bool) {
 	if tier == tierExempt || ip == "" {
-		return true, 0, false
+		return true, 0, false, false
 	}
 	cfg, ok := l.configs[tier]
 	if !ok {
@@ -269,7 +356,7 @@ func (l *ipRateLimiter) Allow(ip string, tier rateTier) (allowed bool, retryAfte
 		if rem < 1 {
 			rem = 1
 		}
-		return false, rem, true
+		return false, rem, true, false
 	}
 
 	// 2. 令牌桶补充与扣减
@@ -287,7 +374,7 @@ func (l *ipRateLimiter) Allow(ip string, tier rateTier) (allowed bool, retryAfte
 
 	if b.tokens >= 1.0 {
 		b.tokens -= 1.0
-		return true, 0, false
+		return true, 0, false, false
 	}
 
 	// 3. 令牌耗尽：计算等待秒数，并统计 10 秒内连续触发次数以识别自动化压测
@@ -309,17 +396,10 @@ func (l *ipRateLimiter) Allow(ip string, tier rateTier) (allowed bool, retryAfte
 	if len(st.rejects) >= ipBanRejectTrigger {
 		st.bannedUntil = now.Add(ipBanDuration)
 		st.rejects = nil
-		if l.log != nil {
-			l.log.Warn("触发高频压测保护，已临时封禁 IP",
-				"ip", ip,
-				"tier", string(tier),
-				"ban_seconds", int(ipBanDuration.Seconds()),
-			)
-		}
-		return false, int(ipBanDuration.Seconds()), true
+		return false, int(ipBanDuration.Seconds()), true, true
 	}
 
-	return false, waitSec, false
+	return false, waitSec, false, false
 }
 
 // AcquireSearchSlot 限制单个 IP 同时在途阻塞执行的搜片请求数量（默认最多 2 个），防止慢请求堆叠。
@@ -365,6 +445,11 @@ func (l *ipRateLimiter) evictLocked(now time.Time) {
 			delete(l.clients, ip)
 		}
 	}
+	for k, aw := range l.alerts {
+		if aw.lastLogged.IsZero() || now.Sub(aw.lastLogged) > ipRateIdleEvict {
+			delete(l.alerts, k)
+		}
+	}
 	// 极端洪峰场景下硬上限兜底，防止 OOM
 	if len(l.clients) >= ipRateMaxTracked {
 		for ip, st := range l.clients {
@@ -386,10 +471,32 @@ func (l *ipRateLimiter) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		ip := resolvedClientIP(r)
-		allowed, retryAfter, banned := l.Allow(ip, tier)
+		allowed, retryAfter, banned, justBanned := l.allowDetailed(ip, tier)
 		if allowed {
 			next.ServeHTTP(w, r)
 			return
+		}
+
+		if justBanned {
+			l.LogSecurityEvent(
+				ip,
+				"guest",
+				"ip_banned",
+				r.URL.Path,
+				"触发高频压测保护，已临时封禁 IP",
+				fmt.Sprintf("method=%s tier=%s ban=%ds", r.Method, string(tier), retryAfter),
+				true,
+			)
+		} else {
+			l.LogSecurityEvent(
+				ip,
+				"guest",
+				"rate_limit_"+string(tier),
+				r.URL.Path,
+				"高频请求触发限流拦截",
+				fmt.Sprintf("method=%s tier=%s banned=%v retry_after=%ds", r.Method, string(tier), banned, retryAfter),
+				false,
+			)
 		}
 
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))

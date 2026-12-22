@@ -9,11 +9,22 @@ import { MacSegmented } from './MacControls';
 interface AuthModalProps {
   allowRegister: boolean;
   hint?: string;
+  closable?: boolean;
+  nativeShell?: boolean;
+  onNativeSettings?: () => void;
   onClose: () => void;
   onSuccess: (user: UserMe) => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClose, onSuccess }) => {
+export const AuthModal: React.FC<AuthModalProps> = ({
+  allowRegister,
+  hint,
+  closable = true,
+  nativeShell = false,
+  onNativeSettings,
+  onClose,
+  onSuccess,
+}) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -47,6 +58,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClo
   }, [mode, loadCaptcha]);
 
   useEffect(() => {
+    if (!closable) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -54,7 +66,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClo
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [closable, onClose]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +110,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClo
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/35 dark:bg-black/65 backdrop-blur-xl"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (closable && e.target === e.currentTarget) onClose();
       }}
     >
       <motion.div
@@ -114,13 +126,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClo
         transition={{ type: 'spring', stiffness: 400, damping: 30, x: { duration: 0.36 } }}
         className="relative w-full max-w-[390px] glass-sheet rounded-[28px] p-7 flex flex-col items-center"
       >
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full subtle-chip subtle-chip-hover flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </motion.button>
+        {closable && (
+          <motion.button
+            whileTap={{ scale: 0.9 }}
+            onClick={onClose}
+            className="absolute top-4 right-4 w-8 h-8 rounded-full subtle-chip subtle-chip-hover flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </motion.button>
+        )}
 
         <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#3B82F6] to-[#2563EB] shadow-lg shadow-blue-500/30 flex items-center justify-center">
           <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none">
@@ -252,6 +266,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ allowRegister, hint, onClo
 
           {error && <p className="text-[12px] text-rose-500 text-center pt-1">{error}</p>}
         </form>
+        {!allowRegister && (
+          <p className="mt-4 text-[11px] text-[var(--text-tertiary)] text-center">
+            仅限管理员开通的账号登录
+          </p>
+        )}
+        {!closable && nativeShell && onNativeSettings && (
+          <button
+            type="button"
+            onClick={onNativeSettings}
+            className="mt-3 px-3.5 py-1.5 rounded-full subtle-chip subtle-chip-hover text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            配置服务器连接
+          </button>
+        )}
       </motion.div>
     </motion.div>
   );

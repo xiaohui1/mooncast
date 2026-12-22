@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"mooncast/internal/database"
+	"mooncast/internal/logger"
 	"mooncast/internal/netutil"
 	psconfig "mooncast/internal/pansou_core/config"
 	"mooncast/internal/pansou_core/model"
@@ -533,7 +534,17 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 		t0 := time.Now()
 		batch, nextCursor, verifiedCount, filteredInvalid := f.checker.VerifyBatch(ctx, pool.items, cursor, limit, 8, 5*time.Second)
 		if f.log != nil {
+			actor, ip := logger.RequestActorFromContext(ctx)
+			if actor == "" {
+				actor = "system"
+			}
+			if ip == "" {
+				ip = "local"
+			}
 			f.log.Info("夸克搜索分页验活完成",
+				"module", "搜片验活",
+				"user", actor,
+				"ip", ip,
 				"keyword", keyword,
 				"pool_total", len(pool.items),
 				"cursor", cursor,

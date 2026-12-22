@@ -321,18 +321,74 @@ export function App() {
     syncNativeTheme(dark);
   }, [dark]);
 
+  const refreshingUnauthorizedRef = useRef(false);
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setUser((prev) => ({ authenticated: false, role: 'guest', allow_register: prev.allow_register }));
+      syncNativeAuthToken('');
+      setTheater(null);
+      setActiveRoomId(null);
+      setUser((prev) => ({
+        authenticated: false,
+        role: 'guest',
+        allow_register: prev.allow_register,
+        require_login: prev.require_login,
+        guest_search_enabled: prev.guest_search_enabled,
+        session_expired: true,
+      }));
       switchTab('home');
-      setShowAuthModal(true);
+      if (!refreshingUnauthorizedRef.current) {
+        refreshingUnauthorizedRef.current = true;
+        api
+          .me()
+          .then((me) => {
+            if (!me.authenticated && me.session_expired) syncNativeAuthToken('');
+            setUser({ ...me, session_expired: me.session_expired ?? true });
+            setShowAuthModal(!me.require_login);
+          })
+          .catch(() => {
+            setShowAuthModal(true);
+          })
+          .finally(() => {
+            refreshingUnauthorizedRef.current = false;
+          });
+      }
     });
     api
       .me()
-      .then((me) => setUser(me))
+      .then((me) => {
+        if (!me.authenticated && me.session_expired) syncNativeAuthToken('');
+        setUser(me);
+      })
       .catch(() => setUser({ authenticated: false, role: 'guest', allow_register: true }))
       .finally(() => setAuthReady(true));
   }, []);
+
+  const refreshAccessPolicy = () => {
+    api
+      .me()
+      .then((me) => {
+        if (!me.authenticated && me.session_expired) syncNativeAuthToken('');
+        setUser(me);
+      })
+      .catch(() => {});
+  };
+
+  const handleSessionsInvalidated = () => {
+    syncNativeAuthToken('');
+    setTheater(null);
+    setActiveRoomId(null);
+    setShowAuthModal(false);
+    setUser((prev) => ({
+      authenticated: false,
+      role: 'guest',
+      allow_register: prev.allow_register,
+      require_login: true,
+      guest_search_enabled: prev.guest_search_enabled,
+      session_expired: true,
+    }));
+    switchTab('home');
+  };
 
   const openAuthModal = (afterAuth?: () => void, hint?: string) => {
     pendingActionRef.current = afterAuth || null;
@@ -468,6 +524,67 @@ export function App() {
     return <div className="min-h-screen" />;
   }
 
+  if (user.require_login && !user.authenticated) {
+    const gateHint = tvPairCode
+      ? '管理员已开启仅限登录访问，请先登录后再确认授权客厅电视'
+      : user.session_expired
+        ? '登录凭证已失效（管理员开启了强制登录），请重新登录后继续使用'
+        : '管理员已开启仅限登录访问，请使用已开通的账号登录';
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen flex flex-col transition-colors duration-300">
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                key={toast.id}
+                initial={{ opacity: 0, y: -24, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -18, scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                className="fixed top-4 left-1/2 -translate-x-1/2 z-[80] glass-sheet px-4 py-2 rounded-full flex items-center gap-2 text-[13px] font-medium shadow-2xl"
+              >
+                {toast.tone === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                )}
+                <span>{toast.msg}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <AuthModal
+            allowRegister={user.allow_register}
+            hint={gateHint}
+            closable={false}
+            nativeShell={nativeShell}
+            onNativeSettings={() => openNativeServerSettings()}
+            onClose={() => {}}
+            onSuccess={(loggedInUser) => {
+              setUser((prev) => ({
+                ...loggedInUser,
+                require_login: prev.require_login,
+                guest_search_enabled: prev.guest_search_enabled,
+              }));
+              setAuthHint('');
+              setShowAuthModal(false);
+              notify(`欢迎回来，${loggedInUser.display_name || loggedInUser.username}`);
+              refreshAccessPolicy();
+              const pendingRoom = pendingRoomIdRef.current;
+              pendingRoomIdRef.current = null;
+              if (pendingRoom) {
+                enterRoom(pendingRoom);
+                return;
+              }
+              const cb = pendingActionRef.current;
+              pendingActionRef.current = null;
+              if (cb) cb();
+            }}
+          />
+        </div>
+      </MotionConfig>
+    );
+  }
+
   if (activeRoomId && user.authenticated) {
     return (
       <MotionConfig reducedMotion="user">
@@ -537,9 +654,17 @@ export function App() {
   const handleLogout = async () => {
     await api.logout().catch(() => {});
     syncNativeAuthToken('');
-    setUser((prev) => ({ authenticated: false, role: 'guest', allow_register: prev.allow_register }));
+    const requireLogin = Boolean(user.require_login);
+    setUser((prev) => ({
+      authenticated: false,
+      role: 'guest',
+      allow_register: prev.allow_register,
+      require_login: prev.require_login,
+      guest_search_enabled: prev.guest_search_enabled,
+    }));
     switchTab('home');
-    notify('已切换为游客模式');
+    notify(requireLogin ? '已退出登录' : '已切换为游客模式');
+    refreshAccessPolicy();
   };
 
   const sheetOpen = Boolean(theater || showAuthModal || switchTarget || (tvPairCode && authReady));
@@ -763,6 +888,7 @@ export function App() {
               )}
               {tab === 'subscriptions' && user.authenticated && (
                 <SubscriptionsView
+                  isAdmin={user.role === 'admin'}
                   refreshTrigger={tabRefreshNonce}
                   onNotify={notify}
                   onOpenLibrary={() => switchTab('library')}
@@ -777,7 +903,11 @@ export function App() {
                 />
               )}
               {tab === 'settings' && user.authenticated && user.role === 'admin' && (
-                <SettingsView onNotify={notify} />
+                <SettingsView
+                  onNotify={notify}
+                  onAccessPolicyChanged={refreshAccessPolicy}
+                  onSessionsInvalidated={handleSessionsInvalidated}
+                />
               )}
               {tab === 'mine' && (
                 <MineView
@@ -1124,10 +1254,15 @@ export function App() {
               hint={authHint}
               onClose={closeAuthModal}
               onSuccess={(loggedInUser) => {
-                setUser(loggedInUser);
+                setUser((prev) => ({
+                  ...loggedInUser,
+                  require_login: prev.require_login,
+                  guest_search_enabled: prev.guest_search_enabled,
+                }));
                 setAuthHint('');
                 setShowAuthModal(false);
                 notify(`欢迎回来，${loggedInUser.display_name || loggedInUser.username}`);
+                refreshAccessPolicy();
                 const pendingRoom = pendingRoomIdRef.current;
                 pendingRoomIdRef.current = null;
                 if (pendingRoom) {

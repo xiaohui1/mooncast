@@ -91,6 +91,13 @@ func NewHandler(
 	log *slog.Logger,
 ) *Handler {
 	handlerErrLog = log
+	ipLim := newIPRateLimiter(log)
+	ipLim.SetLogManager(logMgr)
+	if auth != nil {
+		auth.SetSecurityBlockHook(func(ip, user, reason, path, detail string) {
+			ipLim.LogSecurityEvent(ip, user, reason, path, "强制登录模式拦截未登录访问", detail, false)
+		})
+	}
 	return &Handler{
 		db:        db,
 		dataDir:   dataDir,
@@ -108,7 +115,7 @@ func NewHandler(
 		logMgr:       logMgr,
 		log:          log,
 		loginLimiter: newLoginRateLimiter(),
-		ipLimiter:    newIPRateLimiter(log),
+		ipLimiter:    ipLim,
 		captchas:     newCaptchaStore(),
 		tvQR:         newTVQRStore(),
 	}
@@ -131,9 +138,9 @@ func writeJSONError(w http.ResponseWriter, status int, code, msg string) {
 		if l == nil {
 			l = slog.Default()
 		}
-		method, reqPath := extractRequestMeta(w)
-		if method != "" || reqPath != "" {
-			l.Error("服务端接口异常", "method", method, "path", reqPath, "status", status, "err_code", code, "message", msg)
+		method, reqPath, reqIP := extractRequestMeta(w)
+		if method != "" || reqPath != "" || reqIP != "" {
+			l.Error("服务端接口异常", "method", method, "path", reqPath, "ip", reqIP, "status", status, "err_code", code, "message", msg)
 		} else {
 			l.Error("服务端接口异常", "status", status, "err_code", code, "message", msg)
 		}
@@ -147,16 +154,26 @@ func writeJSONError(w http.ResponseWriter, status int, code, msg string) {
 	})
 }
 
-func extractRequestMeta(w http.ResponseWriter) (string, string) {
+func extractRequestMeta(w http.ResponseWriter) (string, string, string) {
 	type metaProvider interface {
 		RequestMeta() (string, string)
+	}
+	type ipProvider interface {
+		RequestIP() string
 	}
 	type unwrapper interface {
 		Unwrap() http.ResponseWriter
 	}
+	var method, reqPath, reqIP string
 	for cur := w; cur != nil; {
-		if mp, ok := cur.(metaProvider); ok {
-			return mp.RequestMeta()
+		if mp, ok := cur.(metaProvider); ok && method == "" && reqPath == "" {
+			method, reqPath = mp.RequestMeta()
+		}
+		if ipP, ok := cur.(ipProvider); ok && reqIP == "" {
+			reqIP = ipP.RequestIP()
+		}
+		if (method != "" || reqPath != "") && reqIP != "" {
+			break
 		}
 		u, ok := cur.(unwrapper)
 		if !ok {
@@ -164,7 +181,35 @@ func extractRequestMeta(w http.ResponseWriter) (string, string) {
 		}
 		cur = u.Unwrap()
 	}
-	return "", ""
+	return method, reqPath, reqIP
+}
+
+func actorOf(r *http.Request) string {
+	if claims := GetClaims(r.Context()); claims != nil && claims.Username != "" {
+		return claims.Username
+	}
+	return "guest"
+}
+
+func (h *Handler) logSecurityBlock(r *http.Request, reason, title, detail string) {
+	ip := clientIPOf(r)
+	user := actorOf(r)
+	fullDetail := detail
+	if h.ipLimiter != nil {
+		h.ipLimiter.LogSecurityEvent(ip, user, reason, r.URL.Path, title, fullDetail, false)
+		return
+	}
+	if h.logMgr != nil {
+		var parts []string
+		if reason != "" {
+			parts = append(parts, "reason="+reason)
+		}
+		parts = append(parts, "path="+r.URL.Path)
+		if strings.TrimSpace(fullDetail) != "" {
+			parts = append(parts, strings.TrimSpace(fullDetail))
+		}
+		h.logMgr.LogWarnAction("安全防护", user, ip, title, strings.Join(parts, " "))
+	}
 }
 
 func writeAppErr(w http.ResponseWriter, err error) {
@@ -200,14 +245,26 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) isRequireLogin(ctx context.Context) bool {
+	return h.auth.IsRequireLogin(ctx)
+}
+
+func (h *Handler) isGuestSearchEnabled(ctx context.Context) bool {
+	v, _ := h.db.GetSetting(ctx, "guest_search_enabled")
+	s := strings.TrimSpace(v)
+	return s != "0" && !strings.EqualFold(s, "false")
+}
+
 func (h *Handler) publicStats(w http.ResponseWriter, r *http.Request) {
 	st := h.pansou.Stats()
 	allowReg, _ := h.db.GetSetting(r.Context(), "allow_register")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"plugin_count":   st.PluginCount,
-		"channel_count":  st.ChannelCount,
-		"tg_reachable":   st.TGReachable,
-		"allow_register": allowReg != "0",
+		"plugin_count":         st.PluginCount,
+		"channel_count":        st.ChannelCount,
+		"tg_reachable":         st.TGReachable,
+		"allow_register":       allowReg != "0",
+		"require_login":        h.isRequireLogin(r.Context()),
+		"guest_search_enabled": h.isGuestSearchEnabled(r.Context()),
 	})
 }
 
@@ -215,6 +272,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIPOf(r)
 	if h.loginLimiter != nil {
 		if locked, _ := h.loginLimiter.IsLocked(ip, time.Now()); locked {
+			h.logSecurityBlock(r, "login_locked", "登录失败次数过多已临时锁定 IP", "")
 			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "登录尝试过于频繁，请 3 分钟后再试")
 			return
 		}
@@ -237,6 +295,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		if h.loginLimiter != nil {
 			h.loginLimiter.RecordFailure(ip, time.Now())
 		}
+		h.logSecurityBlock(r, "login_failed", "用户登录失败（凭证错误或账号已停用）", "username="+strings.TrimSpace(body.Username))
 		writeJSONError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误，或账号已停用")
 		return
 	}
@@ -354,22 +413,29 @@ func (h *Handler) settingInt(ctx context.Context, key string, def int) int {
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	allowReg, _ := h.db.GetSetting(r.Context(), "allow_register")
+	requireLogin := h.isRequireLogin(r.Context())
+	guestSearchEnabled := h.isGuestSearchEnabled(r.Context())
 	claims := GetClaims(r.Context())
 	if claims == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"authenticated":  false,
-			"role":           "guest",
-			"allow_register": allowReg != "0",
+			"authenticated":        false,
+			"role":                 "guest",
+			"allow_register":       allowReg != "0",
+			"require_login":        requireLogin,
+			"guest_search_enabled": guestSearchEnabled,
+			"session_expired":      HadInvalidToken(r.Context()),
 		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated":  true,
-		"id":             claims.UserID,
-		"username":       claims.Username,
-		"display_name":   claims.DisplayName,
-		"role":           claims.Role,
-		"allow_register": allowReg != "0",
+		"authenticated":        true,
+		"id":                   claims.UserID,
+		"username":             claims.Username,
+		"display_name":         claims.DisplayName,
+		"role":                 claims.Role,
+		"allow_register":       allowReg != "0",
+		"require_login":        requireLogin,
+		"guest_search_enabled": guestSearchEnabled,
 	})
 }
 
@@ -540,6 +606,11 @@ func (h *Handler) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 // ---- Search & Preview (Guest + User + Admin) ----
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
+	if GetClaims(r.Context()) == nil && !h.isGuestSearchEnabled(r.Context()) {
+		h.logSecurityBlock(r, "guest_search_disabled", "拦截游客搜片请求", "kw="+strings.TrimSpace(r.URL.Query().Get("kw")))
+		writeJSONError(w, http.StatusForbidden, "guest_search_disabled", "管理员已关闭游客搜片功能，请登录后使用")
+		return
+	}
 	kw := strings.TrimSpace(r.URL.Query().Get("kw"))
 	if kw == "" {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请输入搜索关键词")
@@ -573,6 +644,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	if h.ipLimiter != nil {
 		release, ok := h.ipLimiter.AcquireSearchSlot(resolvedClientIP(r))
 		if !ok {
+			h.logSecurityBlock(r, "search_rate_limited", "搜片并发过载触发限流", "kw="+kw)
 			w.Header().Set("Retry-After", "2")
 			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "当前有搜索正在进行中，请稍候")
 			return
@@ -583,6 +655,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	out, err := h.pansou.SearchQuarkPaged(r.Context(), kw, refresh, verify, cursor, limit)
 	if err != nil {
 		if errors.Is(err, pansou.ErrSearchBusy) {
+			h.logSecurityBlock(r, "search_rate_limited", "全站搜片并发过载触发限流", "kw="+kw)
 			w.Header().Set("Retry-After", "3")
 			writeJSONError(w, http.StatusTooManyRequests, "search_busy", err.Error())
 			return
@@ -590,10 +663,18 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		writeAppErr(w, err)
 		return
 	}
+	if h.logMgr != nil && (!verify || (len(out.Items) == 0 && cursor == 0)) {
+		h.logMgr.LogAction("搜片验活", actorOf(r), "执行搜片请求: "+kw, fmt.Sprintf("ip=%s verify=%v total=%d", clientIPOf(r), verify, len(out.Items)))
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) inspectShare(w http.ResponseWriter, r *http.Request) {
+	if GetClaims(r.Context()) == nil && !h.isGuestSearchEnabled(r.Context()) {
+		h.logSecurityBlock(r, "guest_inspect_disabled", "拦截游客分享解析请求", "")
+		writeJSONError(w, http.StatusForbidden, "guest_search_disabled", "管理员已关闭游客搜片与解析功能，请登录后使用")
+		return
+	}
 	var body struct {
 		ShareURL string `json:"share_url"`
 		SharePwd string `json:"share_pwd"`
@@ -622,6 +703,9 @@ func (h *Handler) inspectShare(w http.ResponseWriter, r *http.Request) {
 	if !hasVideo {
 		h.pansou.MarkLinkInvalid(body.ShareURL, body.SharePwd, "未检测到视频文件")
 	}
+	if h.logMgr != nil {
+		h.logMgr.LogAction("搜片验活", actorOf(r), "解析夸克分享目录", "ip="+clientIPOf(r)+" share="+formatShareShort(body.ShareURL, "")+" files="+strconv.Itoa(len(res.Files)))
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -646,6 +730,7 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 		hourlyMax := h.settingInt(r.Context(), "guest_hourly_limit", 3)
 		dailyMax := h.settingInt(r.Context(), "guest_daily_limit", 8)
 		if hourlyMax == 0 || dailyMax == 0 {
+			h.logSecurityBlock(r, "guest_preview_disabled", "游客预览已禁用拦截", "share="+formatShareShort(req.ShareURL, ""))
 			writeRawJSON(w, http.StatusForbidden, map[string]any{
 				"code":      403,
 				"error":     "guest_limit_reached",
@@ -659,6 +744,7 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 		hCnt, _ := h.db.CountGuestPreviewsSince(r.Context(), ip, req.VisitorID, now-3600)
 		dCnt, _ := h.db.CountGuestPreviewsSince(r.Context(), ip, req.VisitorID, now-86400)
 		if hCnt >= hourlyMax || dCnt >= dailyMax {
+			h.logSecurityBlock(r, "guest_preview_limit", "游客预览触发额度限制", "share="+formatShareShort(req.ShareURL, ""))
 			writeRawJSON(w, http.StatusTooManyRequests, map[string]any{
 				"code":      429,
 				"error":     "guest_limit_reached",
@@ -685,18 +771,14 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 		h.db.DemoteGuestActivePreviews(r.Context(), req.VisitorID, res.Session.ID)
 		quark.CapPlayForMaxRes(res.Play, h.guestMaxRes(r.Context()))
 	}
+	uName := "guest"
+	if claims != nil {
+		uName = claims.Username
+	}
 	if h.logMgr != nil {
-		uName := "guest"
-		if claims != nil {
-			uName = claims.Username
-		}
-		h.logMgr.LogAction("预览会话", uName, "发起临时转存预览: "+res.Session.FileName, "session="+res.Session.ID+" fid="+res.Session.PrimaryFID)
+		h.logMgr.LogAction("预览会话", uName, "发起临时转存预览: "+res.Session.FileName, "ip="+ip+" session="+res.Session.ID+" fid="+res.Session.PrimaryFID)
 	}
 	if res != nil && res.Play != nil {
-		uName := "guest"
-		if claims != nil {
-			uName = claims.Username
-		}
 		h.rememberPlayMeta(res.Play.FileID, playAuditMeta{
 			Title:      res.Session.FileName,
 			FileName:   res.Play.FileName,
@@ -715,6 +797,30 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) heartbeatPreview(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	sess, err := h.db.GetPreviewSession(r.Context(), id)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	if sess == nil {
+		writeJSONError(w, http.StatusNotFound, "not_found", "预览会话不存在")
+		return
+	}
+	vid := GetVisitorID(r.Context())
+	claims := GetClaims(r.Context())
+	allowed := false
+	if claims != nil {
+		allowed = claims.Role == "admin" ||
+			sess.UserID == claims.UserID ||
+			(sess.UserID == 0 && sess.VisitorID != "" && sess.VisitorID == vid)
+	} else {
+		allowed = sess.UserID == 0 && sess.VisitorID != "" && sess.VisitorID == vid
+	}
+	if !allowed {
+		h.logSecurityBlock(r, "preview_idor", "拦截越权续期预览会话", "session="+id)
+		writeJSONError(w, http.StatusForbidden, "forbidden", "无权操作他人预览会话")
+		return
+	}
 	if err := h.db.TouchPreviewHeartbeat(r.Context(), id); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -741,7 +847,7 @@ func (h *Handler) destroyPreview(w http.ResponseWriter, r *http.Request) {
 		if claims := GetClaims(r.Context()); claims != nil {
 			uName = claims.Username
 		}
-		h.logMgr.LogAction("预览会话", uName, "关闭并清理临时预览会话", "session="+id)
+		h.logMgr.LogAction("预览会话", uName, "关闭并清理临时预览会话", "ip="+clientIPOf(r)+" session="+id)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"destroyed": true})
 }
@@ -760,7 +866,7 @@ func (h *Handler) collectPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.logMgr != nil {
-		h.logMgr.LogAction("影库收藏", claims.Username, "收藏入库并刮削: "+res.MediaItem.Title, "type="+res.MediaItem.MediaType)
+		h.logMgr.LogAction("影库收藏", claims.Username, "收藏入库并刮削: "+res.MediaItem.Title, "ip="+clientIPOf(r)+" type="+res.MediaItem.MediaType)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -993,7 +1099,7 @@ func (h *Handler) switchShareFile(w http.ResponseWriter, r *http.Request) {
 		if claims := GetClaims(r.Context()); claims != nil {
 			uName = claims.Username
 		}
-		h.logMgr.LogAction("预览会话", uName, "按需切换剧集: "+req.FileName, "session="+id+" fid="+res.Play.FileID)
+		h.logMgr.LogAction("预览会话", uName, "按需切换剧集: "+req.FileName, "ip="+clientIPOf(r)+" session="+id+" fid="+res.Play.FileID)
 	}
 	if res != nil && res.Play != nil {
 		uName := "guest"
@@ -1050,7 +1156,7 @@ func (h *Handler) collectShareDirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.logMgr != nil {
-		h.logMgr.LogAction("影库收藏", claims.Username, "子文件夹直存收藏: "+res.MediaItem.Title, "episodes="+strconv.Itoa(res.MediaItem.EpisodeCount))
+		h.logMgr.LogAction("影库收藏", claims.Username, "子文件夹直存收藏: "+res.MediaItem.Title, "ip="+clientIPOf(r)+" episodes="+strconv.Itoa(res.MediaItem.EpisodeCount))
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -1259,6 +1365,12 @@ func (h *Handler) getTrackSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateTrackSchedule(w http.ResponseWriter, r *http.Request) {
+	claims := GetClaims(r.Context())
+	if claims == nil || claims.Role != "admin" {
+		h.logSecurityBlock(r, "schedule_forbidden", "拦截非管理员修改追更计划", "")
+		writeJSONError(w, http.StatusForbidden, "forbidden", "仅管理员可修改全站定时追更计划")
+		return
+	}
 	var body struct {
 		Enabled   *bool                   `json:"enabled"`
 		Schedules []tracker.TrackSchedule `json:"schedules"`
@@ -1872,6 +1984,9 @@ func (h *Handler) applyReplaceSource(w http.ResponseWriter, r *http.Request, sub
 	if updatedSub != nil && updatedSub.MediaItemID > 0 {
 		updatedItem, _ = h.db.GetMediaItem(r.Context(), updatedSub.MediaItemID)
 	}
+	if h.logMgr != nil {
+		h.logMgr.LogAction("影库收藏", actorOf(r), "换源转存: "+sub.TaskName, "ip="+clientIPOf(r)+" share="+formatShareShort(newURL, ""))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"subscription": updatedSub,
 		"added_count":  addedCount,
@@ -2294,6 +2409,9 @@ func (h *Handler) switchSourceAndPlay(w http.ResponseWriter, r *http.Request) {
 		writeAppErr(w, err)
 		return
 	}
+	if h.logMgr != nil {
+		h.logMgr.LogAction("预览会话", claims.Username, "智能换源转存续播: "+body.Title, "ip="+clientIPOf(r)+" share="+formatShareShort(body.ShareURL, ""))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"session":          prep.Session,
 		"play":             prep.Play,
@@ -2460,6 +2578,10 @@ func (h *Handler) upsertSubtitleBinding(w http.ResponseWriter, r *http.Request) 
 // ---- Online Subtitles & Cache Recommendations ----
 
 func (h *Handler) searchOnlineSubtitles(w http.ResponseWriter, r *http.Request) {
+	if GetClaims(r.Context()) == nil && !h.isGuestSearchEnabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, "guest_search_disabled", "管理员已关闭游客搜索功能，请登录后使用")
+		return
+	}
 	if h.subtitle == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"query": "", "items": []subtitle.Candidate{}})
 		return
@@ -2486,6 +2608,10 @@ func (h *Handler) searchOnlineSubtitles(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) adoptOnlineSubtitle(w http.ResponseWriter, r *http.Request) {
+	if GetClaims(r.Context()) == nil && !h.isGuestSearchEnabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, "guest_search_disabled", "管理员已关闭游客搜索功能，请登录后使用")
+		return
+	}
 	if h.subtitle == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "在线字幕服务未初始化")
 		return
@@ -2767,6 +2893,8 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"admin_username":       all["admin_username"],
 		"allow_register":       all["allow_register"] != "0",
+		"require_login":        all["require_login"] == "1" || strings.EqualFold(strings.TrimSpace(all["require_login"]), "true"),
+		"guest_search_enabled": strings.TrimSpace(all["guest_search_enabled"]) != "0" && !strings.EqualFold(strings.TrimSpace(all["guest_search_enabled"]), "false"),
 		"tmp_quark_path":       all["tmp_quark_path"],
 		"library_quark_path":   all["library_quark_path"],
 		"guest_hourly_limit":   all["guest_hourly_limit"],
@@ -2819,6 +2947,8 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		PanSouProxy          *string   `json:"pansou_proxy"`
 		PanSouEnabledPlugins []string  `json:"pansou_enabled_plugins"`
 		AllowRegister        *bool     `json:"allow_register"`
+		RequireLogin         *bool     `json:"require_login"`
+		GuestSearchEnabled   *bool     `json:"guest_search_enabled"`
 		TmpQuarkPath         *string   `json:"tmp_quark_path"`
 		LibraryQuarkPath     *string   `json:"library_quark_path"`
 		GuestHourlyLimit     *string   `json:"guest_hourly_limit"`
@@ -2931,6 +3061,25 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["allow_register"] = "0"
 		}
 	}
+	var securityChanges []string
+	if body.RequireLogin != nil {
+		if *body.RequireLogin {
+			kv["require_login"] = "1"
+			securityChanges = append(securityChanges, "require_login=on")
+		} else {
+			kv["require_login"] = "0"
+			securityChanges = append(securityChanges, "require_login=off")
+		}
+	}
+	if body.GuestSearchEnabled != nil {
+		if *body.GuestSearchEnabled {
+			kv["guest_search_enabled"] = "1"
+			securityChanges = append(securityChanges, "guest_search_enabled=on")
+		} else {
+			kv["guest_search_enabled"] = "0"
+			securityChanges = append(securityChanges, "guest_search_enabled=off")
+		}
+	}
 	needPanSouReload := false
 	if body.PanSouProxy != nil {
 		kv["pansou_proxy"] = strings.TrimSpace(*body.PanSouProxy)
@@ -2941,10 +3090,27 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		kv["pansou_plugins"] = string(raw)
 		needPanSouReload = true
 	}
+	wasRequireLogin := h.isRequireLogin(r.Context())
 	if len(kv) > 0 {
 		if err := h.db.SetSettingsBatch(r.Context(), kv); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
+		}
+	}
+	actor := "admin"
+	if claims := GetClaims(r.Context()); claims != nil && claims.Username != "" {
+		actor = claims.Username
+	}
+	reloginRequired := !wasRequireLogin && body.RequireLogin != nil && *body.RequireLogin
+	if reloginRequired {
+		if err := h.auth.RotateJWTSecret(r.Context()); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", "重置登录密钥失败: "+err.Error())
+			return
+		}
+		h.auth.ClearAuthCookie(w, r)
+		securityChanges = append(securityChanges, "sessions_invalidated=all")
+		if h.logMgr != nil {
+			h.logMgr.LogWarnAction("安全防护", actor, clientIPOf(r), "开启强制登录并重置全员凭证", "require_login=on sessions_invalidated=all")
 		}
 	}
 	if needPanSouReload {
@@ -2953,7 +3119,10 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if needScraperReload && h.scraper != nil {
 		h.scraper.InvalidateCaches()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if len(securityChanges) > 0 && h.logMgr != nil {
+		h.logMgr.LogAction("系统配置", actor, "更新访问控制开关", "ip="+clientIPOf(r)+" "+strings.Join(securityChanges, " "))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "relogin_required": reloginRequired})
 }
 
 func (h *Handler) updateCookie(w http.ResponseWriter, r *http.Request) {
@@ -3080,6 +3249,9 @@ func (h *Handler) cleanupTmp(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAppErr(w, err)
 		return
+	}
+	if h.logMgr != nil {
+		h.logMgr.LogAction("缓存管理", actorOf(r), "手动清理临时预览目录", "ip="+clientIPOf(r)+" cleaned="+strconv.Itoa(cleaned))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cleaned": cleaned})
 }
@@ -3678,7 +3850,7 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 				"缓存管理",
 				operator,
 				"清空搜片缓存",
-				fmt.Sprintf("disk_files=%d pool=%d checker=%d", before.DiskFiles, before.PoolCount, before.CheckerCount),
+				fmt.Sprintf("ip=%s disk_files=%d pool=%d checker=%d", clientIPOf(r), before.DiskFiles, before.PoolCount, before.CheckerCount),
 			)
 		}
 	case "douban":
@@ -3695,7 +3867,7 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 				"缓存管理",
 				operator,
 				"清空豆瓣榜单缓存",
-				fmt.Sprintf("disk_files=%d mem_count=%d", dbFiles, dbMem),
+				fmt.Sprintf("ip=%s disk_files=%d mem_count=%d", clientIPOf(r), dbFiles, dbMem),
 			)
 		}
 	case "posters":
@@ -3725,7 +3897,7 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 				"缓存管理",
 				operator,
 				"清空本地海报缓存",
-				fmt.Sprintf("deleted=%d kept=%d", deleted, kept),
+				fmt.Sprintf("ip=%s deleted=%d kept=%d", clientIPOf(r), deleted, kept),
 			)
 		}
 	case "subtitles":
@@ -3742,7 +3914,7 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 				"缓存管理",
 				operator,
 				"清空在线字幕缓存",
-				fmt.Sprintf("disk_files=%d record_count=%d", beforeFiles, beforeRecords),
+				fmt.Sprintf("ip=%s disk_files=%d record_count=%d", clientIPOf(r), beforeFiles, beforeRecords),
 			)
 		}
 	default:
@@ -3837,7 +4009,7 @@ func (h *Handler) createRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.logMgr != nil {
-		h.logMgr.LogAction("共享房间", claims.Username, "创建一起看房间", "room="+rm.ID()+" title="+item.Title)
+		h.logMgr.LogAction("共享房间", claims.Username, "创建一起看房间", "ip="+clientIPOf(r)+" room="+rm.ID()+" title="+item.Title)
 	}
 	writeJSON(w, http.StatusOK, rm.Snapshot(claims.UserID))
 }
@@ -3955,7 +4127,7 @@ func (h *Handler) dissolveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.logMgr != nil {
-		h.logMgr.LogAction("共享房间", claims.Username, "房主解散房间", "room="+id)
+		h.logMgr.LogAction("共享房间", claims.Username, "房主解散房间", "ip="+clientIPOf(r)+" room="+id)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"dissolved": true})
 }

@@ -205,10 +205,15 @@ func TestSettingsAndTrackScheduleEndpoints(t *testing.T) {
 	}
 
 	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", userTok, `{"schedules":[{"mode":"daily","time":"04:30"}]}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected non-admin updateTrackSchedule rejected with 403, got %d", rec.Code)
+	}
+
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", adminTok, `{"schedules":[{"mode":"daily","time":"04:30"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("updateTrackSchedule schedules failed: %d", rec.Code)
 	}
-	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", userTok, `{"enabled":false}`)
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", adminTok, `{"enabled":false}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("updateTrackSchedule toggle failed: %d", rec.Code)
 	}
@@ -226,7 +231,7 @@ func TestSettingsAndTrackScheduleEndpoints(t *testing.T) {
 	}
 
 	// Empty schedules array while toggling enabled must also preserve existing 04:30 schedule
-	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", userTok, `{"enabled":true,"schedules":[]}`)
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", adminTok, `{"enabled":true,"schedules":[]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("updateTrackSchedule toggle with empty schedules failed: %d", rec.Code)
 	}
