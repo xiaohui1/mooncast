@@ -9,6 +9,8 @@ if os.path.exists("assets"):
 
 PAGES = [
     ("index.html", "README.md", "首页概览"),
+    ("backend-architecture.html", "docs/BACKEND_ARCHITECTURE.md", "后台架构设计"),
+    ("client-architecture.html", "docs/CLIENT_ARCHITECTURE.md", "客户端架构设计"),
     ("algorithms.html", "docs/ALGORITHMS.md", "核心算法白皮书"),
     ("deploy.html", "docs/DEPLOY.md", "部署指南"),
     ("faq.html", "docs/FAQ.md", "常见问题"),
@@ -210,6 +212,8 @@ for out_name, src_path, title in PAGES:
         md_text = f.read()
     md_text = (
         md_text
+        .replace("docs/BACKEND_ARCHITECTURE.md", "backend-architecture.html")
+        .replace("docs/CLIENT_ARCHITECTURE.md", "client-architecture.html")
         .replace("docs/ALGORITHMS.md", "algorithms.html")
         .replace("docs/DEPLOY.md", "deploy.html")
         .replace("docs/FAQ.md", "faq.html")
