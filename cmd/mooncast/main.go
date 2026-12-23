@@ -130,6 +130,7 @@ func main() {
 	lcSvc.StartSweeper(ctx)
 
 	trSvc := tracker.NewScheduler(db, qClient, scraperSvc, logOut)
+	trSvc.SetSourceSearcher(psFacade)
 	trSvc.Start(ctx)
 
 	auth := server.NewAuth(db)

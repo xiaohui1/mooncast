@@ -196,12 +196,16 @@ func TestSettingsAndTrackScheduleEndpoints(t *testing.T) {
 	}
 	var schedGet struct {
 		Data struct {
-			Enabled bool `json:"enabled"`
+			Enabled  bool `json:"enabled"`
+			AutoFind bool `json:"auto_find"`
 		} `json:"data"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &schedGet)
 	if !schedGet.Data.Enabled {
 		t.Fatalf("expected default track schedule enabled=true")
+	}
+	if !schedGet.Data.AutoFind {
+		t.Fatalf("expected default track auto_find=true")
 	}
 
 	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", userTok, `{"schedules":[{"mode":"daily","time":"04:30"}]}`)
@@ -238,6 +242,22 @@ func TestSettingsAndTrackScheduleEndpoints(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &schedPut)
 	if !schedPut.Data.Enabled || len(schedPut.Data.Schedules) == 0 || schedPut.Data.Schedules[0].Time != "04:30" {
 		t.Fatalf("expected enabled=true and preserved 04:30 schedule, got %+v", schedPut.Data)
+	}
+
+	// Auto-find toggle persisted independently of schedule enabled flag
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", adminTok, `{"auto_find":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("updateTrackSchedule auto_find toggle failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got, _ := db.GetSetting(ctx, "track_auto_find_enabled"); got != "0" {
+		t.Fatalf("expected stored track_auto_find_enabled=0, got %q", got)
+	}
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", adminTok, `{"auto_find":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("updateTrackSchedule auto_find re-enable failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got, _ := db.GetSetting(ctx, "track_auto_find_enabled"); got != "1" {
+		t.Fatalf("expected stored track_auto_find_enabled=1, got %q", got)
 	}
 
 	// buildCacheStatsPayload includes preview_pool

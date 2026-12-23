@@ -45,6 +45,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     { mode: 'daily', days: [], time: '03:00' },
   ]);
   const [scheduleEnabled, setScheduleEnabled] = useState(true);
+  const [autoFind, setAutoFind] = useState(true);
   const [loading, setLoading] = useState(true);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [runningAll, setRunningAll] = useState(false);
@@ -57,10 +58,13 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
   };
 
   const formatSubStatus = (sub: TVSubscription): string => {
+    const raw = (sub.last_status || '').trim();
     if (isSourceInvalid(sub)) {
+      if (raw.includes('自动找源') || raw.includes('自动换源')) {
+        return raw;
+      }
       return '原分享链接已失效，请点击「换源续追」绑定新源';
     }
-    const raw = (sub.last_status || '').trim();
     if (!raw) return '等待检查更新';
     if (raw.includes('{') || raw.includes('"message"')) {
       const m = raw.match(/"message"\s*:\s*"([^"]+)"/);
@@ -85,6 +89,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
         setSchedules(schedRes.schedules);
       }
       setScheduleEnabled(schedRes?.enabled ?? true);
+      setAutoFind(schedRes?.auto_find ?? true);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '加载追更看板失败', 'error');
     } finally {
@@ -136,6 +141,27 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     }
   };
 
+  const handleToggleAutoFind = async (next: boolean) => {
+    const prev = autoFind;
+    setAutoFind(next);
+    setSavingSchedule(true);
+    try {
+      const res = await api.updateTrackSchedule({
+        schedules,
+        enabled: scheduleEnabled,
+        auto_find: next,
+      });
+      if (typeof res?.auto_find === 'boolean') setAutoFind(res.auto_find);
+      if (res?.schedules?.length) setSchedules(res.schedules);
+      onNotify(next ? '已开启源失效自动找新源' : '已关闭源失效自动找新源');
+    } catch (err: unknown) {
+      setAutoFind(prev);
+      onNotify(err instanceof Error ? err.message : '更新自动找源开关失败', 'error');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const handleSaveSchedule = async () => {
     setSavingSchedule(true);
     try {
@@ -181,10 +207,13 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     setRunningId(sub.id);
     try {
       const res = await api.runSubscription(sub.id);
+      const status = res.subscription?.last_status || '';
       onNotify(
-        res.added_count > 0
-          ? `《${sub.task_name}》新增 ${res.added_count} 集`
-          : `《${sub.task_name}》已是最新`
+        status.includes('已自动换源')
+          ? `《${sub.task_name}》${status}`
+          : res.added_count > 0
+            ? `《${sub.task_name}》新增 ${res.added_count} 集`
+            : `《${sub.task_name}》已是最新`
       );
       load();
     } catch (err: unknown) {
@@ -235,10 +264,27 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
             <span>追更剧集与定时自动刷新</span>
           </h2>
           <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-            在影库或收藏文件夹时开启追更即可自动绑定子文件夹，无需手动建任务；下方可设置每天或每周自动刷新时间。
+            在影库或收藏文件夹时开启追更即可自动绑定子文件夹，无需手动建任务；下方可设置每天或每周自动刷新时间。开启「源失效自动找源」后，原分享失效时会自动用片名搜索新源，并把缺失集数补进原目录，不重复转存已有集数。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {isAdmin ? (
+            <div
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap"
+              title="追更源失效时会自动通过 PanSou 搜索同剧新源并只补缺失集数；定时巡检无新增时也会尝试寻找更新更全的源"
+            >
+              <span>源失效自动找源（实验性）</span>
+              <MacSwitch
+                checked={autoFind}
+                disabled={savingSchedule}
+                onChange={handleToggleAutoFind}
+              />
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+              <span>源失效自动找源（实验性）：{autoFind ? '已开启' : '已关闭'}</span>
+            </div>
+          )}
           {isAdmin ? (
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap">
               <span>定时自动追更</span>
@@ -416,7 +462,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                       {invalid && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 bg-rose-500/12 border border-rose-500/20 px-2 py-0.5 rounded-full">
                           <AlertTriangle className="w-3 h-3 shrink-0" />
-                          源已失效 · 需换源
+                          {autoFind ? '源已失效 · 自动找源重试中' : '源已失效 · 需换源'}
                         </span>
                       )}
                       {sub.share_sub_path && (

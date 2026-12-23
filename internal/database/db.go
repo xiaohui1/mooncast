@@ -305,6 +305,7 @@ func (d *DB) migrate() error {
 		"guest_search_enabled":   "1",
 		"track_schedules_json":   `[{"mode":"daily","days":[],"time":"03:00"}]`,
 		"track_schedule_enabled": "1",
+		"track_auto_find_enabled": "1",
 		"preview_cache_hours":    "72",
 		"preview_cache_max_gb":   "500",
 		"original_stream_mode":   "pc_direct",
