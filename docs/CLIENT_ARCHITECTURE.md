@@ -1,6 +1,6 @@
 # 三端客户端架构设计（Client Architecture）
 
-> 本文档介绍 **月映 · MoonCast** 三个原生客户端系列（**Android 手机端**、**Android TV 端**、**Windows / macOS 桌面端**）的工程架构、本地多线程代理与播放内核设计。
+> 本文档介绍 **月映 · MoonCast** 三端原生客户端（**Android**、**macOS**、**Windows**）的工程架构、本地多线程代理与播放内核设计。
 
 ---
 
@@ -13,20 +13,18 @@
 
 ---
 
-## 2. Android 客户端架构（`android/` 单工程双 Flavor）
+## 2. Android 客户端架构（`android/`）
 
-Android 工程采用 Gradle `productFlavor` 拆分 **`mobile`（手机）** 与 **`tv`（电视）** 两个独立 APK，底层共享网络、偏好与播放器模块（`:player`），上层 UI 与交互完全独立：
+Android 工程聚焦手机端体验，底层共享网络、偏好与播放器模块（`:player`），通过 `mobile` Flavor 产出独立 APK：
 
 ```text
 android/
 ├── app/
 │   ├── src/main/        # 共享层：EndpointResolver、ApiClient、PrefsStore、OTA 更新、MoonCastPlayerActivity
-│   ├── src/mobile/      # 手机 Flavor：SafeArea WebView + MobileWebBridge + ServerConfigActivity
-│   └── src/tv/          # TV Flavor：纯原生 Leanback UI + 局域网配对服务 + 遥控键盘与拼音索引
+│   └── src/mobile/      # 手机 Flavor：SafeArea WebView + MobileWebBridge + ServerConfigActivity
 └── player/              # 独立播放器模块：ExoEngine + MpvEngine + LocalProxy + 动态内存预算 + 字幕/音轨 HUD
 ```
 
-### 2.1 Android 手机端（`mobile` Flavor）
 - **交互架构（WebView + 原生桥）**：
   - `MobileMainActivity` 通过安全区 WebView 复用 React 响应式前端（保证与 Web 端 100% 功能同步）；
   - 遇到播放起播、客户端设置、诊断日志与版本检查时，通过 `MobileWebBridge`（`window.MoonCastNative`）直接拉起原生 `MoonCastPlayerActivity` 或原生底部弹窗（`MobileNativeSettingsSheet`）。
@@ -35,18 +33,6 @@ android/
 - **播放器内核与动态内存预算**：
   - **Media3 (ExoPlayer) + `libmpv` 双内核**：普通 MP4/MKV/真杜比设备优先走 ExoPlayer 硬件直通，遇到设备不支持杜比视界 profile 或特殊音频/字幕格式时按策略自动回落 `libmpv` 进行 `Spline` / `BT.2446a` 色彩映射，彻底避免绿屏/紫屏。
   - **分级本地代理（`LocalProxy`）**：按视频总体积（`≤5GB` / `5~25GB` / `>25GB`）结合 `ActivityManager.MemoryInfo` 动态计算缓冲窗口大小与并发线程数（`effectiveProxyThreads`），防止手机播放 60GB+ REMUX 时因堆内存溢出闪退。
-
-### 2.2 Android TV 端（`tv` Flavor）
-- **纯原生 Leanback 遥控器交互**：
-  - 为遥控器 D-Pad 方向键专门设计独立视图（`TvMainActivity`、`TvHomeFragment`、`TvLibraryFragment`、`TvDetailActivity`、`TvSearchActivity`、`TvSettingsActivity`），杜绝手机触控布局强行塞进电视。
-- **无输入法遥控搜片**：
-  - 内置 `TvSearchKeyboard` 屏幕字母键盘（A-Z + 功能键）与 `PinyinIndex`（基于系统 ICU 汉字转拼音），按片名首字母即可秒搜（如 `ljswr` → 《两京十五日》）；
-  - 搜索结果支持弹出完整分享子目录浮层（`TvDirAdapter`），选集时完整透传目录列表至播放器 HUD。
-- **分屏扫码登录 & 局域网直连**：
-  - `TvPairingActivity` 采用左右分屏设计：左侧支持手填服务器与账号密码，右侧常驻 `TvPairingServer` 本地微服务器生成的局域网二维码；手机扫码后直接在网页填账号密码，由电视当场探测并登录回显结果。
-- **TV 播放器焦点与防 ANR 优化**：
-  - `TvVodController` 精确区分播放状态与底部操作条获焦状态（焦点停留在操作条时左右键切换按钮、确认键直触且不自动隐藏 HUD）；
-  - 通过 Gradle `tv` flavor 资源覆盖（`app/src/tv/res/drawable/bg_control_action.xml`）提供高对比焦点框，切内核操作移至后台线程防止遥控器按键阻塞触发 ANR。
 
 ---
 

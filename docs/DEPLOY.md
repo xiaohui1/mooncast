@@ -151,13 +151,12 @@ cat /opt/mooncast/data/init_credentials.txt
    * **TV 码**：负责客户端 / 网页端 4K 原画、杜比视界高码率 302 直连播放。
 4. **开始观影与连接多端客户端**：
    * 网页端直接搜片点击即可播放或收藏追更；
-   * **手机（Android）/ 电视（Android TV）/ 电脑（Windows / macOS）** 下载对应客户端后，**务必先清空默认订阅地址，再填自己的服务器地址与端口**（见下方说明）。
+   * **Android / Windows / macOS** 下载对应客户端后，**务必先清空默认订阅地址，再填自己的服务器地址与端口**（见下方说明）。
 
 > **⚠️ 重要提醒：关于客户端内置默认订阅地址（必看）**  
 > Releases 预编译客户端中可能默认内置了作者的自用/演示订阅路线。**首次连接自建服务端时，请务必先清空默认订阅地址，再填写你自己的服务器地址与端口**（如 `http://你的设备IP:5220`），否则客户端仍会尝试连接默认地址导致无法登录自己的影库：
 > * **手机端（Android）**：点击 **「我的」→「服务器路线」**，清空订阅地址，将下方的服务器地址改为你的 NAS / 服务器地址与端口；
 > * **电脑端（Windows / macOS）**：点击 **「客户端设置」→「服务器路线」**，去掉默认订阅地址，将下方的服务器地址改为你的服务端地址与端口；
-> * **电视端（Android TV）**：在服务端/线路设置中清空默认订阅并填写你的服务端地址；
 > * **注意区分内外网地址**：同一局域网 / Wi-Fi 下填写内网地址（如 `http://192.168.x.x:5220`），外网远程观影请填写你自行配置的公网 IP / 域名 / 穿透地址。
 
 ---
@@ -165,5 +164,5 @@ cat /opt/mooncast/data/init_credentials.txt
 ## 3. 从源码构建（简要）
 
 * **服务端 + Web**：`cd web && npm install && npm run build`，随后根目录执行 `CGO_ENABLED=0 go build -o mooncast ./cmd/mooncast`
-* **Android 手机 / TV**：进入 `android/` 执行 `./gradlew :app:assembleMobileRelease :app:assembleTvRelease`（默认订阅与更新地址通过环境变量 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` 注入，源码不含任何私有配置）
+* **Android**：进入 `android/` 执行 `./gradlew :app:assembleMobileRelease`（默认订阅与更新地址通过环境变量 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` 注入，源码不含任何私有配置）
 * **Desktop（Win / macOS）**：进入 `desktop/` 执行 `npm install && npx tauri build`（具体见 `.github/workflows/` 构建流水线定义）

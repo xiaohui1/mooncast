@@ -28,7 +28,7 @@
 - **找片太折腾**：到处找分享链接、一个个点开验证是否失效，挑半天还要手动转存、手动整理、看完还得手动清理占满的网盘空间；
 - **大体积原盘卡顿**：面对动辄 **40~70 GB 的 4K 蓝光原盘（REMUX）**，传统单线程播放拉流跑不满宽带，一拖进度条就转圈，甚至把手机内存撑爆闪退；
 - **家庭 NAS 带宽扛不住**：如果让家中 NAS 中转视频流，家庭宽带那点上传带宽根本带不动 4K，外网更是没法看；
-- **多端割裂**：手机、电视、Windows、Mac 各用各的播放器，进度、海报墙、影库、字幕和选集全部不同步。
+- **多端割裂**：Android、macOS、Windows 各用各的播放器，进度、海报墙、影库、字幕和选集全部不同步。
 
 **月映 · MoonCast 的目标很简单**：  
 用一台轻量家用 NAS 或服务器作为控制大脑，把 **「搜片验活 → 阅后即焚临时预览 → 收藏入库与自动追更 → 0 NAS 带宽直连播放 → 跨端同步续播」** 串成一套开箱即用、颜值统一、全家老小都能轻松上手的私人 4K 云影院。
@@ -113,7 +113,7 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | **[Go 语言后台架构设计 (`docs/BACKEND_ARCHITECTURE.md`)](docs/BACKEND_ARCHITECTURE.md)** | 分层结构、Go 单二进制内嵌前端、`internal/quark` 双鉴权 302 链路、临时预览池与 7 天防误删、文件夹级追更调度、SQLite 8 表设计、RBAC 权限与安全模型 |
-| **[客户端架构设计 (`docs/CLIENT_ARCHITECTURE.md`)](docs/CLIENT_ARCHITECTURE.md)** | **Android 手机端**（WebView 桥 + 原生播放器 + 动态内存预算）、**Windows / macOS 桌面端**（Tauri v2 + Rust 多线程 Range 代理 + mpv IPC） |
+| **[三端客户端架构设计 (`docs/CLIENT_ARCHITECTURE.md`)](docs/CLIENT_ARCHITECTURE.md)** | **Android 端**（WebView 桥 + 原生播放器 + 动态内存预算）、**macOS / Windows 桌面端**（Tauri v2 + Rust 多线程 Range 代理 + mpv IPC） |
 | **[核心算法说明 (`docs/ALGORITHMS.md`)](docs/ALGORITHMS.md)** | 搜片去重与评分排序、Range 并发分片调度、杜比视界策略、动态内存缓冲计算等核心算法解析 |
 
 ---
@@ -328,7 +328,7 @@ WantedBy=multi-user.target
 | **PanSou** | MIT | https://github.com/fish2018/pansou | 内置多源聚合搜索核心引擎 |
 | **LitePan** | PolyForm Noncommercial 1.0.0 | https://github.com/Ponphil/LitePan | 参考 HTTP 隔离传输、302 播放链路与刮削规则（非商业用途） |
 | **quark-auto-save** | GNU AGPL-3.0 | https://github.com/Cp0204/quark-auto-save | 对照实现夸克分享转存闭环与剧集追更思路 |
-| **FongMi/TV** | GNU GPL-3.0 | https://github.com/FongMi/TV | Android 播放器内核封装、TV 遥控器 HUD 交互 |
+| **FongMi/TV** | GNU GPL-3.0 | https://github.com/FongMi/TV | Android 播放器内核封装与 HUD 交互参考 |
 | **takagen99/Box** | GNU AGPL-3.0 | https://github.com/takagen99/Box | 播放器交互细节参考 |
 
 ---
