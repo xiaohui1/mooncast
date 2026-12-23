@@ -405,6 +405,18 @@ export interface SkipMark {
   updated_at?: number;
 }
 
+export interface QuarkCircuitStatus {
+  state: 'closed' | 'open' | 'half_open';
+  reason: string;
+  raw_error: string;
+  opened_at: number;
+  next_probe_at: number;
+  backoff_step: number;
+  blocked_count: number;
+  last_probe_at: number;
+  last_recovered_at: number;
+}
+
 export interface QuarkTVStatus {
   bound: boolean;
   device_id: string;
@@ -412,6 +424,7 @@ export interface QuarkTVStatus {
   tv_nickname: string;
   preferred_resolution: string;
   allow_dolby: boolean;
+  original_stream_mode?: 'tv_nocookie' | 'pc_direct';
   token_expires_at: number;
 }
 
@@ -441,6 +454,8 @@ export interface SettingsResponse {
   quark_cookie_preview: string;
   quark_cookie_status?: string;
   quark_cookie_reason?: string;
+  quark_circuit?: QuarkCircuitStatus;
+  original_stream_mode?: 'tv_nocookie' | 'pc_direct';
   quarktv: QuarkTVStatus;
   fnos_media_url?: string;
   has_fnos_cookie?: boolean;

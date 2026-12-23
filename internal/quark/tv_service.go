@@ -25,6 +25,7 @@ type TVStatus struct {
 	TVNickname          string `json:"tv_nickname"`
 	PreferredResolution string `json:"preferred_resolution"`
 	AllowDolby          bool   `json:"allow_dolby"`
+	OriginalStreamMode  string `json:"original_stream_mode"`
 	TokenExpiresAt      int64  `json:"token_expires_at"`
 }
 
@@ -36,9 +37,22 @@ type qrBindSession struct {
 type TVService struct {
 	db       *database.DB
 	log      *slog.Logger
+	cb       *CircuitBreaker
 	mu       sync.Mutex
 	client   *TVClient
 	sessions map[string]*qrBindSession
+}
+
+func (s *TVService) SetCircuitBreaker(cb *CircuitBreaker) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.cb = cb
+	if s.client != nil {
+		s.client.SetCircuitBreaker(cb)
+	}
+	s.mu.Unlock()
 }
 
 func NewTVService(db *database.DB, log *slog.Logger) *TVService {
@@ -73,6 +87,7 @@ func (s *TVService) GetStatus(ctx context.Context) (*TVStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	origMode, _ := s.db.GetSetting(ctx, "original_stream_mode")
 	return &TVStatus{
 		Bound:               ref != "",
 		DeviceID:            devID,
@@ -80,6 +95,7 @@ func (s *TVService) GetStatus(ctx context.Context) (*TVStatus, error) {
 		TVNickname:          nick,
 		PreferredResolution: pref.PreferredResolution,
 		AllowDolby:          pref.AllowDolby,
+		OriginalStreamMode:  NormalizeOriginalStreamMode(origMode),
 		TokenExpiresAt:      exp.Unix(),
 	}, nil
 }
@@ -93,6 +109,34 @@ func (s *TVService) UpdatePreferences(ctx context.Context, resolution string, al
 	return s.db.SetSettingsBatch(ctx, map[string]string{
 		"quarktv_preferred_resolution": norm,
 		"quarktv_allow_dolby":          dolby,
+	})
+}
+
+func (s *TVService) ClearCredentials(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.client != nil {
+		s.client.Close()
+		s.client = nil
+	}
+	for k, sess := range s.sessions {
+		if sess != nil && sess.client != nil {
+			sess.client.Close()
+		}
+		delete(s.sessions, k)
+	}
+	s.mu.Unlock()
+	if s.db == nil {
+		return nil
+	}
+	return s.db.SetSettingsBatch(ctx, map[string]string{
+		"quarktv_refresh_token":    "",
+		"quarktv_access_token":     "",
+		"quarktv_token_expires_at": "0",
+		"quarktv_uid":              "",
+		"quarktv_nickname":         "",
 	})
 }
 
@@ -110,6 +154,7 @@ func (s *TVService) ensureClient(ctx context.Context) (c *TVClient, devID, ref, 
 	if s.client == nil {
 		s.client = NewTVClient(devID, ref, acc, exp)
 		s.client.SetLogger(s.log)
+		s.client.SetCircuitBreaker(s.cb)
 	}
 	c = s.client
 	s.mu.Unlock()
@@ -275,8 +320,13 @@ func (s *TVService) PollQRBind(ctx context.Context, tok string) (*QRPollResult, 
 	if s.client != nil {
 		s.client.Close()
 	}
+	sess.client.SetCircuitBreaker(s.cb)
 	s.client = sess.client
+	cb := s.cb
 	delete(s.sessions, tok)
 	s.mu.Unlock()
+	if cb != nil {
+		cb.Reset("tv_rebound")
+	}
 	return &QRPollResult{Status: "confirmed", Message: "夸克 TV 绑定成功"}, nil
 }

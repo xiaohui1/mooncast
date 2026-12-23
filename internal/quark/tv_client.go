@@ -17,6 +17,7 @@ import (
 
 	"mooncast/internal/domain"
 	"mooncast/internal/httpx"
+	"mooncast/internal/logger"
 )
 
 const (
@@ -51,6 +52,10 @@ type cachedOriginalDownload struct {
 type TVClient struct {
 	http *http.Client
 	log  *slog.Logger
+	cb   *CircuitBreaker
+
+	errLogMu      sync.Mutex
+	errLogWindows map[string]*tvErrLogWindow
 
 	// apiBase / codeBase 默认为 apiURL / codeAPI，测试可注入 mock 地址。
 	apiBase  string
@@ -89,6 +94,17 @@ func (c *TVClient) SetLogger(log *slog.Logger) {
 	if c != nil && log != nil {
 		c.log = log
 	}
+}
+
+func (c *TVClient) SetCircuitBreaker(cb *CircuitBreaker) {
+	if c != nil {
+		c.cb = cb
+	}
+}
+
+type tvErrLogWindow struct {
+	lastLogged time.Time
+	suppressed int
 }
 
 // Close 释放空闲连接。
@@ -175,6 +191,11 @@ func (c *TVClient) do(ctx context.Context, method, pathname string, extra url.Va
 }
 
 func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra url.Values, out any, retried bool) ([]byte, error) {
+	if c.cb != nil && !IsCircuitProbe(ctx) {
+		if err := c.cb.Allow(); err != nil {
+			return nil, err
+		}
+	}
 	q, tm, token := c.baseQuery(method, pathname, extra)
 	req, err := http.NewRequestWithContext(ctx, method, c.apiBase+pathname, nil)
 	if err != nil {
@@ -208,12 +229,22 @@ func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra ur
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
-		c.logError("夸克 TV 接口请求失败", method, pathname, resp.StatusCode, body)
+		c.logError(ctx, "夸克 TV 接口请求失败", method, pathname, resp.StatusCode, body)
 		msg := parseQuarkTVHTTPErrorMessage(body)
+		var reqErr error
 		if msg != "" {
-			return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
+			reqErr = domain.Errorf(domain.CodeDriverError, "%s", msg)
+		} else {
+			reqErr = domain.Errorf(domain.CodeDriverError, "夸克 TV 接口请求失败：HTTP %d", resp.StatusCode)
 		}
-		return nil, domain.Errorf(domain.CodeDriverError, "夸克 TV 接口请求失败：HTTP %d", resp.StatusCode)
+		if c.cb != nil && (IsRateLimitOrBanResponse(resp.StatusCode, body) || IsRateLimitOrBanError(reqErr)) {
+			tripErr := reqErr
+			if resp.StatusCode == 421 || resp.StatusCode == 429 {
+				tripErr = domain.Errorf(domain.CodeDriverError, "夸克 TV HTTP %d: %s", resp.StatusCode, httpx.Truncate(body, 200))
+			}
+			c.cb.RecordTrip(tripErr, "tv:"+pathname)
+		}
+		return nil, reqErr
 	}
 
 	if env.Status >= 400 || env.Errno != 0 {
@@ -222,8 +253,12 @@ func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra ur
 			msg = "夸克 TV 接口返回错误"
 		}
 		msg = normalizeQuarkTVBindErrorMessage(msg)
-		c.logError("夸克 TV 接口返回错误", method, pathname, env.Status, body)
-		return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
+		c.logError(ctx, "夸克 TV 接口返回错误", method, pathname, env.Status, body)
+		reqErr := domain.Errorf(domain.CodeDriverError, "%s", msg)
+		if c.cb != nil && (IsRateLimitOrBanResponse(env.Status, body) || IsRateLimitOrBanError(reqErr)) {
+			c.cb.RecordTrip(reqErr, "tv:"+pathname)
+		}
+		return nil, reqErr
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
@@ -233,14 +268,49 @@ func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra ur
 	return body, nil
 }
 
-func (c *TVClient) logError(kind, method, pathname string, status int, body []byte) {
+func (c *TVClient) logError(ctx context.Context, kind, method, pathname string, status int, body []byte) {
 	if c == nil || c.log == nil {
 		return
 	}
+	now := time.Now()
+	key := fmt.Sprintf("%s|%d", pathname, status)
+	c.errLogMu.Lock()
+	if c.errLogWindows == nil {
+		c.errLogWindows = make(map[string]*tvErrLogWindow, 8)
+	}
+	w, ok := c.errLogWindows[key]
+	if !ok {
+		w = &tvErrLogWindow{}
+		c.errLogWindows[key] = w
+	}
+	emit := w.lastLogged.IsZero() || now.Sub(w.lastLogged) >= 10*time.Second
+	hits := 1
+	if emit {
+		hits = 1 + w.suppressed
+		w.lastLogged = now
+		w.suppressed = 0
+	} else {
+		w.suppressed++
+	}
+	c.errLogMu.Unlock()
+	if !emit {
+		return
+	}
+	actor, ip := logger.RequestActorFromContext(ctx)
+	if actor == "" {
+		actor = "system"
+	}
+	if ip == "" {
+		ip = "local"
+	}
 	c.log.Warn(kind,
+		"module", "夸克凭证",
+		"user", actor,
+		"ip", ip,
 		"method", method,
 		"path", pathname,
 		"status", status,
+		"hits", hits,
 		"body", httpx.Truncate(body, 500),
 	)
 }
@@ -403,7 +473,7 @@ func (c *TVClient) exchangeToken(ctx context.Context, deviceID, secret string, i
 		return nil, domain.Wrap(domain.CodeDriverError, err)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", resp.StatusCode, data)
+		c.logError(ctx, "夸克 TV 换取凭证失败", http.MethodPost, "/token", resp.StatusCode, data)
 		msg := parseQuarkTVHTTPErrorMessage(data)
 		if msg != "" {
 			return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
@@ -420,7 +490,7 @@ func (c *TVClient) exchangeToken(ctx context.Context, deviceID, secret string, i
 			msg = fmt.Sprintf("code %d", out.Code)
 		}
 		msg = normalizeQuarkTVBindErrorMessage(msg)
-		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", out.Code, data)
+		c.logError(ctx, "夸克 TV 换取凭证失败", http.MethodPost, "/token", out.Code, data)
 		return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
 	}
 	if out.Data.RefreshToken == "" {

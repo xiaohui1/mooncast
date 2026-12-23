@@ -138,19 +138,29 @@ type PlayService struct {
 	streamOnce   sync.Once
 	streamClient *http.Client
 
-	m3u8Mu      sync.Mutex
-	m3u8Cache   map[string]cachedM3U8Segments
-	m3u8KeyLock map[string]*sync.Mutex
-	m3u8Fetcher func(ctx context.Context, fid, res string, wantHTTPS bool) ([]string, error)
+	m3u8Mu        sync.Mutex
+	m3u8Cache     map[string]cachedM3U8Segments
+	m3u8FailCache map[string]time.Time
+	m3u8KeyLock   map[string]*sync.Mutex
+	m3u8Fetcher   func(ctx context.Context, fid, res string, wantHTTPS bool) ([]string, error)
 }
 
 func NewPlayService(client *Client, tv *TVService) *PlayService {
 	return &PlayService{
-		client:      client,
-		tv:          tv,
-		m3u8Cache:   make(map[string]cachedM3U8Segments),
-		m3u8KeyLock: make(map[string]*sync.Mutex),
+		client:        client,
+		tv:            tv,
+		m3u8Cache:     make(map[string]cachedM3U8Segments),
+		m3u8FailCache: make(map[string]time.Time),
+		m3u8KeyLock:   make(map[string]*sync.Mutex),
 	}
+}
+
+func (p *PlayService) originalStreamMode(ctx context.Context) string {
+	if p == nil || p.client == nil || p.client.db == nil {
+		return OriginalStreamModePCDirect
+	}
+	v, _ := p.client.db.GetSetting(ctx, "original_stream_mode")
+	return NormalizeOriginalStreamMode(v)
 }
 
 func (p *PlayService) getStreamClient() *http.Client {
@@ -212,6 +222,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 	var tvErr error
 	if p.tv != nil {
 		qualities, _, tvErr = p.tv.ResolveQualities(ctx, fid)
+		if tvErr != nil && IsRateLimitOrBanError(tvErr) {
+			return nil, tvErr
+		}
 	}
 
 	if fileName == "" && p.client != nil {
@@ -252,6 +265,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 		if p.tv != nil {
 			var tvOrigInfo *domain.DownloadInfo
 			tvOrigInfo, tvOrigErr = p.tv.ResolveOriginalDownload(ctx, fid)
+			if tvOrigErr != nil && IsRateLimitOrBanError(tvOrigErr) {
+				return nil, tvOrigErr
+			}
 			if tvOrigErr == nil && tvOrigInfo != nil && strings.TrimSpace(tvOrigInfo.URL) != "" {
 				if fileName == "" && tvOrigInfo.FileName != "" {
 					fileName = tvOrigInfo.FileName
@@ -270,8 +286,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 			}
 		}
 
-		// 已登录原生客户端：签发 PC 高速直链（JSON 仅数 KB），视频字节由手机直连 CDN。
-		if trustedDirect && nativeClient && p.client != nil {
+		// 已登录原生客户端：默认 pc_direct 模式签发 PC 高速直链（带 Cookie）。
+		// 切换为 tv_nocookie 模式后不签发 DirectURL/Cookie，统一走 TV 免 Cookie 原画直链（stream_302_url）。
+		if trustedDirect && nativeClient && p.client != nil && p.originalStreamMode(ctx) == OriginalStreamModePCDirect {
 			if dlInfo, pcErr := p.client.ResolvePCDownload(ctx, fid); pcErr == nil && dlInfo != nil && strings.TrimSpace(dlInfo.URL) != "" {
 				if fileName == "" && dlInfo.FileName != "" {
 					fileName = dlInfo.FileName
@@ -431,7 +448,7 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 				}
 				return StreamRouteInfo{
 					LinkKind:   "直连",
-					DetailKind: "302 原画",
+					DetailKind: "免Cookie 302原画",
 					Resolution: "original",
 					Format:     ext,
 					TargetHost: targetHostOf(redirectURL),
@@ -782,10 +799,28 @@ func (p *PlayService) refreshSegmentURL(ctx context.Context, fid, wantRes string
 		}
 	}
 
+	p.m3u8Mu.Lock()
+	if failedAt, ok := p.m3u8FailCache[key]; ok && time.Since(failedAt) < m3u8RefreshDebounce {
+		p.m3u8Mu.Unlock()
+		return "", ErrCircuitOpen
+	}
+	p.m3u8Mu.Unlock()
+
 	segments, err := p.fetchM3U8Segments(ctx, fid, wantRes, wantHTTPS)
 	if err != nil {
+		if IsRateLimitOrBanError(err) {
+			p.m3u8Mu.Lock()
+			if p.m3u8FailCache == nil {
+				p.m3u8FailCache = make(map[string]time.Time)
+			}
+			p.m3u8FailCache[key] = time.Now()
+			p.m3u8Mu.Unlock()
+		}
 		return "", err
 	}
+	p.m3u8Mu.Lock()
+	delete(p.m3u8FailCache, key)
+	p.m3u8Mu.Unlock()
 	for i := range segments {
 		segments[i] = normalizeRedirectScheme(segments[i], wantHTTPS)
 	}

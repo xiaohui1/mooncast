@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"mooncast/internal/database"
 	"mooncast/internal/logger"
+	"mooncast/internal/quark"
 )
 
 func openACTestDB(t *testing.T) *database.DB {
@@ -604,4 +606,97 @@ func assertClearedAuthCookie(t *testing.T, rec *httptest.ResponseRecorder) {
 		}
 	}
 	t.Fatalf("expected Set-Cookie clearing %s, got %v", authCookieName, rec.Header().Values("Set-Cookie"))
+}
+
+func TestClearQuarkCredentialsEndpoint(t *testing.T) {
+	ctx := context.Background()
+	db := openACTestDB(t)
+	if err := db.SetSettingsBatch(ctx, map[string]string{
+		"quark_cookie":                 "__pus=abc123; __kp=xyz",
+		"quarktv_device_id":            "dev-keep-01",
+		"quarktv_refresh_token":        "tv-ref-token",
+		"quarktv_access_token":         "tv-acc-token",
+		"quarktv_token_expires_at":     "1999999999",
+		"quarktv_uid":                  "uid-123",
+		"quarktv_nickname":             "TestTV",
+		"quarktv_preferred_resolution": "2k",
+		"quarktv_allow_dolby":          "1",
+		"original_stream_mode":         "tv_nocookie",
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+
+	qc, err := quark.NewClient(db, nil)
+	if err != nil {
+		t.Fatalf("new quark client: %v", err)
+	}
+	tvSvc := quark.NewTVService(db, nil)
+	tvSvc.SetCircuitBreaker(qc.CircuitBreaker())
+	logMgr, _, err := logger.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("new log manager: %v", err)
+	}
+	t.Cleanup(logMgr.Close)
+
+	// Trip the circuit breaker to verify clearing resets it.
+	qc.CircuitBreaker().RecordTrip(errors.New("HTTP 421: acc forbid: [acc_forbid_stage_2]"), "test")
+	if !qc.CircuitBreaker().IsOpen() {
+		t.Fatalf("expected circuit breaker to be open")
+	}
+
+	h := &Handler{
+		db:     db,
+		auth:   NewAuth(db),
+		quark:  qc,
+		tv:     tvSvc,
+		logMgr: logMgr,
+	}
+	router := NewRouter(h)
+
+	admin := createACUser(t, ctx, db, "adm_clr", "pass1234", "admin")
+	user := createACUser(t, ctx, db, "usr_clr", "pass1234", "user")
+	adminTok := mustACToken(t, ctx, h.auth, admin)
+	userTok := mustACToken(t, ctx, h.auth, user)
+
+	// Guest -> 401
+	rec := doACRequest(router, http.MethodDelete, "/api/v1/settings/cookie", "", "", "")
+	assertACStatus(t, rec, http.StatusUnauthorized)
+
+	// Non-admin -> 403
+	rec = doACRequest(router, http.MethodDelete, "/api/v1/settings/cookie", "", userTok, "")
+	assertACStatus(t, rec, http.StatusForbidden)
+
+	// Admin -> 200
+	rec = doACRequest(router, http.MethodDelete, "/api/v1/settings/cookie", "", adminTok, "")
+	assertACStatus(t, rec, http.StatusOK)
+
+	if qc.HasCookie() {
+		t.Fatalf("expected quark client cookie to be cleared")
+	}
+	if ck, _ := db.GetSetting(ctx, "quark_cookie"); ck != "" {
+		t.Fatalf("expected quark_cookie cleared, got %q", ck)
+	}
+	for _, k := range []string{"quarktv_refresh_token", "quarktv_access_token", "quarktv_uid", "quarktv_nickname"} {
+		if v, _ := db.GetSetting(ctx, k); v != "" {
+			t.Fatalf("expected %s cleared, got %q", k, v)
+		}
+	}
+	if v, _ := db.GetSetting(ctx, "quarktv_token_expires_at"); v != "0" {
+		t.Fatalf("expected quarktv_token_expires_at=0, got %q", v)
+	}
+	if qc.CircuitBreaker().IsOpen() {
+		t.Fatalf("expected circuit breaker to be reset to closed")
+	}
+	if v, _ := db.GetSetting(ctx, "quarktv_device_id"); v != "dev-keep-01" {
+		t.Fatalf("expected quarktv_device_id preserved, got %q", v)
+	}
+	if v, _ := db.GetSetting(ctx, "quarktv_preferred_resolution"); v != "2k" {
+		t.Fatalf("expected quarktv_preferred_resolution preserved, got %q", v)
+	}
+	if v, _ := db.GetSetting(ctx, "quarktv_allow_dolby"); v != "1" {
+		t.Fatalf("expected quarktv_allow_dolby preserved, got %q", v)
+	}
+	if v, _ := db.GetSetting(ctx, "original_stream_mode"); v != "tv_nocookie" {
+		t.Fatalf("expected original_stream_mode preserved, got %q", v)
+	}
 }

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -737,7 +738,7 @@ func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUse
 				if strings.Contains(msg, "23004") || strings.Contains(msg, "文件已经删除") || strings.Contains(msg, "not found") || strings.Contains(msg, "不存在") {
 					return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
 				}
-				if s.log != nil {
+				if s.log != nil && !errors.Is(err, quark.ErrCircuitOpen) {
 					_, ip := logger.RequestActorFromContext(ctx)
 					if ip == "" {
 						ip = "local"
@@ -1012,6 +1013,9 @@ func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 	if s.quark == nil || s.db == nil {
 		return
 	}
+	if cb := s.quark.CircuitBreaker(); cb != nil && cb.IsOpen() {
+		return
+	}
 	now := time.Now()
 	s.orphanMu.Lock()
 	if !force && !s.lastOrphanSweepAt.IsZero() && now.Sub(s.lastOrphanSweepAt) < 6*time.Hour {
@@ -1091,6 +1095,16 @@ func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 }
 
 func (s *Service) SweepExpired(ctx context.Context) {
+	if s.quark != nil {
+		if cb := s.quark.CircuitBreaker(); cb != nil && cb.IsOpen() {
+			if cb.ShouldAutoProbe() {
+				cb.TryAutoProbe(ctx, s.quark.LightweightProbe)
+			}
+			if cb.IsOpen() {
+				return
+			}
+		}
+	}
 	now := time.Now()
 	_, _ = s.db.DowngradeStaleActivePreviews(ctx, now.Add(-15*time.Minute).Unix())
 
@@ -1134,7 +1148,11 @@ func (s *Service) SweepExpired(ctx context.Context) {
 				tooOld = effectiveLast < cutoff
 			}
 			if tooOld {
-				if derr := s.DestroyPreview(ctx, sess.ID, 0, "", true, true); derr == nil && s.log != nil {
+				if derr := s.DestroyPreview(ctx, sess.ID, 0, "", true, true); derr != nil {
+					if quark.IsRateLimitOrBanError(derr) {
+						return
+					}
+				} else if s.log != nil {
 					s.log.Info("异步淘汰临时预览缓存", "ip", "local", "session", sess.ID, "reason", "超过保留时长", "file", sess.FileName)
 				}
 				continue
@@ -1240,6 +1258,9 @@ func (s *Service) SweepExpired(ctx context.Context) {
 						s.log.Info("异步淘汰临时预览缓存", "ip", "local", "session", item.sess.ID, "reason", reason, "file", item.sess.FileName)
 					}
 				} else {
+					if quark.IsRateLimitOrBanError(derr) {
+						return
+					}
 					evictedAll = false
 				}
 			}

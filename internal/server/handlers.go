@@ -788,7 +788,7 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 			Username:   uName,
 			ClientType: req.ClientType,
 		})
-		if isNativePlaybackClient(req.ClientType) {
+		if isNativePlaybackClient(req.ClientType) && hasNativeDirectOriginal(res.Play) {
 			h.recordPlaybackLog(r, res.Play.FileID, uName, req.ClientType, buildNativeStreamRoute(res.Play))
 		}
 	}
@@ -928,7 +928,7 @@ func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
 		Username:   uName,
 		ClientType: clientType,
 	})
-	if nativeClient {
+	if nativeClient && hasNativeDirectOriginal(res) {
 		h.recordPlaybackLog(r, fid, uName, clientType, buildNativeStreamRoute(res))
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -1115,7 +1115,7 @@ func (h *Handler) switchShareFile(w http.ResponseWriter, r *http.Request) {
 			Username:   uName,
 			ClientType: req.ClientType,
 		})
-		if isNativePlaybackClient(req.ClientType) {
+		if isNativePlaybackClient(req.ClientType) && hasNativeDirectOriginal(res.Play) {
 			h.recordPlaybackLog(r, res.Play.FileID, uName, req.ClientType, buildNativeStreamRoute(res.Play))
 		}
 	}
@@ -2224,7 +2224,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 				Username:   claims.Username,
 				ClientType: clientType,
 			})
-			if isNativePlaybackClient(clientType) {
+			if isNativePlaybackClient(clientType) && hasNativeDirectOriginal(playResp) {
 				h.recordPlaybackLog(r, item.QuarkFID, claims.Username, clientType, buildNativeStreamRoute(playResp))
 			}
 			writeJSON(w, http.StatusOK, resp)
@@ -2907,6 +2907,8 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"quark_cookie_preview": ckPreview,
 		"quark_cookie_status":  ckStatus,
 		"quark_cookie_reason":  ckReason,
+		"quark_circuit":        h.quarkCircuitStatus(),
+		"original_stream_mode": quark.NormalizeOriginalStreamMode(all["original_stream_mode"]),
 		"quarktv":              tvStatus,
 		"fnos_media_url":       all["fnos_media_url"],
 		"has_fnos_cookie":      fnosTok != "",
@@ -2949,6 +2951,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		AllowRegister        *bool     `json:"allow_register"`
 		RequireLogin         *bool     `json:"require_login"`
 		GuestSearchEnabled   *bool     `json:"guest_search_enabled"`
+		OriginalStreamMode   *string   `json:"original_stream_mode"`
 		TmpQuarkPath         *string   `json:"tmp_quark_path"`
 		LibraryQuarkPath     *string   `json:"library_quark_path"`
 		GuestHourlyLimit     *string   `json:"guest_hourly_limit"`
@@ -3080,6 +3083,11 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			securityChanges = append(securityChanges, "guest_search_enabled=off")
 		}
 	}
+	if body.OriginalStreamMode != nil {
+		mode := quark.NormalizeOriginalStreamMode(*body.OriginalStreamMode)
+		kv["original_stream_mode"] = mode
+		securityChanges = append(securityChanges, "original_stream_mode="+mode)
+	}
 	needPanSouReload := false
 	if body.PanSouProxy != nil {
 		kv["pansou_proxy"] = strings.TrimSpace(*body.PanSouProxy)
@@ -3149,7 +3157,76 @@ func (h *Handler) updateCookie(w http.ResponseWriter, r *http.Request) {
 		writeAppErr(w, err)
 		return
 	}
+	if cb := h.quark.CircuitBreaker(); cb != nil {
+		cb.Reset("cookie_updated")
+	}
 	writeJSON(w, http.StatusOK, prof)
+}
+
+func (h *Handler) clearQuarkCredentials(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if h.quark != nil {
+		if err := h.quark.SetCookie(ctx, ""); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
+	if h.tv != nil {
+		if err := h.tv.ClearCredentials(ctx); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
+	if h.quark != nil {
+		if cb := h.quark.CircuitBreaker(); cb != nil {
+			cb.Reset("credentials_cleared")
+		}
+	}
+	if h.logMgr != nil {
+		h.logMgr.LogAction("夸克凭证", actorOf(r), "清空夸克 PC 与 TV 凭证", "ip="+clientIPOf(r)+" scope=pc+tv")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *Handler) quarkCircuitStatus() quark.CircuitStatus {
+	if h.quark == nil || h.quark.CircuitBreaker() == nil {
+		return quark.CircuitStatus{State: "closed"}
+	}
+	return h.quark.CircuitBreaker().Status()
+}
+
+func (h *Handler) probeQuarkCircuit(w http.ResponseWriter, r *http.Request) {
+	if h.quark == nil || !h.quark.HasCookie() {
+		writeJSONError(w, http.StatusBadRequest, "validation", "尚未配置夸克 Cookie，请先扫码或粘贴 Cookie")
+		return
+	}
+	cb := h.quark.CircuitBreaker()
+	if cb == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "熔断器未启用", "circuit": quark.CircuitStatus{State: "closed"}})
+		return
+	}
+	st, err := cb.ManualProbe(r.Context(), h.quark.LightweightProbe)
+	actor := actorOf(r)
+	if h.logMgr != nil {
+		if err == nil {
+			h.logMgr.LogAction("夸克凭证", actor, "手动探活夸克风控状态（正常）", "ip="+clientIPOf(r)+" state="+st.State)
+		} else {
+			h.logMgr.LogWarnAction("夸克凭证", actor, clientIPOf(r), "手动探活夸克风控状态（仍受限）", "state="+st.State+" err="+err.Error())
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      false,
+			"message": err.Error(),
+			"circuit": st,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "夸克通道已恢复正常",
+		"circuit": st,
+	})
 }
 
 func (h *Handler) getQuarkProfile(w http.ResponseWriter, r *http.Request) {
@@ -3172,8 +3249,9 @@ func (h *Handler) getQuarkTV(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updateQuarkTV(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		PreferredResolution string `json:"preferred_resolution"`
-		AllowDolby          bool   `json:"allow_dolby"`
+		PreferredResolution string  `json:"preferred_resolution"`
+		AllowDolby          bool    `json:"allow_dolby"`
+		OriginalStreamMode  *string `json:"original_stream_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
@@ -3182,6 +3260,18 @@ func (h *Handler) updateQuarkTV(w http.ResponseWriter, r *http.Request) {
 	if err := h.tv.UpdatePreferences(r.Context(), body.PreferredResolution, body.AllowDolby); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
+	}
+	if body.OriginalStreamMode != nil {
+		prevRaw, _ := h.db.GetSetting(r.Context(), "original_stream_mode")
+		prevMode := quark.NormalizeOriginalStreamMode(prevRaw)
+		mode := quark.NormalizeOriginalStreamMode(*body.OriginalStreamMode)
+		if err := h.db.SetSetting(r.Context(), "original_stream_mode", mode); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		if mode != prevMode && h.logMgr != nil {
+			h.logMgr.LogAction("系统配置", actorOf(r), "切换原生原画通道模式", "ip="+clientIPOf(r)+" original_stream_mode="+mode)
+		}
 	}
 	st, _ := h.tv.GetStatus(r.Context())
 	writeJSON(w, http.StatusOK, st)

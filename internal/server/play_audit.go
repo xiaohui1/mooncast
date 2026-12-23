@@ -209,6 +209,25 @@ func formatPlaySubject(title, fileName, fid string) string {
 	}
 }
 
+func formatPlayClientLabel(client string) string {
+	switch strings.ToLower(strings.TrimSpace(client)) {
+	case "apk", "android":
+		return "安卓端"
+	case "tv":
+		return "TV端"
+	case "desktop":
+		return "桌面端"
+	case "web", "":
+		return "网页端"
+	default:
+		return strings.TrimSpace(client)
+	}
+}
+
+func hasNativeDirectOriginal(res *quark.PlayResponse) bool {
+	return res != nil && res.Original != nil && strings.TrimSpace(res.Original.DirectURL) != ""
+}
+
 func buildNativeStreamRoute(res *quark.PlayResponse) quark.StreamRouteInfo {
 	if res == nil {
 		return quark.StreamRouteInfo{LinkKind: "直连", DetailKind: "客户端直连"}
@@ -218,10 +237,10 @@ func buildNativeStreamRoute(res *quark.PlayResponse) quark.StreamRouteInfo {
 		ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(res.FileName)), ".")
 	}
 	if res.Original != nil && (strings.EqualFold(res.RecommendedMode, "original") || len(res.Transcodes) == 0) {
-		detail := "客户端TV原画"
+		detail := "免Cookie 302原画"
 		host := ""
 		if strings.TrimSpace(res.Original.DirectURL) != "" {
-			detail = "客户端本地直连"
+			detail = "PC带Cookie原画"
 			if u, err := url.Parse(strings.TrimSpace(res.Original.DirectURL)); err == nil {
 				host = u.Hostname()
 			}
@@ -252,7 +271,7 @@ func buildNativeStreamRoute(res *quark.PlayResponse) quark.StreamRouteInfo {
 		}
 		return quark.StreamRouteInfo{
 			LinkKind:   "直连",
-			DetailKind: "客户端TV转码",
+			DetailKind: "302 转码",
 			Resolution: chosen.Resolution,
 			Format:     fmtTag,
 			TargetHost: host,
@@ -306,7 +325,7 @@ func (h *Handler) recordPlaybackLog(r *http.Request, fid, explicitUser, explicit
 	}
 
 	subject := formatPlaySubject(meta.Title, meta.FileName, fid)
-	titleLine := fmt.Sprintf("[%s · %s] %s", route.LinkKind, route.DetailKind, subject)
+	titleLine := fmt.Sprintf("[%s · %s · %s] %s", formatPlayClientLabel(client), route.LinkKind, route.DetailKind, subject)
 
 	parts := []string{"链路=" + route.LinkKind}
 	if route.Resolution != "" {

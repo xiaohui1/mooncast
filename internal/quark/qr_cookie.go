@@ -217,6 +217,9 @@ func (c *Client) finalizeCookieQRLogin(ctx context.Context, httpClient *http.Cli
 		_ = c.SetCookie(ctx, oldCookie)
 		return &CookieQRPollResult{Status: "failed", Message: "Cookie 校验失败：" + err.Error()}
 	}
+	if c.cb != nil {
+		c.cb.Reset("cookie_qr_updated")
+	}
 	if c.log != nil {
 		c.log.Info("夸克网页 Cookie 扫码更新成功", "nickname", prof.Nickname, "membership", prof.Membership)
 	}

@@ -307,6 +307,7 @@ func (d *DB) migrate() error {
 		"track_schedule_enabled": "1",
 		"preview_cache_hours":    "72",
 		"preview_cache_max_gb":   "500",
+		"original_stream_mode":   "pc_direct",
 	}
 	now := time.Now().Unix()
 	for k, v := range defaults {

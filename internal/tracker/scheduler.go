@@ -414,6 +414,11 @@ func (s *Scheduler) shouldRunNow(ctx context.Context, now time.Time) bool {
 }
 
 func (s *Scheduler) RunAllEnabledForUser(ctx context.Context, userID int64) (int, int) {
+	if s.quark != nil {
+		if cb := s.quark.CircuitBreaker(); cb != nil && cb.IsOpen() {
+			return 0, 0
+		}
+	}
 	subs, err := s.db.ListSubscriptionsByUser(ctx, userID)
 	if err != nil {
 		return 0, 0
@@ -426,12 +431,19 @@ func (s *Scheduler) RunAllEnabledForUser(ctx context.Context, userID int64) (int
 		checked++
 		if res, rerr := s.RunOne(ctx, sub.ID); rerr == nil && res != nil {
 			totalAdded += res.AddedCount
+		} else if quark.IsRateLimitOrBanError(rerr) {
+			break
 		}
 	}
 	return checked, totalAdded
 }
 
 func (s *Scheduler) RunAllEnabled(ctx context.Context) {
+	if s.quark != nil {
+		if cb := s.quark.CircuitBreaker(); cb != nil && cb.IsOpen() {
+			return
+		}
+	}
 	subs, err := s.db.ListSubscriptions(ctx)
 	if err != nil {
 		return
@@ -450,7 +462,9 @@ func (s *Scheduler) RunAllEnabled(ctx context.Context) {
 				}
 			}
 		}
-		_, _ = s.RunOne(ctx, sub.ID)
+		if _, rerr := s.RunOne(ctx, sub.ID); rerr != nil && quark.IsRateLimitOrBanError(rerr) {
+			break
+		}
 	}
 }
 

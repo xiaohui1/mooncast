@@ -108,6 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 	tvSvc := quark.NewTVService(db, logOut)
+	tvSvc.SetCircuitBreaker(qClient.CircuitBreaker())
 	playSvc := quark.NewPlayService(qClient, tvSvc)
 
 	psFacade := pansou.NewFacade(db, dataDir, logOut)

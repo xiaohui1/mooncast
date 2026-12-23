@@ -482,6 +482,8 @@ export const api = {
     request<{ ok: boolean; relogin_required?: boolean }>('/api/v1/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   updateCookie: (cookie: string) =>
     request<QuarkProfile>('/api/v1/settings/cookie', { method: 'PUT', body: JSON.stringify({ cookie }) }),
+  clearQuarkCredentials: () =>
+    request<{ ok: boolean }>('/api/v1/settings/cookie', { method: 'DELETE' }),
   startCookieQR: () =>
     request<{ token: string; qr_image: string; qr_url?: string; expires_in?: number }>(
       '/api/v1/settings/cookie/qr/start',
@@ -492,10 +494,23 @@ export const api = {
       `/api/v1/settings/cookie/qr/poll?token=${encodeURIComponent(token)}`
     ),
   getQuarkProfile: () => request<QuarkProfile>('/api/v1/settings/quark/profile'),
-  updateQuarkTV: (preferred_resolution: string, allow_dolby: boolean) =>
+  probeQuarkCircuit: () =>
+    request<{ ok: boolean; message: string; circuit: import('./types').QuarkCircuitStatus }>(
+      '/api/v1/settings/quark/circuit/probe',
+      { method: 'POST' }
+    ),
+  updateQuarkTV: (
+    preferred_resolution: string,
+    allow_dolby: boolean,
+    original_stream_mode?: 'tv_nocookie' | 'pc_direct'
+  ) =>
     request<QuarkTVStatus>('/api/v1/settings/quarktv', {
       method: 'PUT',
-      body: JSON.stringify({ preferred_resolution, allow_dolby }),
+      body: JSON.stringify({
+        preferred_resolution,
+        allow_dolby,
+        ...(original_stream_mode ? { original_stream_mode } : {}),
+      }),
     }),
   startQuarkTVQR: () => request<{ token: string; qr_image: string }>('/api/v1/settings/quarktv/qr/start', { method: 'POST' }),
   pollQuarkTVQR: (token: string) =>

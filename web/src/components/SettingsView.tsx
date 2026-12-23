@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowDown, ArrowUp, Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
+import { ArrowDown, ArrowUp, Info, Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
 import { api, formatBytes, type UpdateJob } from '../api';
 declare const __BUNDLED_RELEASES__: {version:string;notes:string}[];
 const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
@@ -116,6 +116,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [cookieQrImg, setCookieQrImg] = useState('');
   const [cookieQrStatus, setCookieQrStatus] = useState('');
   const [cookieQrLoading, setCookieQrLoading] = useState(false);
+  const [probingCircuit, setProbingCircuit] = useState(false);
+  const [confirmClearQuarkOpen, setConfirmClearQuarkOpen] = useState(false);
+  const [clearingQuark, setClearingQuark] = useState(false);
 
   const [qrToken, setQrToken] = useState('');
   const [qrImg, setQrImg] = useState('');
@@ -251,6 +254,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setUsers(uList || []);
       if (s.has_quark_cookie) {
         api.getQuarkProfile().then(setProfile).catch(() => {});
+      } else {
+        setProfile(null);
       }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '加载管理设置失败', 'error');
@@ -405,6 +410,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     };
   }, [qrToken]);
 
+  useEffect(() => {
+    if (!confirmClearQuarkOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !clearingQuark) {
+        setConfirmClearQuarkOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmClearQuarkOpen, clearingQuark]);
+
+  const handleClearQuarkCredentials = async () => {
+    if (clearingQuark) return;
+    setClearingQuark(true);
+    try {
+      await api.clearQuarkCredentials();
+      setProfile(null);
+      setCookieInput('');
+      setCookieQrToken('');
+      setCookieQrImg('');
+      setCookieQrStatus('');
+      setQrToken('');
+      setQrImg('');
+      setQrStatus('');
+      setConfirmClearQuarkOpen(false);
+      onNotify('已清空夸克 PC Cookie 与 TV 绑定凭证');
+      await load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '清空夸克凭证失败', 'error');
+    } finally {
+      setClearingQuark(false);
+    }
+  };
+
   const handleSaveCookie = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cookieInput.trim() || savingCookie) return;
@@ -422,13 +461,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     }
   };
 
-  const handleTVPref = async (res: string, dolby: boolean) => {
+  const handleTVPref = async (
+    res: string,
+    dolby: boolean,
+    originalStreamMode?: 'tv_nocookie' | 'pc_direct'
+  ) => {
     try {
-      const st = await api.updateQuarkTV(res, dolby);
-      setSettings((prev) => (prev ? { ...prev, quarktv: st } : prev));
-      onNotify('夸克 TV 画质偏好已更新');
+      const st = await api.updateQuarkTV(res, dolby, originalStreamMode);
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              original_stream_mode: st.original_stream_mode ?? prev.original_stream_mode,
+              quarktv: st,
+            }
+          : prev
+      );
+      onNotify(
+        originalStreamMode
+          ? `原生原画通道已切换为：${originalStreamMode === 'pc_direct' ? 'PC 原画（带 Cookie）' : 'TV 原画（免 Cookie）'}`
+          : '夸克 TV 画质偏好已更新'
+      );
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '更新失败', 'error');
+    }
+  };
+
+  const handleProbeCircuit = async () => {
+    if (probingCircuit) return;
+    setProbingCircuit(true);
+    try {
+      const res = await api.probeQuarkCircuit();
+      setSettings((prev) => (prev ? { ...prev, quark_circuit: res.circuit } : prev));
+      onNotify(res.message || (res.ok ? '夸克通道已恢复正常' : '夸克通道仍受限'), res.ok ? 'info' : 'error');
+      if (res.ok) load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '探活检测失败', 'error');
+    } finally {
+      setProbingCircuit(false);
     }
   };
 
@@ -746,6 +816,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
             className="space-y-4"
           >
+            {settings.quark_circuit && settings.quark_circuit.state !== 'closed' && (
+              <div className="rounded-[20px] border border-amber-500/45 bg-amber-500/12 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="text-[13px] text-amber-800 dark:text-amber-200 leading-relaxed min-w-0">
+                  <strong>
+                    夸克账号触发风控已自动暂停调用
+                    {settings.quark_circuit.reason ? `（${settings.quark_circuit.reason}）` : ''}
+                  </strong>
+                  <div className="text-[12px] opacity-90 mt-0.5">
+                    熔断期间已拦截 {settings.quark_circuit.blocked_count || 0} 次请求
+                    {settings.quark_circuit.next_probe_at > 0
+                      ? ` · 下次自动探活：${new Date(settings.quark_circuit.next_probe_at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+                      : ''}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <MacButton size="sm" variant="primary" onClick={handleProbeCircuit} disabled={probingCircuit}>
+                    {probingCircuit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    立即检测恢复
+                  </MacButton>
+                  <MacButton
+                    size="sm"
+                    onClick={() => document.getElementById('quark-cookie-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  >
+                    <Key className="w-3.5 h-3.5" />
+                    去更换 Cookie
+                  </MacButton>
+                </div>
+              </div>
+            )}
+
             {(!settings.has_quark_cookie || settings.quark_cookie_status === 'expired') && (
               <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="text-[13px] text-rose-700 dark:text-rose-300 leading-relaxed">
@@ -759,7 +859,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               </div>
             )}
 
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section id="quark-cookie-card" className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
@@ -866,11 +966,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       ? `当前已配置 (${settings.quark_cookie_preview})，粘贴新 Cookie 可替换`
                       : '粘贴完整夸克网盘 Cookie'
                   }
-                  className="flex-1 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
+                  className="w-full sm:flex-1 min-w-0 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
                 />
-                <MacButton type="submit" variant="primary" size="sm" disabled={savingCookie || !cookieInput.trim()}>
-                  {savingCookie ? '验证中...' : '保存并校验'}
-                </MacButton>
+                <div className="flex items-center justify-end sm:justify-start gap-2 shrink-0">
+                  <MacButton type="submit" variant="primary" size="sm" disabled={savingCookie || !cookieInput.trim()}>
+                    {savingCookie ? '验证中...' : '保存并校验'}
+                  </MacButton>
+                  <MacButton
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    disabled={clearingQuark || (!settings.has_quark_cookie && !settings.quarktv.bound)}
+                    onClick={() => setConfirmClearQuarkOpen(true)}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    清空 Cookie
+                  </MacButton>
+                </div>
               </form>
             </section>
 
@@ -903,7 +1015,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   layoutId="quarktv-res-seg"
                   size="sm"
                   value={settings.quarktv.preferred_resolution || '4k'}
-                  onChange={(r) => handleTVPref(r, settings.quarktv.allow_dolby)}
+                  onChange={(r) => {
+                    if (r === (settings.quarktv.preferred_resolution || '4k')) return;
+                    handleTVPref(r, settings.quarktv.allow_dolby);
+                  }}
                   options={[
                     { id: '4k', label: '4K 极清' },
                     { id: '2k', label: '2K 超清' },
@@ -918,6 +1033,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     onChange={(v) => handleTVPref(settings.quarktv.preferred_resolution, v)}
                   />
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-col gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <span className="text-[12.5px] font-medium text-[var(--text-primary)]">原生原画通道</span>
+                  <MacSegmented
+                    layoutId="orig-stream-mode-seg"
+                    size="sm"
+                    value={settings.quarktv.original_stream_mode || settings.original_stream_mode || 'pc_direct'}
+                    onChange={(m) => {
+                      const curMode = settings.quarktv.original_stream_mode || settings.original_stream_mode || 'pc_direct';
+                      if (m === curMode) return;
+                      handleTVPref(
+                        settings.quarktv.preferred_resolution || '4k',
+                        settings.quarktv.allow_dolby,
+                        m as 'tv_nocookie' | 'pc_direct'
+                      );
+                    }}
+                    options={[
+                      { id: 'pc_direct', label: 'PC 原画（带 Cookie）' },
+                      { id: 'tv_nocookie', label: 'TV 原画（免 Cookie）' },
+                    ]}
+                  />
+                </div>
+                {(settings.quarktv.original_stream_mode || settings.original_stream_mode || 'pc_direct') === 'pc_direct' ? (
+                  <div className="flex items-start gap-2 rounded-r-xl rounded-l-[4px] border-l-[3px] border-l-amber-500/75 bg-amber-500/[0.06] dark:bg-amber-400/[0.08] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-primary)]">
+                    <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500/85" />
+                    <span>将向原生客户端下发管理员完整 Cookie，多 IP 拉流易触发风控。</span>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2 rounded-r-xl rounded-l-[4px] border-l-[3px] border-l-[#2563EB]/75 bg-[#2563EB]/[0.05] dark:bg-[#3B82F6]/[0.10] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-primary)]">
+                    <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#2563EB]/85" />
+                    <span>不下发管理员 Cookie，拉取 100% 原始文件直链（保留客户端多线程 Range，零客户端升级生效）。</span>
+                  </div>
+                )}
               </div>
 
               <AnimatePresence>
@@ -2317,6 +2467,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </motion.div>
           );
         })()}
+      </AnimatePresence>
+
+      {/* 清空夸克凭证二次确认弹窗 */}
+      <AnimatePresence>
+        {confirmClearQuarkOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => {
+              if (!clearingQuark) setConfirmClearQuarkOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 8 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl glass-sheet border border-[var(--border-hairline)] overflow-hidden shadow-2xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-red-500/12 text-red-500 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3 className="text-[16px] font-bold">确认清空夸克凭证？</h3>
+                  <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                    确认后将同步清除 <span className="font-semibold text-[var(--text-primary)]">PC 端 Cookie</span> 与{' '}
+                    <span className="font-semibold text-[var(--text-primary)]">TV 端绑定凭证</span>，并重置风控熔断保护状态。画质偏好与原画通道选项会保留。
+                  </p>
+                  <p className="text-[12px] text-[var(--text-tertiary)] pt-0.5">
+                    清空后转存、临时缓存清理与 4K 播控将暂停，直到重新扫码或粘贴新凭证。
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <MacButton
+                  type="button"
+                  size="sm"
+                  disabled={clearingQuark}
+                  onClick={() => setConfirmClearQuarkOpen(false)}
+                >
+                  取消
+                </MacButton>
+                <MacButton
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  disabled={clearingQuark}
+                  onClick={handleClearQuarkCredentials}
+                >
+                  {clearingQuark ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {clearingQuark ? '清空中...' : '确认清空'}
+                </MacButton>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );

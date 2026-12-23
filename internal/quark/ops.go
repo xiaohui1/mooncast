@@ -224,6 +224,9 @@ func (c *Client) trashFiles(ctx context.Context, ids []string) error {
 			return nil
 		} else {
 			lastErr = err
+			if IsRateLimitOrBanError(err) {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -266,6 +269,9 @@ func (c *Client) PermanentDelete(ctx context.Context, fileIDs []string) error {
 			break
 		} else {
 			delErr = err
+			if IsRateLimitOrBanError(err) {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():

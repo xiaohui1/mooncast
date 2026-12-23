@@ -49,6 +49,7 @@ type Client struct {
 	db      *database.DB
 	log     *slog.Logger
 	limiter *rate.Limiter
+	cb      *CircuitBreaker
 
 	mu                sync.RWMutex
 	cookie            string
@@ -77,6 +78,7 @@ func NewClient(db *database.DB, log *slog.Logger) (*Client, error) {
 		db:             db,
 		log:            log,
 		limiter:        rate.NewLimiter(rate.Limit(12), 24),
+		cb:             NewCircuitBreaker(log),
 		dirCache:       make(map[string]string),
 		shareCache:     make(map[string]cachedShareInspect),
 		shareDirsByPwd: make(map[string]map[string]ShareFileItem),
@@ -129,7 +131,21 @@ func (c *Client) CookieHealth() (status, reason string) {
 	return c.cookieStatus, c.cookieReason
 }
 
+func (c *Client) CircuitBreaker() *CircuitBreaker {
+	if c == nil {
+		return nil
+	}
+	return c.cb
+}
+
+func (c *Client) LightweightProbe(ctx context.Context) error {
+	return c.Ping(WithCircuitProbe(ctx))
+}
+
 func (c *Client) ProbeCookieHealth(ctx context.Context) {
+	if c.cb != nil && c.cb.IsOpen() {
+		return
+	}
 	if c.CurrentCookie() == "" {
 		c.mu.Lock()
 		c.cookieStatus = "missing"
@@ -172,6 +188,9 @@ func (c *Client) StartCookieKeepalive(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if c.cb != nil && c.cb.IsOpen() {
+					continue
+				}
 				c.ProbeCookieHealth(ctx)
 			}
 		}
@@ -319,6 +338,11 @@ func isTransientNetErr(err error) bool {
 }
 
 func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string, query url.Values, body, out any) (*quarkEnvelope, error) {
+	if c.cb != nil && !IsCircuitProbe(ctx) {
+		if err := c.cb.Allow(); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
@@ -377,7 +401,11 @@ func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string,
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, domain.Errorf(domain.CodePermissionDenied, "夸克访问被拒绝，Cookie 权限不足")
 	case resp.StatusCode >= 400:
-		return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 300))
+		err := domain.Errorf(domain.CodeDriverError, "夸克 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 300))
+		if c.cb != nil && IsRateLimitOrBanResponse(resp.StatusCode, data) {
+			c.cb.RecordTrip(err, "pc:"+path)
+		}
+		return nil, err
 	}
 
 	var env quarkEnvelope
@@ -395,7 +423,11 @@ func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string,
 		case http.StatusForbidden:
 			return nil, domain.Errorf(domain.CodePermissionDenied, "夸克访问被拒绝：%s", msg)
 		}
-		return nil, domain.Errorf(domain.CodeDriverError, "夸克接口错误(%d)：%s", env.Code, msg)
+		err := domain.Errorf(domain.CodeDriverError, "夸克接口错误(%d)：%s", env.Code, msg)
+		if c.cb != nil && (env.Code == 15009 || IsRateLimitOrBanResponse(env.Status, data) || IsRateLimitOrBanError(err)) {
+			c.cb.RecordTrip(err, "pc:"+path)
+		}
+		return nil, err
 	}
 	if out != nil && len(env.Data) > 0 {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -417,6 +449,11 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 func (c *Client) GetAccountProfile(ctx context.Context) (*domain.AccountProfile, error) {
+	if c.cb != nil && !IsCircuitProbe(ctx) {
+		if err := c.cb.Allow(); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
@@ -442,6 +479,13 @@ func (c *Client) GetAccountProfile(ctx context.Context) (*domain.AccountProfile,
 	c.absorbSetCookie(ctx, resp.Header)
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, domain.Errorf(domain.CodeAuthExpired, "夸克 Cookie 已失效")
+	}
+	if IsRateLimitOrBanResponse(resp.StatusCode, body) {
+		err := domain.Errorf(domain.CodeDriverError, "夸克 HTTP %d: %s", resp.StatusCode, httpx.Truncate(body, 200))
+		if c.cb != nil {
+			c.cb.RecordTrip(err, "pc:/account/info")
+		}
+		return nil, err
 	}
 	var env struct {
 		Success bool `json:"success"`
