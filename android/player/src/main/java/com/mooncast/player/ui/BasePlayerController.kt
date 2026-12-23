@@ -48,6 +48,10 @@ abstract class BasePlayerController(
         fun onSubtitleSearch() {}
         fun onPrev() {}
         fun onNext() {}
+        fun onSkipIntro() {}
+        fun onSkipOutro() {}
+        fun onClearSkipMarks() {}
+        fun onPlaybackProgress(positionMs: Long, durationMs: Long) {}
     }
 
     protected val handler = Handler(Looper.getMainLooper())
@@ -79,6 +83,11 @@ abstract class BasePlayerController(
     protected var btnSpeed: TextView? = null
     protected var btnAspect: TextView? = null
     protected var btnLoop: TextView? = null
+    protected var btnSkipIntro: TextView? = null
+    protected var btnSkipOutro: TextView? = null
+    protected var btnSkipClear: TextView? = null
+    protected var skipIntroSec: Double = 0.0
+    protected var skipOutroSec: Double = 0.0
     protected var controlTop: View? = null
     protected var controlCenter: View? = null
     protected var controlBottom: View? = null
@@ -173,6 +182,7 @@ abstract class BasePlayerController(
         engine.listener = engineListener
         txtClock?.text = currentClock()
         refreshActionLabels()
+        refreshSkipLabels()
         refreshProgress()
         handler.removeCallbacks(tick)
         handler.post(tick)
@@ -275,7 +285,32 @@ abstract class BasePlayerController(
         if (telemetryCard?.isVisible == true) {
             applyMediaInfo(info)
         }
+        callbacks?.onPlaybackProgress(position, duration)
     }
+
+    fun setSkipMarks(introSec: Double, outroSec: Double) {
+        skipIntroSec = introSec.coerceAtLeast(0.0)
+        skipOutroSec = outroSec.coerceAtLeast(0.0)
+        refreshSkipLabels()
+    }
+
+    protected fun refreshSkipLabels() {
+        val hasIntro = skipIntroSec > 0.5
+        val hasOutro = skipOutroSec > 0.5
+        btnSkipIntro?.text = if (hasIntro) {
+            activity.getString(R.string.player_skip_intro_label, formatTime((skipIntroSec * 1000).toLong()))
+        } else {
+            activity.getString(R.string.player_skip_intro)
+        }
+        btnSkipOutro?.text = if (hasOutro) {
+            activity.getString(R.string.player_skip_outro_label, formatTime((skipOutroSec * 1000).toLong()))
+        } else {
+            activity.getString(R.string.player_skip_outro)
+        }
+        btnSkipClear?.isVisible = hasIntro || hasOutro
+    }
+
+    open fun showHint(text: String) {}
 
     protected fun refreshActionLabels() {
         val player = engine ?: return

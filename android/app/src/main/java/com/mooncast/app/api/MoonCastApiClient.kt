@@ -218,6 +218,29 @@ class MoonCastApiClient(
             }
     }
 
+    suspend fun getSkipMarks(mediaKey: String): SkipMarks = withContext(Dispatchers.IO) {
+        val obj = requestJson(
+            "GET",
+            "/api/v1/skipmarks?media_key=${encode(mediaKey)}"
+        ) as? JSONObject ?: JSONObject()
+        SkipMarks(
+            mediaKey = obj.optString("media_key", mediaKey),
+            introSec = obj.optDouble("intro_sec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            outroSec = obj.optDouble("outro_sec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        )
+    }
+
+    suspend fun upsertSkipMarks(mediaKey: String, introSec: Double, outroSec: Double) {
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("media_key", mediaKey)
+                put("intro_sec", introSec.coerceAtLeast(0.0))
+                put("outro_sec", outroSec.coerceAtLeast(0.0))
+            }
+            requestJson("PUT", "/api/v1/skipmarks", body)
+        }
+    }
+
     suspend fun listLibrary(type: String = "all", query: String = ""): List<MediaItem> =
         withContext(Dispatchers.IO) {
             val arr = requestJson(
