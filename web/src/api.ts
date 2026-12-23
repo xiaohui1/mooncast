@@ -575,7 +575,7 @@ export const api = {
     request<AdminUser>('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
   adminPatchUser: (
     id: number,
-    payload: { display_name?: string; role?: 'admin' | 'user'; disabled?: boolean; new_password?: string }
+    payload: { username?: string; display_name?: string; role?: 'admin' | 'user'; disabled?: boolean; new_password?: string }
   ) =>
     request<AdminUser>(`/api/v1/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   adminDeleteUser: (id: number) =>

@@ -535,6 +535,7 @@ func (h *Handler) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Username    *string `json:"username"`
 		DisplayName *string `json:"display_name"`
 		Role        *string `json:"role"`
 		Disabled    *bool   `json:"disabled"`
@@ -557,8 +558,29 @@ func (h *Handler) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if body.DisplayName != nil && strings.TrimSpace(*body.DisplayName) != "" {
-		u.DisplayName = strings.TrimSpace(*body.DisplayName)
+	if body.Username != nil {
+		newUsername := strings.TrimSpace(*body.Username)
+		if newUsername == "" {
+			writeJSONError(w, http.StatusBadRequest, "validation", "用户名不能为空")
+			return
+		}
+		if newUsername != u.Username {
+			existing, gerr := h.db.GetUserByUsername(r.Context(), newUsername)
+			if gerr != nil {
+				writeJSONError(w, http.StatusInternalServerError, "internal", gerr.Error())
+				return
+			}
+			if existing != nil && existing.ID != u.ID {
+				writeJSONError(w, http.StatusBadRequest, "validation", "该用户名已被占用")
+				return
+			}
+			u.Username = newUsername
+		}
+	}
+	if body.DisplayName != nil {
+		if dn := strings.TrimSpace(*body.DisplayName); dn != "" {
+			u.DisplayName = dn
+		}
 	}
 	if body.Role != nil && (*body.Role == "admin" || *body.Role == "user") {
 		u.Role = *body.Role

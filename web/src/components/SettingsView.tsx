@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowDown, ArrowUp, Info, Key, KeyRound, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
+import { ArrowDown, ArrowUp, Info, Key, Pencil, Tv, Download, ExternalLink, Activity, Film, Globe, HardDrive, ShieldAlert, Trash2, QrCode, Loader2, CheckCircle2, Users, Plus, Shield, RefreshCw, X, FileText, ChevronRight, Database } from 'lucide-react';
 import { api, formatBytes, type UpdateJob } from '../api';
 declare const __BUNDLED_RELEASES__: {version:string;notes:string}[];
 const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
@@ -8,7 +8,7 @@ const ReleaseNotes = React.lazy(() => import('./ReleaseNotes'));
 import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
-import { AdminResetPasswordModal } from './PasswordModals';
+import { AdminEditUserModal } from './PasswordModals';
 
 interface SettingsViewProps {
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
@@ -722,10 +722,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim() || !newUserPwd.trim()) return;
+    const u = newUsername.trim();
+    const p = newUserPwd.trim();
+    if (!u) {
+      onNotify('请输入用户名（必填）', 'error');
+      return;
+    }
+    if (!p) {
+      onNotify('请输入初始密码（必填，至少 4 位）', 'error');
+      return;
+    }
+    if (p.length < 4) {
+      onNotify('初始密码至少需要 4 位', 'error');
+      return;
+    }
     try {
       await api.adminCreateUser({
-        username: newUsername.trim(),
+        username: u,
         display_name: newDisplay.trim(),
         password: newUserPwd,
         role: newUserRole,
@@ -1060,12 +1073,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 {(settings.quarktv.original_stream_mode || settings.original_stream_mode || 'pc_direct') === 'pc_direct' ? (
                   <div className="flex items-start gap-2 rounded-r-xl rounded-l-[4px] border-l-[3px] border-l-amber-500/75 bg-amber-500/[0.06] dark:bg-amber-400/[0.08] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-primary)]">
                     <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500/85" />
-                    <span>将向原生客户端下发管理员完整 Cookie，多 IP 拉流易触发风控。</span>
+                    <span>PC 版播放较快；将向原生客户端下发管理员完整 Cookie，多 IP 拉流易触发风控。</span>
                   </div>
                 ) : (
                   <div className="flex items-start gap-2 rounded-r-xl rounded-l-[4px] border-l-[3px] border-l-[#2563EB]/75 bg-[#2563EB]/[0.05] dark:bg-[#3B82F6]/[0.10] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-primary)]">
                     <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#2563EB]/85" />
-                    <span>不下发管理员 Cookie，拉取 100% 原始文件直链（保留客户端多线程 Range，零客户端升级生效）。</span>
+                    <span>TV 版播放较慢；不下发管理员 Cookie，拉取 100% 原始文件直链。</span>
                   </div>
                 )}
               </div>
@@ -1917,7 +1930,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   type="text"
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="用户名"
+                  placeholder="用户名（必填）"
                   className="subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                 />
                 <input
@@ -1931,7 +1944,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   type="password"
                   value={newUserPwd}
                   onChange={(e) => setNewUserPwd(e.target.value)}
-                  placeholder="初始密码（≥4位）"
+                  placeholder="初始密码（必填，≥4位）"
                   className="subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                 />
                 <div className="flex gap-2">
@@ -1990,8 +2003,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
 
                   <div className="flex flex-wrap items-center justify-end sm:justify-start gap-2 shrink-0">
                     <MacButton size="sm" onClick={() => setResetPwdUser(u)}>
-                      <KeyRound className="w-3.5 h-3.5" />
-                      重置密码
+                      <Pencil className="w-3.5 h-3.5" />
+                      编辑
                     </MacButton>
                     <MacButton size="sm" onClick={() => toggleUserRole(u)}>
                       {u.role === 'admin' ? '设为普通用户' : '设为管理员'}
@@ -2203,10 +2216,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         )}
       </AnimatePresence>
 
-      <AdminResetPasswordModal
+      <AdminEditUserModal
         open={Boolean(resetPwdUser)}
         targetUser={resetPwdUser}
         onClose={() => setResetPwdUser(null)}
+        onSaved={load}
         onNotify={onNotify}
       />
 

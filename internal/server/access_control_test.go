@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -698,5 +699,49 @@ func TestClearQuarkCredentialsEndpoint(t *testing.T) {
 	}
 	if v, _ := db.GetSetting(ctx, "original_stream_mode"); v != "tv_nocookie" {
 		t.Fatalf("expected original_stream_mode preserved, got %q", v)
+	}
+}
+
+func TestAdminPatchUserEditUsernameAndOptionalPassword(t *testing.T) {
+	ctx := context.Background()
+	db := openACTestDB(t)
+	h := newACTestHandler(db)
+	router := NewRouter(h)
+
+	admin := createACUser(t, ctx, db, "adm_edit", "pass1234", "admin")
+	target := createACUser(t, ctx, db, "old_name", "orig5678", "user")
+	other := createACUser(t, ctx, db, "taken_name", "other123", "user")
+	adminTok := mustACToken(t, ctx, h.auth, admin)
+
+	// 1. Duplicate username -> 400
+	rec := doACRequest(router, http.MethodPatch, "/api/v1/admin/users/"+strconv.FormatInt(target.ID, 10), `{"username":"`+other.Username+`"}`, adminTok, "")
+	assertACStatus(t, rec, http.StatusBadRequest)
+
+	// 2. Blank username -> 400
+	rec = doACRequest(router, http.MethodPatch, "/api/v1/admin/users/"+strconv.FormatInt(target.ID, 10), `{"username":"   "}`, adminTok, "")
+	assertACStatus(t, rec, http.StatusBadRequest)
+
+	// 3. Edit username + display_name with NO password -> password hash unchanged
+	oldHash := target.PasswordHash
+	rec = doACRequest(router, http.MethodPatch, "/api/v1/admin/users/"+strconv.FormatInt(target.ID, 10), `{"username":"new_name","display_name":"新昵称"}`, adminTok, "")
+	assertACStatus(t, rec, http.StatusOK)
+
+	updated, err := db.GetUserByID(ctx, target.ID)
+	if err != nil || updated == nil {
+		t.Fatalf("get updated user: %v", err)
+	}
+	if updated.Username != "new_name" || updated.DisplayName != "新昵称" {
+		t.Fatalf("unexpected updated fields: %+v", updated)
+	}
+	if updated.PasswordHash != oldHash {
+		t.Fatalf("expected password hash unchanged when password omitted")
+	}
+
+	// 4. Edit with new password -> password hash updated
+	rec = doACRequest(router, http.MethodPatch, "/api/v1/admin/users/"+strconv.FormatInt(target.ID, 10), `{"new_password":"newpass99"}`, adminTok, "")
+	assertACStatus(t, rec, http.StatusOK)
+	updated2, _ := db.GetUserByID(ctx, target.ID)
+	if updated2.PasswordHash == oldHash {
+		t.Fatalf("expected password hash updated")
 	}
 }

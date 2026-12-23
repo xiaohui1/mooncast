@@ -500,8 +500,8 @@ func (d *DB) UpdateUser(ctx context.Context, u *User) error {
 		dis = 1
 	}
 	_, err := d.sql.ExecContext(ctx,
-		`UPDATE users SET display_name=?, password_hash=?, role=?, disabled=?, updated_at=? WHERE id=?`,
-		u.DisplayName, u.PasswordHash, u.Role, dis, u.UpdatedAt, u.ID)
+		`UPDATE users SET username=?, display_name=?, password_hash=?, role=?, disabled=?, updated_at=? WHERE id=?`,
+		u.Username, u.DisplayName, u.PasswordHash, u.Role, dis, u.UpdatedAt, u.ID)
 	return err
 }
 

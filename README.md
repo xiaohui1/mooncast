@@ -42,10 +42,11 @@
 - **只用夸克（比如 88VIP 赠送会员），没有其他各种网盘会员**：把单一夸克网盘的搜索、转存、自动清理与 4K 原画播放体验做到极致，不用为了看片到处买一堆会员；
 - **只想在线即点即看，不想下载到本地占满硬盘**：片源通过「阅后即焚」临时缓存池在线直连播放，看完自动后台清理释放空间，既不占手机/电脑本地存储，也不把个人网盘搞得乱七八糟；
 - **嫌到处找夸克分享链接太折腾**：不想每次看片都要去论坛/频道翻链接、挨个点开试有没有失效、再手动转存；在月映里直接搜片名、自动验活，点开就能播；
-- **追求全端一致的 4K 原画观影体验**：希望在 **Android 手机 / 电视、Windows、macOS** 上都能稳定跑满带宽、流畅看高码率 4K 原画（而不是被浏览器压缩画质）。
+- **追求全端一致的 4K 原画观影体验**：希望在 **Android 手机、Windows、macOS** 上都能稳定跑满带宽、流畅看高码率 4K 原画（而不是被浏览器压缩画质）。
 
 > **🧪 作者实测范围说明（如实告知）**  
-> 本项目目前由作者本人围绕 **飞牛 fnOS 服务端（`.fpk` / Docker）**，在 **Android（手机 / TV）、Windows、macOS（Apple Silicon）** 上完成了完整实机测试并稳定自用。  
+> 本项目目前由作者本人围绕 **飞牛 fnOS 服务端（`.fpk` / Docker）**，在 **Android 手机、Windows、macOS（Apple Silicon）** 上完成了完整实机测试并稳定自用。  
+> *说明：Android TV 版暂未适配维护，已下架安装包（仓库暂保留源码）。*  
 > **其他系统或衍生环境（如群晖、威联通、Unraid、极空间等 NAS 或非常规设备架构）暂未逐一实测**——理论上标准 Docker 与 Linux 二进制均可通用部署，如果你在其他设备上遇到兼容性问题，欢迎到 GitHub Issues 或论坛反馈交流！
 
 ---
@@ -97,7 +98,7 @@
 - **无感历史续播与智能换源兜底**：哪怕临时缓存已被清理，点击「继续观看」仍会依据原分享映射自动按集无感重建并接续播放；若原分享真失效，自动弹出响应式「智能换源推荐」一键换源续播。
 - **个人影库海报墙 & 文件夹级自动追更**：一键将喜欢的剧集收藏入库，支持豆瓣/TMDB 双源海报刮削与元数据管理；连载剧集支持定时自动检测更新并转存新集，源失效支持原子整体换源不丢进度。
 - **全能原生播放内核（智能调度 + 色彩映射可选）**：
-  - **Android 手机 / TV 端**：Media3 (ExoPlayer) + `libmpv` 双内核全自动硬解调度，按视频体积（`≤5GB / 5~25GB / >25GB`）× 设备运存动态分配缓冲预算，稳播 60GB+ 蓝光原盘不闪退；支持 PGS 蓝光图形字幕、ASS 字幕与免 Key 在线搜字幕；
+  - **Android 手机端**：Media3 (ExoPlayer) + `libmpv` 双内核全自动硬解调度，按视频体积（`≤5GB / 5~25GB / >25GB`）× 设备运存动态分配缓冲预算，稳播 60GB+ 蓝光原盘不闪退；支持 PGS 蓝光图形字幕、ASS 字幕与免 Key 在线搜字幕；
   - **Windows / macOS 桌面端**：Tauri v2 + 内置 `mpv`（Windows `D3D11VA` / macOS Apple Silicon `VideoToolbox` + `MoltenVK` Vulkan 渲染），支持 4K HDR / 杜比视界与多音轨；
   - **控制面板色彩映射切换**：默认 **明亮模式（Spline，通透不偏暗）**，同时在桌面端与 Android 控制面板保留 **影院模式（BT.2446a）** 可随时切换对比观感。
 - **「一起看」共享放映室**：支持多人同屏观影、房主进度控制、周期 RTT 时钟校准与平滑变速追赶同步。
@@ -112,7 +113,7 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | **[Go 语言后台架构设计 (`docs/BACKEND_ARCHITECTURE.md`)](docs/BACKEND_ARCHITECTURE.md)** | 分层结构、Go 单二进制内嵌前端、`internal/quark` 双鉴权 302 链路、临时预览池与 7 天防误删、文件夹级追更调度、SQLite 8 表设计、RBAC 权限与安全模型 |
-| **[三端客户端架构设计 (`docs/CLIENT_ARCHITECTURE.md`)](docs/CLIENT_ARCHITECTURE.md)** | **Android 手机端**（WebView 桥 + 原生播放器 + 动态内存预算）、**Android TV 端**（Leanback 遥控交互 + 局域网配对 + 拼音键盘）、**Windows / macOS 桌面端**（Tauri v2 + Rust 多线程 Range 代理 + mpv IPC） |
+| **[客户端架构设计 (`docs/CLIENT_ARCHITECTURE.md`)](docs/CLIENT_ARCHITECTURE.md)** | **Android 手机端**（WebView 桥 + 原生播放器 + 动态内存预算）、**Windows / macOS 桌面端**（Tauri v2 + Rust 多线程 Range 代理 + mpv IPC） |
 | **[核心算法说明 (`docs/ALGORITHMS.md`)](docs/ALGORITHMS.md)** | 搜片去重与评分排序、Range 并发分片调度、杜比视界策略、动态内存缓冲计算等核心算法解析 |
 
 ---
@@ -146,7 +147,7 @@
 | :--- | :--- | :--- |
 | **是否必须** | **必选**（系统运转基石） | **强烈推荐**（302 与防风控核心） |
 | **网盘管理能力** | 查容量、解析分享链接、转存、删除清理、追更 ✅ | 官方未开放分享转存与管理接口 ❌ |
-| **客户端 4K 原画直连** | 原生端（手机/TV/Win/Mac）高速直连 ✅ | 提供免 Cookie 原画 302 兜底 ✅ |
+| **客户端 4K 原画直连** | 原生端（手机/Win/Mac）高速直连 ✅ | 提供免 Cookie 原画 302 兜底 ✅ |
 | **浏览器网页端多画质** | 原画需经服务端反代 | 直接 302 播放 4K/2K/1080P 云转码 HLS，**0 NAS 流量** ✅ |
 | **什么是「免 Cookie」？** | 拉流请求需携带账号 Cookie 与 Referer | 链接自带一次性时效签名，拉流**不传主账号 Cookie**，跨网/多端并发更抗风控不易掉号 |
 
@@ -154,7 +155,7 @@
 
 ## 原理解析二：客户端多线程分片拉流引擎的优点
 
-月映的 **Android（手机 / TV）与 Desktop（Windows / macOS）原生客户端** 均在本地内置了 **多线程并发 Range 分片拉流代理引擎**，视频流由客户端**直接连接夸克 CDN（完全不消耗 NAS 宽带）**：
+月映的 **Android 手机端与 Desktop（Windows / macOS）原生客户端** 均在本地内置了 **多线程并发 Range 分片拉流代理引擎**，视频流由客户端**直接连接夸克 CDN（完全不消耗 NAS 宽带）**：
 
 1. **突破单连接限速，带宽直接拉满**：将视频按固定窗口切片并行发起 `HTTP Range` 请求，实测桌面端可达 **41.7 MB/s**、手机端 63.62 GB 原盘可达 **14.6 MB/s**。
 2. **滑动窗口预读，快进拖动秒级响应**：拖动进度条时立即取消旧在途请求，新位置优先抢占全部并发线程。
@@ -174,7 +175,6 @@
 | **Docker Compose** | `ghcr.io/xiaohui1/mooncast:latest` · `mooncast-v<版本号>-docker-kit.zip` | 单 `/data` 目录持久化，支持 `amd64` 与 `arm64` 多架构自动拉取 |
 | **Linux 独立二进制** | `mooncast-v<版本号>-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 单二进制开箱即用，内嵌前端静态资源，指定数据目录即可运行 |
 | **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏悬浮导航 + Media3/`libmpv` 双内核 + 本地多线程拉流 + 动态内存预算 |
-| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器适配、分屏扫码配对、内置拼音首字母键盘、HDMI 直通与 4K 硬解 |
 | **Windows 桌面端** | `mooncast-windows-x64-v<版本号>-setup.exe` | Tauri v2 + 内置 `mpv` 4K/HDR 硬解与本地多线程代理，支持带进度条在线更新 |
 | **macOS 桌面端（Apple Silicon）** | `mooncast-macos-arm64-v<版本号>.dmg` | Apple Silicon（M1-M4）原生 `VideoToolbox` + `MoltenVK` Vulkan 渲染，支持在线更新 |
 
@@ -293,20 +293,19 @@ WantedBy=multi-user.target
 3. **绑定夸克网盘（需配合 88VIP / 夸克会员）**：在设置页面完成夸克账号绑定（**PC 码**负责搜片临时转存与影库入库；**TV 码**负责 4K 原画/杜比视界直连播放，详见上方原理解析）。
 4. **开始观影与连接多端客户端**：
    - 网页端直接搜片点击即可播放或收藏追更；
-   - **手机（Android）/ 电视（Android TV）/ 电脑（Windows / macOS）** 下载对应客户端后，**务必先清空默认订阅地址，再填自己的服务器地址与端口**（见下方提醒）。
+   - **手机（Android）/ 电脑（Windows / macOS）** 下载对应客户端后，**务必先清空默认订阅地址，再填自己的服务器地址与端口**（见下方提醒）。
 
 > **⚠️ 重要提醒：关于客户端内置默认订阅地址（必看）**  
 > Releases 预编译客户端中可能默认内置了作者的自用/演示订阅路线。**首次连接自建服务端时，请务必先清空默认订阅地址，再填写你自己的服务器地址与端口**（如 `http://你的设备IP:5220`），否则客户端仍会尝试连接默认地址导致无法登录自己的影库：
 > - **手机端（Android）**：点击 **「我的」→「服务器路线」**，清空订阅地址，将下方的服务器地址改为你的 NAS / 服务器地址与端口；
 > - **电脑端（Windows / macOS）**：点击 **「客户端设置」→「服务器路线」**，去掉默认订阅地址，将下方的服务器地址改为你的服务端地址与端口；
-> - **电视端（Android TV）**：在服务端/线路设置中清空默认订阅并填写你的服务端地址；
 > - **注意区分内外网地址**：同一局域网 / Wi-Fi 下填写内网地址（如 `http://192.168.x.x:5220`），外网远程观影请填写你自行配置的公网 IP / 域名 / 穿透地址。
 
 ---
 
 ### 3. 从源码构建（简要）
 - **服务端 + Web**：`cd web && npm install && npm run build`，随后根目录执行 `CGO_ENABLED=0 go build -o mooncast ./cmd/mooncast`
-- **Android 手机 / TV**：进入 `android/` 执行 `./gradlew :app:assembleMobileRelease :app:assembleTvRelease`（默认订阅与更新地址通过环境变量 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` 注入，源码不含任何私有配置）
+- **Android 手机端**：进入 `android/` 执行 `./gradlew :app:assembleMobileRelease`（默认订阅与更新地址通过环境变量 `MOONCAST_DEFAULT_SUB_URL` / `MOONCAST_DEFAULT_UPDATE_URL` 注入，源码不含任何私有配置）
 - **Desktop（Win / macOS）**：进入 `desktop/` 执行 `npm install && npx tauri build`（具体见 `.github/workflows/` 构建流水线定义）
 
 ---

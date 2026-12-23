@@ -260,19 +260,23 @@ export function ChangePasswordModal({ open, username, onClose, onNotify }: Chang
   );
 }
 
-export interface AdminResetPasswordModalProps {
+export interface AdminEditUserModalProps {
   open: boolean;
   targetUser: AdminUser | null;
   onClose: () => void;
+  onSaved?: () => void;
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
 }
 
-export function AdminResetPasswordModal({
+export function AdminEditUserModal({
   open,
   targetUser,
   onClose,
+  onSaved,
   onNotify,
-}: AdminResetPasswordModalProps) {
+}: AdminEditUserModalProps) {
+  const [username, setUsername] = useState('');
+  const [displayNameInput, setDisplayNameInput] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
   const [showNew, setShowNew] = useState(false);
@@ -282,6 +286,8 @@ export function AdminResetPasswordModal({
 
   useEffect(() => {
     if (!open || !targetUser) return;
+    setUsername(targetUser.username || '');
+    setDisplayNameInput(targetUser.display_name || '');
     setNewPwd('');
     setConfirmPwd('');
     setShowNew(false);
@@ -293,22 +299,47 @@ export function AdminResetPasswordModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUser) return;
-    if (newPwd.trim().length < 4) {
-      setErrorMsg('新密码至少需要 4 位');
+    const trimmedUser = username.trim();
+    const trimmedDisplay = displayNameInput.trim();
+    if (!trimmedUser) {
+      setErrorMsg('用户名不能为空');
       return;
     }
-    if (newPwd !== confirmPwd) {
-      setErrorMsg('两次输入的新密码不一致');
+    const wantPasswordChange = newPwd.length > 0 || confirmPwd.length > 0;
+    if (wantPasswordChange) {
+      if (newPwd.trim().length < 4) {
+        setErrorMsg('新密码至少需要 4 位');
+        return;
+      }
+      if (newPwd !== confirmPwd) {
+        setErrorMsg('两次输入的新密码不一致');
+        return;
+      }
+    }
+    const payload: { username?: string; display_name?: string; new_password?: string } = {};
+    if (trimmedUser !== targetUser.username) {
+      payload.username = trimmedUser;
+    }
+    if (trimmedDisplay && trimmedDisplay !== (targetUser.display_name || '')) {
+      payload.display_name = trimmedDisplay;
+    }
+    if (wantPasswordChange) {
+      payload.new_password = newPwd;
+    }
+    if (Object.keys(payload).length === 0) {
+      onNotify('未检测到任何修改');
+      onClose();
       return;
     }
     setErrorMsg('');
     setSubmitting(true);
     try {
-      await api.adminPatchUser(targetUser.id, { new_password: newPwd });
-      onNotify(`已重置 ${targetUser.display_name || targetUser.username} 的密码`);
+      await api.adminPatchUser(targetUser.id, payload);
+      onNotify(`已更新用户 ${trimmedDisplay || trimmedUser} 的信息`);
+      onSaved?.();
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '重置密码失败';
+      const msg = err instanceof Error ? err.message : '更新用户信息失败';
       setErrorMsg(msg);
       onNotify(msg, 'error');
     } finally {
@@ -317,15 +348,15 @@ export function AdminResetPasswordModal({
   };
 
   const visible = open && !!targetUser;
-  const displayName = targetUser?.display_name || targetUser?.username || '';
+  const headerName = targetUser?.display_name || targetUser?.username || '';
 
   return (
     <ModalShell
       open={visible}
       submitting={submitting}
       onClose={onClose}
-      title="重置密码"
-      subtitle={targetUser ? `${displayName} (@${targetUser.username})` : undefined}
+      title="编辑用户信息"
+      subtitle={targetUser ? `${headerName} (@${targetUser.username})` : undefined}
       errorMsg={errorMsg}
       onSubmit={handleSubmit}
       footer={
@@ -334,34 +365,66 @@ export function AdminResetPasswordModal({
             取消
           </MacButton>
           <MacButton type="submit" variant="primary" disabled={submitting}>
-            {submitting ? '保存中...' : '确认重置'}
+            {submitting ? '保存中...' : '保存修改'}
           </MacButton>
         </>
       }
     >
-      <PasswordField
-        id="reset-new-pwd"
-        label="新密码（至少 4 位）"
-        value={newPwd}
-        onChange={setNewPwd}
-        show={showNew}
-        onToggleShow={() => setShowNew((v) => !v)}
-        autoComplete="new-password"
-        disabled={submitting}
-      />
-      <PasswordField
-        id="reset-confirm-pwd"
-        label="确认新密码"
-        value={confirmPwd}
-        onChange={setConfirmPwd}
-        show={showConfirm}
-        onToggleShow={() => setShowConfirm((v) => !v)}
-        autoComplete="new-password"
-        disabled={submitting}
-      />
-      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-        重置后该用户下次登录需使用新密码
-      </p>
+      <div>
+        <label htmlFor="edit-user-username" className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
+          用户名（登录账号）
+        </label>
+        <input
+          id="edit-user-username"
+          type="text"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          disabled={submitting}
+          placeholder="请输入用户名"
+          className="w-full rounded-xl border border-[var(--border-hairline)] bg-white/60 dark:bg-white/5 px-3 py-2.5 text-[13px] text-[var(--text-primary)] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 disabled:opacity-50"
+        />
+      </div>
+      <div>
+        <label htmlFor="edit-user-displayname" className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
+          名称（显示昵称）
+        </label>
+        <input
+          id="edit-user-displayname"
+          type="text"
+          value={displayNameInput}
+          onChange={(e) => setDisplayNameInput(e.target.value)}
+          disabled={submitting}
+          placeholder="请输入显示名称"
+          className="w-full rounded-xl border border-[var(--border-hairline)] bg-white/60 dark:bg-white/5 px-3 py-2.5 text-[13px] text-[var(--text-primary)] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 disabled:opacity-50"
+        />
+      </div>
+      <div className="pt-2 border-t border-[var(--border-hairline)] space-y-3">
+        <PasswordField
+          id="edit-new-pwd"
+          label="新密码（留空则不修改，≥4 位）"
+          value={newPwd}
+          onChange={setNewPwd}
+          show={showNew}
+          onToggleShow={() => setShowNew((v) => !v)}
+          autoComplete="new-password"
+          disabled={submitting}
+        />
+        <PasswordField
+          id="edit-confirm-pwd"
+          label="确认新密码"
+          value={confirmPwd}
+          onChange={setConfirmPwd}
+          show={showConfirm}
+          onToggleShow={() => setShowConfirm((v) => !v)}
+          autoComplete="new-password"
+          disabled={submitting}
+        />
+        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+          密码留空时默认不修改；如修改用户名，建议通知对方使用新用户名重新登录。
+        </p>
+      </div>
     </ModalShell>
   );
 }
+
+export const AdminResetPasswordModal = AdminEditUserModal;

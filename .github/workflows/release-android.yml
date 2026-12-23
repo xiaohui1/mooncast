@@ -1,4 +1,4 @@
-name: Release Android (Mobile + TV APK)
+name: Release Android (Mobile APK)
 
 on:
   push:
@@ -11,13 +11,11 @@ on:
         required: false
         type: string
       flavor:
-        description: '构建目标（all=手机+TV，tv=仅TV，mobile=仅手机）'
+        description: '构建目标（当前仅发布手机端 mobile；TV 端已暂停发布，源码保留）'
         required: true
-        default: 'all'
+        default: 'mobile'
         type: choice
         options:
-          - all
-          - tv
           - mobile
       dry_run:
         description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
@@ -49,7 +47,7 @@ jobs:
             fi
           fi
           FLAVOR="${{ inputs.flavor }}"
-          [ -z "$FLAVOR" ] && FLAVOR="all"
+          [ -z "$FLAVOR" ] && FLAVOR="mobile"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "tag=v$V" >> "$GITHUB_OUTPUT"
           echo "flavor=$FLAVOR" >> "$GITHUB_OUTPUT"
@@ -100,23 +98,11 @@ jobs:
           MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
         run: |
           set -euo pipefail
-          FLAVOR="${{ steps.resolve.outputs.flavor }}"
-          TASKS=":player:testDebugUnitTest"
-          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
-            TASKS="$TASKS :app:testMobileDebugUnitTest"
-            if [ -f keystore.properties ]; then
-              TASKS="$TASKS :app:assembleMobileRelease"
-            else
-              TASKS="$TASKS :app:assembleMobileDebug"
-            fi
-          fi
-          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
-            TASKS="$TASKS :app:testTvDebugUnitTest"
-            if [ -f keystore.properties ]; then
-              TASKS="$TASKS :app:assembleTvRelease"
-            else
-              TASKS="$TASKS :app:assembleTvDebug"
-            fi
+          TASKS=":player:testDebugUnitTest :app:testMobileDebugUnitTest"
+          if [ -f keystore.properties ]; then
+            TASKS="$TASKS :app:assembleMobileRelease"
+          else
+            TASKS="$TASKS :app:assembleMobileDebug"
           fi
           ./gradlew $TASKS --no-daemon
 
@@ -132,9 +118,7 @@ jobs:
           mkdir -p android-assets
           for pair in \
             "android/app/build/outputs/apk/mobile/release/app-mobile-release.apk:mooncast-mobile-v${V}.apk" \
-            "android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk:mooncast-mobile-v${V}-debug.apk" \
-            "android/app/build/outputs/apk/tv/release/app-tv-release.apk:mooncast-tv-v${V}.apk" \
-            "android/app/build/outputs/apk/tv/debug/app-tv-debug.apk:mooncast-tv-v${V}-debug.apk"; do
+            "android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk:mooncast-mobile-v${V}-debug.apk"; do
             SRC="${pair%%:*}"
             DEST="${pair##*:}"
             if [ -f "$SRC" ]; then
