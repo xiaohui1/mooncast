@@ -26,6 +26,10 @@ import kotlinx.coroutines.launch
  */
 class TvMainActivity : AppCompatActivity(), TvHost {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
+
     override lateinit var services: TvServices
         private set
 
@@ -55,7 +59,14 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     private var pairingInFlight = false
     private var fallbackDialog: ServerFallbackDialog? = null
 
-    private val updateManager by lazy { AppUpdateManager(this, services.prefs, services.api.httpClient) }
+    private val updateManager by lazy {
+        AppUpdateManager(
+            this,
+            services.prefs,
+            services.api.httpClient,
+            updateChannel = com.mooncast.app.BuildConfig.TV_UPDATE_CHANNEL
+        )
+    }
     private val updateDialog by lazy { UpdateDialog(this, services.prefs, updateManager, this) }
 
     private val pairingLauncher = registerForActivityResult(

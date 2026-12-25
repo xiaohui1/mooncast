@@ -120,7 +120,7 @@ object LocalMultiThreadProxy {
         runCatching { socket.tcpNoDelay = true }
         val input = BufferedInputStream(socket.getInputStream())
         val output = BufferedOutputStream(socket.getOutputStream())
-        val activeCalls = ConcurrentHashMap.newKeySet<Call>()
+        val activeCalls: MutableSet<Call> = java.util.Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
         val cancelled = AtomicBoolean(false)
         try {
             val req = readHttpRequest(input) ?: return

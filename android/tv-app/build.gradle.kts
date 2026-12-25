@@ -35,7 +35,8 @@ android {
 
     defaultConfig {
         applicationId = "com.mooncast.android.tv"
-        minSdk = 26
+        // 低配包最低支持 Android 5.0；高配包在 flavor 中覆盖为 Android 8.0。
+        minSdk = 21
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -43,8 +44,48 @@ android {
         resConfigs("zh", "en")
         resValue("string", "app_name", "月映 TV")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    }
+
+    flavorDimensions += "tier"
+    productFlavors {
+        /**
+         * 低配包：Android 5.0+（API 21），只打 32 位 armeabi-v7a。
+         * 不含 libmpv 及其 FFmpeg 动态库，播放走 ExoPlayer，APK 体积明显更小，
+         * 适合老电视 / 老机顶盒。
+         */
+        create("low") {
+            dimension = "tier"
+            minSdk = 21
+            versionNameSuffix = "-low"
+            buildConfigField("boolean", "TV_HAS_MPV", "false")
+            buildConfigField("String", "TV_UPDATE_CHANNEL", "\"tv_low\"")
+            ndk {
+                abiFilters.clear()
+                abiFilters += "armeabi-v7a"
+            }
+        }
+        /**
+         * 高配包：Android 8.0+（API 26），只打 64 位 arm64-v8a。
+         * 包含 MPV 内核及其 FFmpeg 动态库，体积相比三 ABI 通用包小很多。
+         */
+        create("high") {
+            dimension = "tier"
+            minSdk = 26
+            versionNameSuffix = "-high"
+            buildConfigField("boolean", "TV_HAS_MPV", "true")
+            buildConfigField("String", "TV_UPDATE_CHANNEL", "\"tv_high\"")
+            ndk {
+                abiFilters.clear()
+                abiFilters += "arm64-v8a"
+            }
+        }
+    }
+
+    // 低配包不带 MPV：从 low*RuntimeClasspath 中排除 libmpv AAR（约 25MB 未压缩 .so），
+    // 播放器仍保留 ExoEngine + Media3 FFmpeg 解码器，低版本设备也无需加载 MPV。
+    configurations.configureEach {
+        if (name.startsWith("low") && name.endsWith("RuntimeClasspath")) {
+            exclude(group = "dev.jdtech.mpv", module = "libmpv")
         }
     }
 
@@ -132,6 +173,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // 全版本可用的汉字转拼音（不依赖 API 29+ 的 android.icu），TV 搜索首字母缩写必需
+    implementation("com.belerweb:pinyin4j:2.5.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

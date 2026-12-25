@@ -147,7 +147,11 @@ class TvHomeFragment : Fragment() {
 
         root.onVerticalKey = { down -> handleVertical(down) }
 
-        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ -> applyBackdropShift(scrollY) }
+        scroll.setOnScrollChangeListener(
+            androidx.core.widget.NestedScrollView.OnScrollChangeListener { _, _, scrollY, _, _ ->
+                applyBackdropShift(scrollY)
+            }
+        )
         setupBlurLayer()
         navView = activity?.findViewById(R.id.tv_rail)
 

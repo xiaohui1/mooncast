@@ -253,13 +253,15 @@ class TvPairingServer(
          * veth / tun / vpn / 回环等虚拟网卡），最后兜底任意私网 IPv4。
          */
         fun findLanIpv4(context: Context): String? {
-            runCatching {
-                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                val active = cm?.activeNetwork
-                val linkProps = active?.let { cm.getLinkProperties(it) }
-                // 1) 默认网络网卡上的私网 IPv4
-                linkProps?.interfaceName?.let { iface ->
-                    pickIpv4FromInterface(iface)?.let { return it }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                runCatching {
+                    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    val active = cm?.activeNetwork
+                    val linkProps = active?.let { cm.getLinkProperties(it) }
+                    // 1) 默认网络网卡上的私网 IPv4（activeNetwork / getLinkProperties 需要 API 23）
+                    linkProps?.interfaceName?.let { iface ->
+                        pickIpv4FromInterface(iface)?.let { return it }
+                    }
                 }
             }
 

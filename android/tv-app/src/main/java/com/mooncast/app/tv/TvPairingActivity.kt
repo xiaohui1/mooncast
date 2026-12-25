@@ -29,6 +29,10 @@ import kotlinx.coroutines.withContext
  */
 class TvPairingActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
+
     private val services by lazy { tvServices() }
 
     private lateinit var statusView: TextView
