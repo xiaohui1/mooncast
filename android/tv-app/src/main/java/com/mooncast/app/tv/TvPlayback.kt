@@ -72,6 +72,15 @@ internal fun pickShareVideos(
     return picked.sortedWith(compareBy({ it.fileName }, { it.size }))
 }
 
+/**
+ * 搜索结果的观看历史/片头片尾统一挂在分享链接上，而不是一次性的 preview session。
+ * 这样同一部剧再次搜索播放不会产生多条历史记录，也能复用已经设置的片头片尾。
+ */
+private fun stableShareMediaKey(shareUrl: String, sessionId: String): String {
+    val url = shareUrl.trim()
+    return if (url.isNotBlank()) "share:$url" else "preview:$sessionId"
+}
+
 /** 搜片结果：preview/prepare 后秒进播放器，并把整套目录（分享里的所有视频）带过去。 */
 internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, item: SearchItem) {
     // 先取目录判断剧集/电影，避免把多集剧集按 movie 建会话。
@@ -116,7 +125,7 @@ internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, it
             fid = prepared.primaryFid,
             title = item.title.ifBlank { prepared.fileName },
             mode = "preview",
-            mediaKey = "preview:${prepared.sessionId}",
+            mediaKey = stableShareMediaKey(item.url, prepared.sessionId),
             sessionId = prepared.sessionId,
             resumeSec = 0.0,
             currentIndex = currentIndex,
@@ -161,7 +170,7 @@ internal suspend fun playSearchFile(
             fid = prepared.primaryFid,
             title = item.title.ifBlank { chosen.fileName },
             mode = "preview",
-            mediaKey = "preview:${prepared.sessionId}",
+            mediaKey = stableShareMediaKey(item.url, prepared.sessionId),
             sessionId = prepared.sessionId,
             resumeSec = 0.0,
             currentIndex = idx,

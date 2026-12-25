@@ -3,6 +3,7 @@ package com.mooncast.app.tv
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -16,6 +17,10 @@ import kotlinx.coroutines.launch
  * 绝不出现「切换手机/TV 形态」。
  */
 class TvSettingsActivity : AppCompatActivity() {
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
 
     private val services by lazy { tvServices() }
 
@@ -66,6 +71,9 @@ class TvSettingsActivity : AppCompatActivity() {
         }
         logoutBtn.setOnClickListener { logout() }
 
+        if (!com.mooncast.app.BuildConfig.TV_HAS_MPV) {
+            mpvBtn.visibility = View.GONE
+        }
         bindLine()
         bindKernel()
         bindHdmi()
@@ -104,13 +112,18 @@ class TvSettingsActivity : AppCompatActivity() {
     }
 
     private fun setKernel(kernel: PlayerKernel) {
+        if (kernel == PlayerKernel.MPV && !com.mooncast.app.BuildConfig.TV_HAS_MPV) {
+            tvToast("低配包仅支持 EXO 内核")
+            return
+        }
         services.prefs.defaultPlayerKernel = kernel
         bindKernel()
         tvToast("默认内核已设为 ${kernel.label}")
     }
 
     private fun bindKernel() {
-        val current = services.prefs.defaultPlayerKernel
+        val hasMpv = com.mooncast.app.BuildConfig.TV_HAS_MPV
+        val current = if (hasMpv) services.prefs.defaultPlayerKernel else PlayerKernel.EXO
         exoBtn.isSelected = current == PlayerKernel.EXO
         mpvBtn.isSelected = current == PlayerKernel.MPV
         exoBtn.text = if (current == PlayerKernel.EXO) "✓ EXO" else "EXO"

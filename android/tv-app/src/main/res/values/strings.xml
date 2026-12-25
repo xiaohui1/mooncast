@@ -42,6 +42,9 @@
     <string name="tv_search_suggest">联想：%1$s　·　按确认直接搜索</string>
     <string name="tv_search_suggest_title">猜你想搜</string>
     <string name="tv_search_dir_hint">方向键选择文件 · 确认播放 · 返回关闭</string>
+    <string name="tv_search_dir_collect">收藏到影库</string>
+    <string name="tv_search_dir_collecting">正在收藏…</string>
+    <string name="tv_search_dir_collected">已收藏</string>
     <string name="tv_search_hint_move">移动</string>
     <string name="tv_search_hint_ok">确认选择</string>
     <string name="tv_search_hint_back">返回退出</string>
@@ -49,6 +52,15 @@
     <string name="tv_search_mode_pinyin">拼音</string>
     <string name="tv_search_mode_letter">字母</string>
     <string name="tv_search_mode_number">123</string>
+    <string name="tv_search_mode_phone">手机</string>
+    <string name="tv_search_phone_title">手机扫码输入片名</string>
+    <string name="tv_search_phone_hint">手机与电视连接同一局域网，扫码后输入关键词并点「推送到电视搜索」，电视会立即开始搜索。</string>
+    <string name="tv_search_phone_close">关闭</string>
+    <string name="tv_search_phone_starting">正在生成二维码…</string>
+    <string name="tv_search_phone_waiting">请用手机扫码，输入后点「推送到电视搜索」</string>
+    <string name="tv_search_phone_expired">手机输入二维码已过期，请重新打开</string>
+    <string name="tv_search_phone_error">无法获取电视局域网地址，请检查网络连接</string>
+    <string name="tv_search_phone_received">已收到手机输入：%1$s</string>
     <string name="tv_search_completion">片名补全</string>
     <string name="tv_search_bar_idle">输入片名或拼音首字母</string>
     <string name="tv_search_bar_match">无匹配字 · 可直接搜索</string>

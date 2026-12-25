@@ -21,6 +21,10 @@ import kotlinx.coroutines.launch
 /** 大屏详情：海报、评分简介、播放/续播、选集网格。播放走 MoonCastPlayerActivity。 */
 class TvDetailActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
+
     private val services by lazy { tvServices() }
 
     private lateinit var poster: ImageView

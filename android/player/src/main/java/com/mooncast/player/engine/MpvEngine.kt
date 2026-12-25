@@ -156,10 +156,11 @@ class MpvEngine(
     }
 
     private fun applyInitOptions(instance: MPVLib) {
-        val vulkan12 = appContext.packageManager.hasSystemFeature(
-            android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
-            0x00402000
-        )
+        val vulkan12 = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+            appContext.packageManager.hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
+                0x00402000
+            )
         instance.setOptionString("vo", "gpu-next")
         if (vulkan12) {
             instance.setOptionString("gpu-api", "vulkan")

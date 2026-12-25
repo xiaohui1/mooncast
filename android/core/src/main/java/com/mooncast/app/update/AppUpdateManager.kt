@@ -22,6 +22,19 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
+/**
+ * @param updateChannel 显式指定更新清单节点；TV 低配/高配包分别传 `tv_low` / `tv_high`。
+ * 为空时保持旧行为：手机端读 `mobile`，TV 端读 `tv`。
+ *
+ * 更新清单节点约定：
+ * - `mobile`：Android 手机端；
+ * - `tv_low`：Android 5+ / armeabi-v7a / 无 MPV 的 TV 低配包；
+ * - `tv_high`：Android 8+ / arm64-v8a / 含 MPV 的 TV 高配包；
+ * - `tv`：仅保留给旧版通用 TV 包（同时含 arm64-v8a + armeabi-v7a 的历史包）。
+ *   旧版通用包只会读 `tv` 节点，因此发布清单时不要把 `tv` 指向 `tv_low` / `tv_high`
+ *   这类 ABI 互斥的单包；应移除 `tv` 节点让旧包停止自动更新并引导手动迁移，或
+ *   在 `tv` 节点放同时覆盖两种 ABI 的通用迁移包。
+ */
 class AppUpdateManager(
     private val context: Context,
     private val prefs: PrefsStore,
@@ -29,9 +42,10 @@ class AppUpdateManager(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build(),
+    updateChannel: String? = null
 ) {
-    private val flavorKey: String = if (prefs.isTvMode()) "tv" else "mobile"
+    private val flavorKey: String = resolveFlavorKey(updateChannel, prefs.isTvMode())
 
     suspend fun check(manual: Boolean): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentCode = BuildConfig.VERSION_CODE
@@ -317,5 +331,11 @@ class AppUpdateManager(
 
     companion object {
         private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+
+        internal fun resolveFlavorKey(updateChannel: String?, isTvMode: Boolean): String {
+            val explicit = updateChannel?.trim().orEmpty()
+            if (explicit.isNotEmpty()) return explicit
+            return if (isTvMode) "tv" else "mobile"
+        }
     }
 }

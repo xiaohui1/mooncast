@@ -78,6 +78,10 @@ import java.io.File
  */
 class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbacks, TvVodController.TvSkipCallbacks {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
+
     private lateinit var prefs: PrefsStore
     private lateinit var api: MoonCastApiClient
     private lateinit var launchArgs: PlayerLaunchArgs
@@ -235,6 +239,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     )
 
     private fun selectPlaybackKernel(fileName: String, title: String): PlayerKernel {
+        if (!com.mooncast.app.BuildConfig.TV_HAS_MPV) return PlayerKernel.EXO
         if (!DolbyVisionCapability.looksLikeDolbyVision(fileName, title)) {
             return prefs.defaultPlayerKernel
         }
@@ -249,6 +254,12 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun initEngine(target: PlayerKernel) {
         if (engineSwitching) return
+        // 低配包不含 libmpv，强制走 ExoPlayer，避免加载不到 MPV 原生库
+        val safeTarget = if (!com.mooncast.app.BuildConfig.TV_HAS_MPV && target == PlayerKernel.MPV) {
+            PlayerKernel.EXO
+        } else {
+            target
+        }
         persistPlayerPrefs()
         val pos = engine?.getCurrentPositionMs() ?: pendingSeekMs
         val looping = engine?.isLooping() ?: false
@@ -256,16 +267,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         old?.listener = null
         engine = null
         engineSwitching = true
-        val config = currentConfig(target)
+        val config = currentConfig(safeTarget)
         // TV 端 mpv 的 destroy/create 都会阻塞数秒，离开主线程避免遥控按键触发 ANR。
         Thread({
             runCatching { old?.release() }
-            val created: PlayerEngine? = if (target == PlayerKernel.MPV) {
+            val created: PlayerEngine? = if (com.mooncast.app.BuildConfig.TV_HAS_MPV &&
+                safeTarget == PlayerKernel.MPV
+            ) {
                 runCatching { MpvEngine(this, config) }.getOrNull()?.takeIf { it.isAvailable }
             } else {
                 null
             }
-            runOnUiThread { finishTvEngineInit(target, config, created, pos, looping) }
+            runOnUiThread { finishTvEngineInit(safeTarget, config, created, pos, looping) }
         }, "engine-switch").start()
     }
 
@@ -1075,6 +1088,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onKernelToggle(current: PlayerKernel) {
+        if (!com.mooncast.app.BuildConfig.TV_HAS_MPV) {
+            Toast.makeText(this, "低配包仅支持 EXO 播放内核", Toast.LENGTH_SHORT).show()
+            return
+        }
         dvAutoSwitched = false
         initEngine(current.toggle())
     }
@@ -1100,6 +1117,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onNeedMpv(track: TrackItem) {
+        if (!com.mooncast.app.BuildConfig.TV_HAS_MPV) {
+            Toast.makeText(this, "该音轨需要 MPV 内核，低配包请切换普通音轨", Toast.LENGTH_SHORT).show()
+            return
+        }
         pendingSelectTrack = track
         if (engine?.kernel != PlayerKernel.MPV) {
             initEngine(PlayerKernel.MPV)
@@ -1257,9 +1278,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val labels = mutableListOf<String>()
         val urls = mutableListOf<String>()
         val keys = mutableListOf<String>()
-        val origDirect = info?.original?.directUrl?.takeIf { it.startsWith("http") }.orEmpty()
+        val orig = info?.original
+        val origDirect = orig?.directUrl?.takeIf { it.startsWith("http") }.orEmpty()
         val origUrl = origDirect.ifBlank {
-            info?.original?.stream302Url?.ifBlank { info.original.url }.orEmpty()
+            orig?.stream302Url?.ifBlank { orig.url }.orEmpty()
         }
         if (origUrl.isNotEmpty()) {
             labels += if (origDirect.isNotBlank()) "原画直连 (PC 高速)" else "原画直连 (TV 302)"

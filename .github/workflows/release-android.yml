@@ -11,12 +11,15 @@ on:
         required: false
         type: string
       flavor:
-        description: '构建目标（当前仅发布手机端 mobile；TV 端已暂停发布，源码保留）'
+        description: '构建目标：mobile 手机端；tv-low 低配 TV（Android 5+ / 32 位）；tv-high 高配 TV（Android 8+ / 64 位）；tv-all 两个 TV 包一起打'
         required: true
         default: 'mobile'
         type: choice
         options:
           - mobile
+          - tv-low
+          - tv-high
+          - tv-all
       dry_run:
         description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
         required: true
@@ -96,13 +99,30 @@ jobs:
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
           MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          FLAVOR: ${{ steps.resolve.outputs.flavor }}
         run: |
           set -euo pipefail
-          TASKS=":core:testDebugUnitTest :player:testDebugUnitTest :mobile-app:testDebugUnitTest"
+          TASKS=":core:testDebugUnitTest :player:testDebugUnitTest"
+          case "$FLAVOR" in
+            mobile)  TASKS="$TASKS :mobile-app:testDebugUnitTest" ;;
+            tv-low)  TASKS="$TASKS :tv-app:testLowDebugUnitTest" ;;
+            tv-high) TASKS="$TASKS :tv-app:testHighDebugUnitTest" ;;
+            tv-all)  TASKS="$TASKS :tv-app:testLowDebugUnitTest :tv-app:testHighDebugUnitTest" ;;
+          esac
           if [ -f keystore.properties ]; then
-            TASKS="$TASKS :mobile-app:assembleRelease"
+            case "$FLAVOR" in
+              mobile)  TASKS="$TASKS :mobile-app:assembleRelease" ;;
+              tv-low)  TASKS="$TASKS :tv-app:assembleLowRelease" ;;
+              tv-high) TASKS="$TASKS :tv-app:assembleHighRelease" ;;
+              tv-all)  TASKS="$TASKS :tv-app:assembleLowRelease :tv-app:assembleHighRelease" ;;
+            esac
           else
-            TASKS="$TASKS :mobile-app:assembleDebug"
+            case "$FLAVOR" in
+              mobile)  TASKS="$TASKS :mobile-app:assembleDebug" ;;
+              tv-low)  TASKS="$TASKS :tv-app:assembleLowDebug" ;;
+              tv-high) TASKS="$TASKS :tv-app:assembleHighDebug" ;;
+              tv-all)  TASKS="$TASKS :tv-app:assembleLowDebug :tv-app:assembleHighDebug" ;;
+            esac
           fi
           ./gradlew $TASKS --no-daemon
 
@@ -112,26 +132,43 @@ jobs:
         run: rm -f release.jks keystore.properties
 
       - name: Collect APKs
+        env:
+          FLAVOR: ${{ steps.resolve.outputs.flavor }}
         run: |
           set -euo pipefail
           V="${{ steps.resolve.outputs.version }}"
           mkdir -p android-assets
-          for pair in \
-            "android/mobile-app/build/outputs/apk/release/mobile-app-release.apk:mooncast-mobile-v${V}.apk" \
-            "android/mobile-app/build/outputs/apk/debug/mobile-app-debug.apk:mooncast-mobile-v${V}-debug.apk"; do
-            SRC="${pair%%:*}"
-            DEST="${pair##*:}"
-            if [ -f "$SRC" ]; then
-              cp -v "$SRC" "android-assets/$DEST"
-            fi
-          done
+          copy_apk() {
+            SRC="$1"; DEST="$2"
+            if [ -f "$SRC" ]; then cp -v "$SRC" "android-assets/$DEST"; fi
+          }
+          case "$FLAVOR" in
+            mobile)
+              copy_apk "android/mobile-app/build/outputs/apk/release/mobile-app-release.apk" "mooncast-mobile-v${V}.apk"
+              copy_apk "android/mobile-app/build/outputs/apk/debug/mobile-app-debug.apk" "mooncast-mobile-v${V}-debug.apk"
+              ;;
+            tv-low)
+              copy_apk "android/tv-app/build/outputs/apk/low/release/tv-app-low-release.apk" "mooncast-tv-v${V}-low-android5-arm32.apk"
+              copy_apk "android/tv-app/build/outputs/apk/low/debug/tv-app-low-debug.apk" "mooncast-tv-v${V}-low-android5-arm32-debug.apk"
+              ;;
+            tv-high)
+              copy_apk "android/tv-app/build/outputs/apk/high/release/tv-app-high-release.apk" "mooncast-tv-v${V}-high-android8-arm64.apk"
+              copy_apk "android/tv-app/build/outputs/apk/high/debug/tv-app-high-debug.apk" "mooncast-tv-v${V}-high-android8-arm64-debug.apk"
+              ;;
+            tv-all)
+              copy_apk "android/tv-app/build/outputs/apk/low/release/tv-app-low-release.apk" "mooncast-tv-v${V}-low-android5-arm32.apk"
+              copy_apk "android/tv-app/build/outputs/apk/low/debug/tv-app-low-debug.apk" "mooncast-tv-v${V}-low-android5-arm32-debug.apk"
+              copy_apk "android/tv-app/build/outputs/apk/high/release/tv-app-high-release.apk" "mooncast-tv-v${V}-high-android8-arm64.apk"
+              copy_apk "android/tv-app/build/outputs/apk/high/debug/tv-app-high-debug.apk" "mooncast-tv-v${V}-high-android8-arm64-debug.apk"
+              ;;
+          esac
           ls -lh android-assets/
 
       - name: Upload Android Dry-Run Artifact
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         uses: actions/upload-artifact@v4
         with:
-          name: android-dryrun-v${{ steps.resolve.outputs.version }}
+          name: android-dryrun-${{ steps.resolve.outputs.flavor }}-v${{ steps.resolve.outputs.version }}
           path: android-assets/*
           retention-days: 3
 

@@ -54,7 +54,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 21
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
         buildConfigField("String", "DEFAULT_SUB_URL", "\"${escapeBuildConfig(defaultSubUrl)}\"")

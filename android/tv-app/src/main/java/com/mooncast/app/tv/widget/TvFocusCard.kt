@@ -1,6 +1,7 @@
 package com.mooncast.app.tv.widget
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.KeyEvent
@@ -34,7 +35,20 @@ class TvFocusCard @JvmOverloads constructor(
         clipToPadding = false
         clipChildren = false
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-        foreground = rim
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            foreground = rim
+        } else {
+            // API 21/22 没有 View.setForeground，改为在 draw() 里手动叠加焦点描边
+            rim.callback = this
+        }
+    }
+
+    override fun draw(canvas: Canvas) {
+        super.draw(canvas)
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) {
+            rim.setBounds(0, 0, width, height)
+            rim.draw(canvas)
+        }
     }
 
     /** 整行宽卡片（如搜片结果）不能横向放大，否则左右会被屏幕裁掉。 */

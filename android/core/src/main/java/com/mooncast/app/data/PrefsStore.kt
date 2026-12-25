@@ -26,6 +26,9 @@ class PrefsStore(context: Context) {
     private val securePrefs: SharedPreferences = createSecurePrefs(appContext, plainPrefs)
 
     private fun createSecurePrefs(ctx: Context, fallback: SharedPreferences): SharedPreferences {
+        // Android 5.x（API 21/22）上 Android Keystore AES-GCM 支持不完整，
+        // 直接退回普通 SharedPreferences，避免旧电视首次启动因加密初始化失败。
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) return fallback
         return try {
             val masterKey = MasterKey.Builder(ctx)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)

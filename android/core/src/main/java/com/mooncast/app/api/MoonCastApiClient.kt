@@ -241,6 +241,32 @@ class MoonCastApiClient(
         }
     }
 
+    /**
+     * 分享直存收藏：把指定分享目录下的文件转存到当前用户的夸克影库并刮削。
+     * 供 TV 端搜索目录页的「收藏到影库」使用；手机端未调用，不影响现有逻辑。
+     */
+    suspend fun collectShareDirect(
+        shareUrl: String,
+        sharePwd: String = "",
+        fileIds: List<String>,
+        title: String,
+        mediaType: String = "",
+        enableTracking: Boolean = false,
+        timeoutSeconds: Long = 120L
+    ): MediaItem? = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("share_url", shareUrl)
+            put("share_pwd", sharePwd)
+            put("file_ids", JSONArray(fileIds))
+            put("title", title)
+            if (mediaType.isNotBlank()) put("media_type", mediaType)
+            if (enableTracking) put("enable_tracking", true)
+        }
+        val obj = requestJson("POST", "/api/v1/share/collect", body, timeoutSeconds) as? JSONObject
+            ?: JSONObject()
+        obj.optJSONObject("media_item")?.let { parseMediaItem(it) }
+    }
+
     suspend fun listLibrary(type: String = "all", query: String = ""): List<MediaItem> =
         withContext(Dispatchers.IO) {
             val arr = requestJson(

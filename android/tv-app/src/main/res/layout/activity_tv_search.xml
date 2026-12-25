@@ -289,6 +289,21 @@
                         android:text="@string/tv_search_mode_number"
                         android:textColor="@color/tv_search_segment_label"
                         android:textSize="@dimen/tv_search_segment_text_size" />
+                    <TextView
+                        android:id="@+id/search_tab_phone"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="@dimen/tv_search_segment_gap"
+                        android:layout_weight="1.25"
+                        android:background="@drawable/bg_tv_search_segment"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:singleLine="true"
+                        android:text="@string/tv_search_mode_phone"
+                        android:textColor="@color/tv_search_segment_label"
+                        android:textSize="@dimen/tv_search_segment_text_size" />
                 </LinearLayout>
 
                 <Space
@@ -528,6 +543,15 @@
                 android:visibility="gone">
 
                 <Button
+                    android:id="@+id/search_dir_collect"
+                    style="@style/Tv.SecondaryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/tv_small_gap"
+                    android:text="@string/tv_search_dir_collect"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/search_dir_retry"
                     style="@style/Tv.SecondaryButton"
                     android:layout_width="wrap_content"
@@ -550,6 +574,84 @@
                 android:text="@string/tv_search_dir_hint"
                 android:textColor="@color/tv_text_hint"
                 android:textSize="@dimen/tv_search_hint_size" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 手机扫码输入浮层：手机在局域网内打开页面输入并推送关键词 -->
+    <LinearLayout
+        android:id="@+id/search_qr_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#E60A0F17"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_tv_card"
+            android:gravity="center_horizontal"
+            android:minWidth="@dimen/tv_login_card_width"
+            android:orientation="vertical"
+            android:padding="@dimen/tv_search_dir_padding">
+
+            <TextView
+                android:id="@+id/search_qr_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_search_phone_title"
+                android:textColor="@color/tv_text"
+                android:textSize="@dimen/tv_search_dir_title_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_small_gap"
+                android:gravity="center"
+                android:text="@string/tv_search_phone_hint"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="@dimen/tv_search_hint_size" />
+
+            <ImageView
+                android:id="@+id/search_qr_image"
+                android:layout_width="@dimen/tv_pairing_qr_size"
+                android:layout_height="@dimen/tv_pairing_qr_size"
+                android:layout_marginTop="@dimen/tv_medium_gap"
+                android:background="@drawable/bg_tv_qr_frame"
+                android:contentDescription="@string/tv_search_phone_title"
+                android:padding="@dimen/tv_small_gap"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/search_qr_url"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_small_gap"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="@dimen/tv_search_hint_size" />
+
+            <TextView
+                android:id="@+id/search_qr_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_small_gap"
+                android:gravity="center"
+                android:textColor="@color/tv_accent"
+                android:textSize="@dimen/tv_search_hint_size" />
+
+            <Button
+                android:id="@+id/search_qr_close"
+                style="@style/Tv.SecondaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_medium_gap"
+                android:text="@string/tv_search_phone_close" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

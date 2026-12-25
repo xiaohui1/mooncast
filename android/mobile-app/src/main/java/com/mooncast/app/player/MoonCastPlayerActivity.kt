@@ -1116,9 +1116,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val labels = mutableListOf<String>()
         val urls = mutableListOf<String>()
         val keys = mutableListOf<String>()
-        val origDirect = info?.original?.directUrl?.takeIf { it.startsWith("http") }.orEmpty()
+        val orig = info?.original
+        val origDirect = orig?.directUrl?.takeIf { it.startsWith("http") }.orEmpty()
         val origUrl = origDirect.ifBlank {
-            info?.original?.stream302Url?.ifBlank { info.original.url }.orEmpty()
+            orig?.stream302Url?.ifBlank { orig.url }.orEmpty()
         }
         if (origUrl.isNotEmpty()) {
             labels += if (origDirect.isNotBlank()) "原画直连 (PC 高速)" else "原画直连 (302)"

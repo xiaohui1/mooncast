@@ -8,7 +8,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 21
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -40,11 +40,11 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    api("androidx.media3:media3-exoplayer:1.5.1")
+    api("androidx.media3:media3-exoplayer-hls:1.5.1")
+    api("androidx.media3:media3-exoplayer-dash:1.5.1")
+    api("androidx.media3:media3-ui:1.5.1")
+    api("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
     implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

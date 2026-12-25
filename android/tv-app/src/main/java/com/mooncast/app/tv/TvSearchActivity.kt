@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.leanback.widget.HorizontalGridView
@@ -38,6 +39,10 @@ import kotlin.math.abs
  */
 class TvSearchActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.mooncast.app.tv.TvDisplayScale.wrap(newBase))
+    }
+
     private val services by lazy { tvServices() }
 
     private lateinit var screen: View
@@ -51,6 +56,7 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var candidate: TextView
     private lateinit var segments: View
     private lateinit var tabs: List<TextView>
+    private lateinit var phoneTab: TextView
     private lateinit var bar: View
     private lateinit var barTag: TextView
     private lateinit var barHint: TextView
@@ -72,7 +78,19 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var dirActions: View
     private lateinit var dirRetry: Button
     private lateinit var dirPlay: Button
+    private lateinit var dirCollect: Button
     private var dirJob: Job? = null
+    private var collectingDir = false
+    private var dirGridBaseHeight = 0
+
+    private lateinit var qrOverlay: View
+    private lateinit var qrImage: ImageView
+    private lateinit var qrUrl: TextView
+    private lateinit var qrStatus: TextView
+    private lateinit var qrClose: Button
+    private var inputServer: TvInputServer? = null
+    @Volatile
+    private var pageResumed = false
 
     private val dirAdapter = TvDirAdapter { file ->
         val item = dirItem ?: return@TvDirAdapter
@@ -145,7 +163,16 @@ class TvSearchActivity : AppCompatActivity() {
         tabs.forEachIndexed { index, tab ->
             tab.setOnClickListener { switchMode(TAB_MODES[index]) }
         }
+        phoneTab = findViewById(R.id.search_tab_phone)
+        phoneTab.setOnClickListener { showQrInput() }
         selectTab(1)
+
+        qrOverlay = findViewById(R.id.search_qr_overlay)
+        qrImage = findViewById(R.id.search_qr_image)
+        qrUrl = findViewById(R.id.search_qr_url)
+        qrStatus = findViewById(R.id.search_qr_status)
+        qrClose = findViewById(R.id.search_qr_close)
+        qrClose.setOnClickListener { hideQrInput(stopServer = true, restoreFocus = true) }
 
         dirOverlay = findViewById(R.id.search_dir_overlay)
         dirTitle = findViewById(R.id.search_dir_title)
@@ -154,8 +181,11 @@ class TvSearchActivity : AppCompatActivity() {
         dirActions = findViewById(R.id.search_dir_actions)
         dirRetry = findViewById(R.id.search_dir_retry)
         dirPlay = findViewById(R.id.search_dir_play)
+        dirCollect = findViewById(R.id.search_dir_collect)
         dirRetry.setOnClickListener { dirItem?.let(::showDirectory) }
         dirPlay.setOnClickListener { dirItem?.let { startFromDirectory(null, it) } }
+        dirCollect.setOnClickListener { collectCurrentDirectory() }
+        dirGridBaseHeight = dirGrid.layoutParams.height
         TvFocus.setupLeanbackGrid(dirGrid, 1)
         dirGrid.adapter = dirAdapter
 
@@ -215,6 +245,28 @@ class TvSearchActivity : AppCompatActivity() {
             } else {
                 keyboard.focusFirstKey()
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pageResumed = true
+    }
+
+    override fun onPause() {
+        pageResumed = false
+        super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 离开搜索页（含退到后台）立刻失效二维码会话，后台不再接受手机推送
+        inputServer?.onSessionExpired = null
+        inputServer?.stop()
+        inputServer = null
+        if (::qrOverlay.isInitialized && qrOverlay.visibility == View.VISIBLE) {
+            qrOverlay.visibility = View.GONE
+            (qrOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
     }
 
@@ -377,6 +429,77 @@ class TvSearchActivity : AppCompatActivity() {
 
     private fun selectTab(index: Int) {
         tabs.forEachIndexed { i, tab -> tab.isSelected = i == index }
+        if (::phoneTab.isInitialized) phoneTab.isSelected = false
+    }
+
+    // ---- 手机扫码输入 ----
+
+    private fun showQrInput() {
+        if (::qrOverlay.isInitialized && qrOverlay.visibility == View.VISIBLE) return
+        val existing = inputServer
+        val server = if (existing != null && existing.isRunning) {
+            existing
+        } else {
+            TvInputServer(applicationContext) { text ->
+                val clean = text.trim()
+                when {
+                    clean.isEmpty() -> TvPushResult(false, "输入内容为空，请返回重新输入")
+                    !pageResumed -> TvPushResult(false, "电视搜索页已离开，请回到电视重新打开二维码")
+                    else -> {
+                        runOnUiThread {
+                            if (pageResumed && !isFinishing && !isDestroyed) {
+                                hideQrInput(stopServer = false, restoreFocus = false)
+                                pendingAutoFocusResults = true
+                                searchFor(clean)
+                                showToast(getString(R.string.tv_search_phone_received, clean))
+                            }
+                        }
+                        TvPushResult(true, "已推送到电视：$clean")
+                    }
+                }
+            }.also { inputServer = it }
+        }
+        server.onSessionExpired = {
+            runOnUiThread {
+                if (inputServer === server && !isFinishing && !isDestroyed) {
+                    val wasVisible = ::qrOverlay.isInitialized && qrOverlay.visibility == View.VISIBLE
+                    hideQrInput(stopServer = true, restoreFocus = wasVisible)
+                    if (wasVisible) showToast(getString(R.string.tv_search_phone_expired))
+                }
+            }
+        }
+
+        qrStatus.text = getString(R.string.tv_search_phone_starting)
+        qrUrl.text = ""
+        qrImage.setImageDrawable(null)
+        // 允许子控件（关闭按钮）获焦，否则遥控器无法选中「关闭」
+        (qrOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        qrOverlay.visibility = View.VISIBLE
+        qrOverlay.requestFocus()
+        qrClose.post { if (qrOverlay.visibility == View.VISIBLE) qrClose.requestFocus() }
+
+        val url = server.start()
+        if (url.isNullOrBlank()) {
+            qrStatus.text = getString(R.string.tv_search_phone_error)
+            return
+        }
+        qrUrl.text = url
+        qrStatus.text = getString(R.string.tv_search_phone_waiting)
+        qrImage.setImageBitmap(QrCodeGenerator.generateBitmap(url, 480))
+    }
+
+    private fun hideQrInput(stopServer: Boolean, restoreFocus: Boolean) {
+        if (!::qrOverlay.isInitialized) return
+        qrOverlay.visibility = View.GONE
+        (qrOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        if (stopServer) {
+            inputServer?.onSessionExpired = null
+            inputServer?.stop()
+            inputServer = null
+        }
+        if (restoreFocus) {
+            phoneTab.post { phoneTab.requestFocus() }
+        }
     }
 
     // ---- 输入与联想 ----
@@ -673,6 +796,10 @@ class TvSearchActivity : AppCompatActivity() {
         candidate.nextFocusDownId = firstKey
         tabs.forEach { it.nextFocusDownId = firstKey }
         tab.nextFocusUpId = if (candidateVisible) candidate.id else field.id
+        if (::phoneTab.isInitialized) {
+            phoneTab.nextFocusDownId = firstKey
+            phoneTab.nextFocusUpId = if (candidateVisible) candidate.id else field.id
+        }
         chips.nextFocusUpId = View.NO_ID
         chips.nextFocusDownId = results.id
         results.nextFocusUpId = if (chipVisible) chips.id else firstKey
@@ -702,6 +829,9 @@ class TvSearchActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (qrOverlay.visibility == View.VISIBLE) {
+            return super.dispatchKeyEvent(event)
+        }
         if (dirOverlay.visibility == View.VISIBLE) {
             if (handleDirectoryKey(event)) return true
             return super.dispatchKeyEvent(event)
@@ -712,10 +842,10 @@ class TvSearchActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (cur != null && isInside(cur, leftPanel)) {
                         val inKeyboard = keyboard.rowIndexOf(cur) >= 0
-                        val isTab = tabs.contains(cur)
+                        val isTab = tabs.contains(cur) || cur === phoneTab
                         // 只有键盘最右列 / 最后一个分段才跨栏，否则交给默认右移
                         val atEdge = when {
-                            isTab -> cur === tabs.lastOrNull()
+                            isTab -> cur === phoneTab
                             inKeyboard -> (cur.x + cur.width / 2f) > keyboard.width * 0.78f
                             else -> true
                         }
@@ -751,7 +881,7 @@ class TvSearchActivity : AppCompatActivity() {
             field.requestFocus()
             return true
         }
-        if (tabs.contains(cur)) {
+        if (tabs.contains(cur) || cur === phoneTab) {
             if (candidate.visibility == View.VISIBLE) candidate.requestFocus() else field.requestFocus()
             return true
         }
@@ -784,7 +914,7 @@ class TvSearchActivity : AppCompatActivity() {
             keyboard.focusFirstKey()
             return true
         }
-        if (tabs.contains(cur)) {
+        if (tabs.contains(cur) || cur === phoneTab) {
             keyboard.focusFirstKey()
             return true
         }
@@ -832,7 +962,14 @@ class TvSearchActivity : AppCompatActivity() {
         dirStatus.text = "正在读取目录…"
         dirStatus.visibility = View.VISIBLE
         dirGrid.visibility = View.GONE
+        if (dirGridBaseHeight > 0) {
+            dirGrid.layoutParams = dirGrid.layoutParams.apply { height = dirGridBaseHeight }
+        }
         dirActions.visibility = View.GONE
+        dirCollect.visibility = View.GONE
+        dirCollect.isEnabled = true
+        dirCollect.text = getString(R.string.tv_search_dir_collect)
+        collectingDir = false
         (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         dirOverlay.visibility = View.VISIBLE
         dirOverlay.requestFocus()
@@ -861,12 +998,27 @@ class TvSearchActivity : AppCompatActivity() {
                 val reason = lastError?.message?.takeIf { it.isNotBlank() }
                     ?: "分享中未找到可播放的视频文件"
                 dirStatus.text = "目录读取失败：$reason\n可重试，或直接播放默认视频"
+                dirRetry.visibility = View.VISIBLE
+                dirCollect.visibility = View.GONE
                 dirActions.visibility = View.VISIBLE
                 (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 dirRetry.requestFocus()
             } else {
                 dirStatus.text = "共 ${videos.size} 个文件 · 方向键选择，确认播放"
                 dirGrid.visibility = View.VISIBLE
+                // 底部多了收藏/播放操作行：把网格等比让出高度，避免小屏上卡片底部被挤出屏幕
+                val reserve = if (dirGridBaseHeight > 0) {
+                    resources.getDimensionPixelSize(R.dimen.tv_primary_min_height) +
+                        resources.getDimensionPixelSize(R.dimen.tv_small_gap)
+                } else 0
+                dirGrid.layoutParams = dirGrid.layoutParams.apply {
+                    height = if (dirGridBaseHeight > 0) {
+                        (dirGridBaseHeight - reserve).coerceAtLeast(120)
+                    } else height
+                }
+                dirRetry.visibility = View.GONE
+                dirCollect.visibility = View.VISIBLE
+                dirActions.visibility = View.VISIBLE
                 (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 dirAdapter.submit(videos) {
                     if (dirItem === item && dirOverlay.visibility == View.VISIBLE) {
@@ -899,15 +1051,36 @@ class TvSearchActivity : AppCompatActivity() {
     }
 
     private fun handleDirectoryKey(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && dirAdapter.itemCount > 0 && dirGrid.visibility == View.VISIBLE) {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val cur = currentFocus
+        if (cur === dirCollect || cur === dirPlay || cur === dirRetry) {
+            // 操作行里按上回目录最后一项；左右交给系统在按钮间移动
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && dirAdapter.itemCount > 0) {
+                focusDirFile(dirAdapter.itemCount - 1)
+                return true
+            }
+            return false
+        }
+        if (dirAdapter.itemCount > 0 && dirGrid.visibility == View.VISIBLE) {
             val pos = dirPosition()
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                KeyEvent.KEYCODE_DPAD_UP -> {
                     if (pos < 0) {
-                        focusDirFile(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) dirAdapter.itemCount - 1 else 0)
+                        focusDirFile(dirAdapter.itemCount - 1)
                     } else {
-                        val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
-                        focusDirFile((pos + step).coerceIn(0, dirAdapter.itemCount - 1))
+                        focusDirFile((pos - 1 + dirAdapter.itemCount) % dirAdapter.itemCount)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (pos < 0) {
+                        focusDirFile(0)
+                    } else if (pos >= dirAdapter.itemCount - 1) {
+                        // 最后一项再往下：进入收藏 / 直接播放操作行
+                        val action = if (dirCollect.visibility == View.VISIBLE) dirCollect else dirPlay
+                        action.requestFocus()
+                    } else {
+                        focusDirFile(pos + 1)
                     }
                     return true
                 }
@@ -924,6 +1097,46 @@ class TvSearchActivity : AppCompatActivity() {
             }
         }
         return false
+    }
+
+    private fun collectCurrentDirectory() {
+        val item = dirItem ?: return
+        if (collectingDir) return
+        val videos = dirFiles.filter { it.isVideo }
+        if (videos.isEmpty()) {
+            showToast("目录内没有可收藏的视频")
+            return
+        }
+        collectingDir = true
+        dirCollect.isEnabled = false
+        dirCollect.text = getString(R.string.tv_search_dir_collecting)
+        dirStatus.text = "正在转存到夸克影库并刮削，请稍候…"
+        lifecycleScope.launch {
+            runCatching {
+                services.api.collectShareDirect(
+                    shareUrl = item.url,
+                    sharePwd = item.password,
+                    fileIds = videos.map { it.fid },
+                    title = item.title,
+                    // 不显式传 media_type：由服务端按文件名/集号推断（单集 S02E03 也能识别为剧集）
+                    enableTracking = false,
+                    timeoutSeconds = 120L
+                )
+            }.onSuccess { media ->
+                if (dirItem !== item) return@onSuccess
+                val name = media?.title?.ifBlank { item.title } ?: item.title
+                dirCollect.text = getString(R.string.tv_search_dir_collected)
+                dirStatus.text = "已收藏到影库：$name"
+                showToast("已收藏到影库：$name")
+            }.onFailure { err ->
+                if (dirItem !== item) return@onFailure
+                dirCollect.isEnabled = true
+                dirCollect.text = getString(R.string.tv_search_dir_collect)
+                dirStatus.text = "收藏失败：${err.message ?: "未知错误"}"
+                showToast("收藏失败：${err.message ?: "未知错误"}")
+            }
+            if (dirItem === item) collectingDir = false
+        }
     }
 
     private fun hideDirectory() {
@@ -956,6 +1169,10 @@ class TvSearchActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (qrOverlay.visibility == View.VISIBLE) {
+            hideQrInput(stopServer = true, restoreFocus = true)
+            return
+        }
         if (dirOverlay.visibility == View.VISIBLE) {
             hideDirectory()
             return
@@ -964,6 +1181,9 @@ class TvSearchActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        inputServer?.onSessionExpired = null
+        inputServer?.stop()
+        inputServer = null
         TvTitleIndex.onChanged = null
         suggestJob?.cancel()
         dirJob?.cancel()
