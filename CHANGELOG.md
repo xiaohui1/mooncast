@@ -1,5 +1,30 @@
 # 更新日志
 
+## v1.6.9
+
+> **说明**：本版本发布 **服务端（Docker / 飞牛 FPK / Linux）** 与 **Android 端（手机端 + TV 低配/高配双包）**（Windows / macOS 桌面端保持 `v1.6.6` 不变，无需重新安装）。
+>
+> **🙏 社区致谢**：特别感谢社区贡献者 [@gaoxianglyx](https://github.com/gaoxianglyx) 在本版本中贡献的 **3 个高质量 PR**（[#9](https://github.com/xiaohui1/mooncast/pull/9)、[#10](https://github.com/xiaohui1/mooncast/pull/10)、[#12](https://github.com/xiaohui1/mooncast/pull/12)），为月映带来了追更自动找源、TV 端片头片尾跳过、Android 5+ 低配老电视兼容与手机扫码输词搜索等重磅能力！
+>
+> **📺 关于 Android TV 端**：依托本次 Android 多模块彻底隔离重构与社区贡献，Android TV 端以「**低配版（Android 5+ arm32）+ 高配版（Android 8+ arm64）**」双包形式回归提供。TV 端机型与遥控器生态差异较大，后续使用过程中如遇到任何兼容性或交互 Bug，欢迎直接前往 [GitHub Issues](https://github.com/xiaohui1/mooncast/issues) 提交反馈（建议附上电视型号、安卓版本与复现步骤），我们将联合社区持续排查优化。
+
+1. **Web 静态资源分级缓存与跨版本无感更新自愈（直连源站提速省带宽）**：
+   - `index.html` 与全部 SPA 前端路由统一返回 `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache`，确保发版后第一时间拿到最新入口；
+   - Vite 带内容哈希的 `/assets/*` JS/CSS 资源返回 `Cache-Control: public, max-age=31536000, immutable`，直连家庭 NAS（关闭 CDN 代理）时二次刷新直接秒读浏览器本地缓存，零重复传输；
+   - 根目录无哈希静态文件（如 `favicon.svg`）启用 `max-age=3600` + 启动预计算 `ETag`（支持 `304 Not Modified`）；缺失的 `/assets/*` 严格返回 `404 Not Found`（禁止回退输出 `index.html` 引发 MIME 错误），并补齐静态资源 `HEAD` 请求支持；
+   - 前端新增 `vite:preloadError` 监听与 60 秒单次防循环重载兜底，老标签页跨版本点击懒加载模块时自动刷新平滑切换至新版。
+2. **新增「追更源失效自动找新源」功能并加固风控保护（感谢 [@gaoxianglyx](https://github.com/gaoxianglyx) · PR #10）**：
+   - 追更任务原分享链接失效时，可按剧名自动通过 PanSou 搜索新源，校验标题与季号后自动换源并仅增量补齐缺失集数进原夸克目录（已有文件不动，换源失败自动回滚原配置并写明原因）；
+   - Web 追更页新增 **「源失效自动找源（实验性）」** 开关；结合夸克风控策略，该开关**默认关闭**由管理员按需手动开启，并在候选探测与换源循环中命中限流/风控错误码时立即中断止损。
+3. **Android 工程四模块彻底隔离重构与三路独立 CI 流水线**：
+   - 将原 `mobile` / `tv` 混合工程拆分为 `core`、`player`、`mobile-app`、`tv-app` 四个物理隔离模块，手机端与 TV 端各自独立打包、互不影响；
+   - 将 GitHub Actions 安卓构建拆分为 **手机端**、**TV 低配版（Android 5+）**、**TV 高配版（Android 8+）** 三条独立发布流水线，支持按端独立演练测试与发布。
+4. **Android TV 端全面升级：Android 5+ 双包兼容、片头片尾自动跳过与手机扫码输词（感谢 [@gaoxianglyx](https://github.com/gaoxianglyx) · PR #9、PR #12）**：
+   - **高低配双包兼容老电视**：新增 `low` 低配包（Android 5.0+、`armeabi-v7a`、纯 Exo + Media3 FFmpeg 解码，约 4.4 MB）与 `high` 高配包（Android 8.0+、`arm64-v8a`、保留 MPV 内核，约 15.2 MB），OTA 更新按 `tv_low` / `tv_high` 通道分流避免装错 ABI；
+   - **片头 / 片尾自动跳过**：TV 播放器操作栏新增「设片头 / 设片尾 / 清片头尾」按钮，支持片头到点自动跳过与片尾自动切下一集，登录后自动与服务端 `/api/v1/skipmarks` 同步；
+   - **拼音全版本兼容与手机扫码输入**：拼音索引切换至 `pinyin4j`（Android 5+ 全兼容且支持多音字）；搜索页新增「手机」扫码输词入口（带会话令牌鉴权与离开自动失效），解决遥控器打字痛点；
+   - **收藏与界面体验修复**：搜索目录浮层新增「收藏到影库」，搜索播放历史改为稳定 `share:` 键去重并复用片头片尾；新增 `TvDisplayScale` 解决窄屏高 DPI 缩放错位与顶栏文字换行问题。
+
 ## v1.6.8
 
 > **说明**：本版本为 **纯服务端更新**（Android 手机端保持 `v1.6.3`，Windows / macOS 桌面端保持 `v1.6.6` 不变，无需重新安装客户端；Android TV 端已暂停维护并下架安装包，仓库暂保留源码）。
