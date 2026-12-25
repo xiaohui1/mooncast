@@ -204,8 +204,8 @@ func TestSettingsAndTrackScheduleEndpoints(t *testing.T) {
 	if !schedGet.Data.Enabled {
 		t.Fatalf("expected default track schedule enabled=true")
 	}
-	if !schedGet.Data.AutoFind {
-		t.Fatalf("expected default track auto_find=true")
+	if schedGet.Data.AutoFind {
+		t.Fatalf("expected default track auto_find=false")
 	}
 
 	rec = doJSONReq(router, http.MethodPut, "/api/v1/subscriptions/schedule", userTok, `{"schedules":[{"mode":"daily","time":"04:30"}]}`)

@@ -45,7 +45,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     { mode: 'daily', days: [], time: '03:00' },
   ]);
   const [scheduleEnabled, setScheduleEnabled] = useState(true);
-  const [autoFind, setAutoFind] = useState(true);
+  const [autoFind, setAutoFind] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [runningAll, setRunningAll] = useState(false);
@@ -89,7 +89,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
         setSchedules(schedRes.schedules);
       }
       setScheduleEnabled(schedRes?.enabled ?? true);
-      setAutoFind(schedRes?.auto_find ?? true);
+      setAutoFind(schedRes?.auto_find ?? false);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '加载追更看板失败', 'error');
     } finally {

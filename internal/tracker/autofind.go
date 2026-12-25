@@ -236,7 +236,7 @@ func (s *Scheduler) autoFindEnabled(ctx context.Context) bool {
 		return false
 	}
 	v = strings.ToLower(strings.TrimSpace(v))
-	return !(v == "0" || v == "false")
+	return v == "1" || v == "true"
 }
 
 func (s *Scheduler) autoFindRawNames(ctx context.Context, sub *database.TVSubscription) []string {
@@ -503,6 +503,13 @@ func (s *Scheduler) findReplacementCandidates(ctx context.Context, sub *database
 			shareTitle, _, _, items, ierr := s.quark.InspectShareFiles(inspectCtx, rawURL, strings.TrimSpace(item.Password))
 			cancel()
 			if ierr != nil {
+				if quark.IsRateLimitOrBanError(ierr) {
+					lastErr = ierr
+					if s.log != nil {
+						s.log.Warn("追更自动找源触发夸克限流，提前终止本轮候选探测", "sub_id", sub.ID, "url", rawURL, "err", ierr)
+					}
+					break
+				}
 				if IsDeadShareError(ierr) {
 					if marker, ok := s.searcher.(interface {
 						MarkLinkInvalid(rawURL, password, reason string)
@@ -550,6 +557,9 @@ func (s *Scheduler) findReplacementCandidates(ctx context.Context, sub *database
 			if s.log != nil {
 				s.log.Info("追更自动找源命中候选", "sub_id", sub.ID, "task", sub.TaskName, "url", rawURL, "title", item.Title, "new_episodes", missing, "videos", candState.videos)
 			}
+		}
+		if quark.IsRateLimitOrBanError(lastErr) {
+			break
 		}
 	}
 	return out, lastErr
@@ -698,7 +708,10 @@ func (s *Scheduler) tryProactiveAutoFind(ctx context.Context, sub *database.TVSu
 	if existing.parsedCount() == 0 {
 		return nil
 	}
-	cands, _ := s.findReplacementCandidates(ctx, sub, autoFindModeProactive, existing)
+	cands, findErr := s.findReplacementCandidates(ctx, sub, autoFindModeProactive, existing)
+	if quark.IsRateLimitOrBanError(findErr) {
+		return nil
+	}
 	for _, cand := range cands {
 		res, err := s.tryApplyAutoSource(ctx, sub, cand, true)
 		if err == nil && res != nil && res.AddedCount > 0 {
@@ -706,6 +719,9 @@ func (s *Scheduler) tryProactiveAutoFind(ctx context.Context, sub *database.TVSu
 				s.log.Info("追更无新增，已自动找到更新更全的新源并补更", "sub_id", sub.ID, "task", sub.TaskName, "url", cand.URL, "added", res.AddedCount)
 			}
 			return res
+		}
+		if quark.IsRateLimitOrBanError(err) {
+			break
 		}
 	}
 	return nil

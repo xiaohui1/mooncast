@@ -1374,7 +1374,7 @@ func isTrackScheduleEnabledVal(v string) bool {
 
 func isTrackAutoFindEnabledVal(v string) bool {
 	s := strings.TrimSpace(v)
-	return s != "0" && !strings.EqualFold(s, "false")
+	return s == "1" || strings.EqualFold(s, "true")
 }
 
 func (h *Handler) getTrackSchedule(w http.ResponseWriter, r *http.Request) {

@@ -2,7 +2,9 @@ package server
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -233,7 +235,8 @@ func NewRouter(h *Handler) http.Handler {
 	sub, err := fs.Sub(distFS, "dist")
 	if err == nil {
 		fileServer := http.FileServer(http.FS(sub))
-		r.Get("/*", func(w http.ResponseWriter, req *http.Request) {
+		etags := buildStaticETags(sub)
+		staticHandler := func(w http.ResponseWriter, req *http.Request) {
 			if strings.HasPrefix(req.URL.Path, "/api/") {
 				http.NotFound(w, req)
 				return
@@ -243,12 +246,35 @@ func NewRouter(h *Handler) http.Handler {
 				clean = "index.html"
 			}
 			w.Header().Set("Referrer-Policy", "no-referrer")
+			isAsset := strings.HasPrefix(clean, "assets/")
 			if f, err := sub.Open(clean); err == nil {
+				info, statErr := f.Stat()
 				_ = f.Close()
-				if clean == "index.html" {
-					w.Header().Set("Cache-Control", "no-cache")
+				if statErr == nil && !info.IsDir() {
+					switch {
+					case clean == "index.html":
+						w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+						w.Header().Set("Pragma", "no-cache")
+					case isAsset:
+						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					default:
+						w.Header().Set("Cache-Control", "public, max-age=3600")
+						if etag, ok := etags[clean]; ok {
+							w.Header().Set("ETag", etag)
+							if etagMatches(req.Header.Get("If-None-Match"), etag) {
+								w.WriteHeader(http.StatusNotModified)
+								return
+							}
+						}
+					}
+					fileServer.ServeHTTP(w, req)
+					return
 				}
-				fileServer.ServeHTTP(w, req)
+			}
+			// 缺失的哈希静态资源严禁回退返回 index.html，防止旧标签页把 HTML 当 JS 解析报 MIME 错误
+			if isAsset {
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, req)
 				return
 			}
 			idx, err := sub.Open("index.html")
@@ -258,9 +284,49 @@ func NewRouter(h *Handler) http.Handler {
 			}
 			defer idx.Close()
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+			if req.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			_, _ = io.Copy(w, idx)
-		})
+		}
+		r.Get("/*", staticHandler)
+		r.Head("/*", staticHandler)
 	}
 	return r
+}
+
+func buildStaticETags(sub fs.FS) map[string]string {
+	etags := make(map[string]string)
+	_ = fs.WalkDir(sub, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if p == "index.html" || strings.HasPrefix(p, "assets/") {
+			return nil
+		}
+		data, rerr := fs.ReadFile(sub, p)
+		if rerr != nil {
+			return nil
+		}
+		sum := sha256.Sum256(data)
+		etags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+		return nil
+	})
+	return etags
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if strings.TrimSpace(ifNoneMatch) == "" || etag == "" {
+		return false
+	}
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "*" || cand == etag || strings.TrimPrefix(cand, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }

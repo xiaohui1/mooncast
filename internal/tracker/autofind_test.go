@@ -85,6 +85,9 @@ func TestAutoHealDeadShareOnlyAddsMissingEpisodes(t *testing.T) {
 			{URL: "https://pan.quark.cn/s/newsrc", Title: "测试剧集 4K 更新至04集", Verified: true},
 		}},
 	}
+	if err := db.SetSetting(ctx, "track_auto_find_enabled", "1"); err != nil {
+		t.Fatalf("SetSetting failed: %v", err)
+	}
 	sched := NewScheduler(db, qClient, nil, nil)
 	sched.SetSourceSearcher(searcher)
 
@@ -169,6 +172,9 @@ func TestAutoHealDeadShareNoCandidateStatusAndToggle(t *testing.T) {
 		t.Fatalf("UpsertSubscription failed: %v", err)
 	}
 
+	if err := db.SetSetting(ctx, "track_auto_find_enabled", "1"); err != nil {
+		t.Fatalf("SetSetting failed: %v", err)
+	}
 	sched := NewScheduler(db, qClient, nil, nil)
 	sched.SetSourceSearcher(&staticSourceSearcher{out: &pansou.SearchOutput{}})
 	_, err = sched.RunOne(ctx, subID)

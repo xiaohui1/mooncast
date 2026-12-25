@@ -1,0 +1,2 @@
+-keep class com.mooncast.core.** { *; }
+-keep class com.mooncast.app.** { *; }

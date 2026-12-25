@@ -22,4 +22,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "MoonCast"
-include(":player", ":app")
+include(":core", ":player", ":mobile-app", ":tv-app")

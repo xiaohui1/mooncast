@@ -64,15 +64,4 @@
     <string name="player_info_stream">直链模式</string>
     <string name="player_info_kernel">内核</string>
     <string name="player_info_decode">解码</string>
-    <string name="player_skip_intro">设片头</string>
-    <string name="player_skip_outro">设片尾</string>
-    <string name="player_skip_clear">清片头尾</string>
-    <string name="player_skip_intro_label">片头 %1$s</string>
-    <string name="player_skip_outro_label">片尾 -%1$s</string>
-    <string name="player_skip_intro_set_toast">已设片头 %1$s</string>
-    <string name="player_skip_outro_set_toast">已设片尾：最后 %1$s</string>
-    <string name="player_skip_cleared_toast">已清除片头片尾</string>
-    <string name="player_skip_intro_done_hint">已跳过片头</string>
-    <string name="player_skip_outro_done_hint">已跳过片尾 · 下一集</string>
-    <string name="player_skip_no_duration">暂时无法获取视频时长</string>
 </resources>
