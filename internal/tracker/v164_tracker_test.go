@@ -54,6 +54,8 @@ type mockQuarkServer struct {
 	mu          sync.Mutex
 	shareDirs   map[string][]mockShareEntry
 	shareItems  map[string]mockShareEntry
+	deadShares  map[string]string
+	shareTitles map[string]string
 	cloudDirs   map[string][]mockCloudNode
 	taskResults map[string][]string
 	saveCalls   int
@@ -66,6 +68,8 @@ func newMockQuarkServer() *mockQuarkServer {
 	return &mockQuarkServer{
 		shareDirs:   make(map[string][]mockShareEntry),
 		shareItems:  make(map[string]mockShareEntry),
+		deadShares:  make(map[string]string),
+		shareTitles: make(map[string]string),
 		cloudDirs:   map[string][]mockCloudNode{"0": {}},
 		taskResults: make(map[string][]string),
 	}
@@ -92,10 +96,28 @@ func (m *mockQuarkServer) addCloudDir(pdirFID, fid, name string) {
 func (m *mockQuarkServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case "/1/clouddrive/share/sharepage/token":
+		var body struct {
+			PwdID string `json:"pwd_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		m.mu.Lock()
+		deadMsg, dead := m.deadShares[body.PwdID]
+		title := m.shareTitles[body.PwdID]
+		m.mu.Unlock()
+		if dead {
+			return mockJSONResp(map[string]any{
+				"status":  400,
+				"code":    41012,
+				"message": deadMsg,
+			}), nil
+		}
+		if title == "" {
+			title = "MockShow"
+		}
 		return mockJSONResp(map[string]any{
 			"status": 200,
 			"code":   0,
-			"data":   map[string]any{"stoken": "mock_stoken", "title": "MockShow"},
+			"data":   map[string]any{"stoken": "mock_stoken", "title": title},
 		}), nil
 
 	case "/1/clouddrive/share/sharepage/detail":

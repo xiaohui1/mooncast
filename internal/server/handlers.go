@@ -1372,8 +1372,14 @@ func isTrackScheduleEnabledVal(v string) bool {
 	return s != "0" && !strings.EqualFold(s, "false")
 }
 
+func isTrackAutoFindEnabledVal(v string) bool {
+	s := strings.TrimSpace(v)
+	return s != "0" && !strings.EqualFold(s, "false")
+}
+
 func (h *Handler) getTrackSchedule(w http.ResponseWriter, r *http.Request) {
 	enRaw, _ := h.db.GetSetting(r.Context(), "track_schedule_enabled")
+	autoRaw, _ := h.db.GetSetting(r.Context(), "track_auto_find_enabled")
 	raw, _ := h.db.GetSetting(r.Context(), "track_schedules_json")
 	var schedules []tracker.TrackSchedule
 	_ = json.Unmarshal([]byte(raw), &schedules)
@@ -1382,6 +1388,7 @@ func (h *Handler) getTrackSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":   isTrackScheduleEnabledVal(enRaw),
+		"auto_find": isTrackAutoFindEnabledVal(autoRaw),
 		"schedules": schedules,
 	})
 }
@@ -1395,6 +1402,7 @@ func (h *Handler) updateTrackSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Enabled   *bool                   `json:"enabled"`
+		AutoFind  *bool                   `json:"auto_find"`
 		Schedules []tracker.TrackSchedule `json:"schedules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1411,8 +1419,18 @@ func (h *Handler) updateTrackSchedule(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.AutoFind != nil {
+		val := "1"
+		if !*body.AutoFind {
+			val = "0"
+		}
+		if err := h.db.SetSetting(r.Context(), "track_auto_find_enabled", val); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
 	var clean []tracker.TrackSchedule
-	if len(body.Schedules) > 0 || body.Enabled == nil {
+	if len(body.Schedules) > 0 || (body.Enabled == nil && body.AutoFind == nil) {
 		for _, sc := range body.Schedules {
 			t := strings.TrimSpace(sc.Time)
 			if len(t) != 5 || t[2] != ':' {
@@ -1440,8 +1458,10 @@ func (h *Handler) updateTrackSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	enRaw, _ := h.db.GetSetting(r.Context(), "track_schedule_enabled")
+	autoRaw, _ := h.db.GetSetting(r.Context(), "track_auto_find_enabled")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":   isTrackScheduleEnabledVal(enRaw),
+		"auto_find": isTrackAutoFindEnabledVal(autoRaw),
 		"schedules": clean,
 	})
 }

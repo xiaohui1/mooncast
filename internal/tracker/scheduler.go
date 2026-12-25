@@ -342,10 +342,22 @@ type Scheduler struct {
 	quark   *quark.Client
 	scraper *scraper.Service
 	log     *slog.Logger
+
+	searcher       SourceSearcher
+	autoFindMu     sync.Mutex
+	autoFindRecent map[int64]time.Time
 }
 
 func NewScheduler(db *database.DB, q *quark.Client, sc *scraper.Service, log *slog.Logger) *Scheduler {
 	return &Scheduler{db: db, quark: q, scraper: sc, log: log}
+}
+
+// SetSourceSearcher 注入外部资源搜索器（PanSou），用于追更源失效或落后时自动找新源。
+func (s *Scheduler) SetSourceSearcher(searcher SourceSearcher) {
+	if s == nil {
+		return
+	}
+	s.searcher = searcher
 }
 
 type TrackSchedule struct {
@@ -370,7 +382,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				}
 				if s.shouldRunNow(ctx, now) {
 					lastSlot = slot
-					s.RunAllEnabled(ctx)
+					s.runAllEnabled(ctx, true)
 				}
 			}
 		}
@@ -429,7 +441,7 @@ func (s *Scheduler) RunAllEnabledForUser(ctx context.Context, userID int64) (int
 			continue
 		}
 		checked++
-		if res, rerr := s.RunOne(ctx, sub.ID); rerr == nil && res != nil {
+		if res, rerr := s.runOne(ctx, sub.ID, true, true); rerr == nil && res != nil {
 			totalAdded += res.AddedCount
 		} else if quark.IsRateLimitOrBanError(rerr) {
 			break
@@ -439,7 +451,11 @@ func (s *Scheduler) RunAllEnabledForUser(ctx context.Context, userID int64) (int
 }
 
 func (s *Scheduler) RunAllEnabled(ctx context.Context) {
-	if s.quark != nil {
+	s.runAllEnabled(ctx, true)
+}
+
+func (s *Scheduler) runAllEnabled(ctx context.Context, allowProactiveAutoFind bool) {
+	if s != nil && s.quark != nil {
 		if cb := s.quark.CircuitBreaker(); cb != nil && cb.IsOpen() {
 			return
 		}
@@ -462,7 +478,7 @@ func (s *Scheduler) RunAllEnabled(ctx context.Context) {
 				}
 			}
 		}
-		if _, rerr := s.RunOne(ctx, sub.ID); rerr != nil && quark.IsRateLimitOrBanError(rerr) {
+		if _, rerr := s.runOne(ctx, sub.ID, true, allowProactiveAutoFind); rerr != nil && quark.IsRateLimitOrBanError(rerr) {
 			break
 		}
 	}
@@ -475,6 +491,10 @@ type RunResult struct {
 }
 
 func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error) {
+	return s.runOne(ctx, subID, true, true)
+}
+
+func (s *Scheduler) runOne(ctx context.Context, subID int64, allowAutoFind, allowProactiveAutoFind bool) (*RunResult, error) {
 	sub, err := s.db.GetSubscription(ctx, subID)
 	if err != nil {
 		return nil, err
@@ -512,6 +532,14 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 	if err != nil {
 		sub.LastCheckAt = time.Now().Unix()
 		if IsDeadShareError(err) {
+			if allowAutoFind && s.searcher != nil && s.autoFindEnabled(ctx) {
+				if res, handled := s.autoHealDeadSource(ctx, sub, err); handled {
+					if res != nil {
+						return res, nil
+					}
+					return nil, fmt.Errorf("%w: %v", ErrShareInvalid, err)
+				}
+			}
 			sub.Enabled = false
 			sub.LastStatus = "源链接已失效，请换源续追"
 			_, _ = s.db.UpsertSubscription(ctx, sub)
@@ -718,6 +746,12 @@ func (s *Scheduler) RunOne(ctx context.Context, subID int64) (*RunResult, error)
 		sub.LastStatus = fmt.Sprintf("已是最新（%s）", time.Now().Format("01-02 15:04"))
 	}
 	_, _ = s.db.UpsertSubscription(ctx, sub)
+
+	if allowAutoFind && allowProactiveAutoFind && len(addedFiles) == 0 {
+		if res := s.tryProactiveAutoFind(ctx, sub); res != nil {
+			return res, nil
+		}
+	}
 
 	return &RunResult{
 		Subscription: sub,

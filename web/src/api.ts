@@ -296,15 +296,20 @@ export const api = {
   runAllSubscriptions: () =>
     request<{ checked: number; added_count: number }>('/api/v1/subscriptions/run-all', { method: 'POST' }),
   getTrackSchedule: () =>
-    request<{ schedules: TrackSchedule[]; enabled?: boolean }>('/api/v1/subscriptions/schedule'),
+    request<{ schedules: TrackSchedule[]; enabled?: boolean; auto_find?: boolean }>(
+      '/api/v1/subscriptions/schedule'
+    ),
   updateTrackSchedule: (
-    payload: TrackSchedule[] | { schedules: TrackSchedule[]; enabled?: boolean }
+    payload: TrackSchedule[] | { schedules: TrackSchedule[]; enabled?: boolean; auto_find?: boolean }
   ) => {
     const body = Array.isArray(payload) ? { schedules: payload } : payload;
-    return request<{ schedules: TrackSchedule[]; enabled?: boolean }>('/api/v1/subscriptions/schedule', {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    });
+    return request<{ schedules: TrackSchedule[]; enabled?: boolean; auto_find?: boolean }>(
+      '/api/v1/subscriptions/schedule',
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }
+    );
   },
 
   deleteLibraryItem: (id: number, deleteCloud = false) =>
