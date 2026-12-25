@@ -81,6 +81,12 @@ data class MediaItem(
     val episodes: List<MediaEpisode>
 ) : Serializable
 
+data class SkipMarks(
+    val mediaKey: String = "",
+    val introSec: Double = 0.0,
+    val outroSec: Double = 0.0
+)
+
 data class WatchHistoryItem(
     val id: Long,
     val mediaKey: String,

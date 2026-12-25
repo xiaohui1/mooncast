@@ -56,6 +56,27 @@
             style="@style/ControlActionText"
             android:text="@string/player_loop" />
 
+        <TextView
+            android:id="@+id/btn_skip_intro"
+            style="@style/ControlActionText"
+            android:text="@string/player_skip_intro"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
+        <TextView
+            android:id="@+id/btn_skip_outro"
+            style="@style/ControlActionText"
+            android:text="@string/player_skip_outro"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
+        <TextView
+            android:id="@+id/btn_skip_clear"
+            style="@style/ControlActionText"
+            android:text="@string/player_skip_clear"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
         <View
             android:layout_width="0dp"
             android:layout_height="0dp"

@@ -130,6 +130,29 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getInt(KEY_SKIP_OUTRO, 0).coerceAtLeast(0)
         set(value) = plainPrefs.edit().putInt(KEY_SKIP_OUTRO, value.coerceAtLeast(0)).apply()
 
+    /** 按影片/媒体键缓存片头片尾秒数，登录后还会与服务端 /api/v1/skipmarks 同步。 */
+    fun getLocalSkipMarks(mediaKey: String): Pair<Double, Double> {
+        val key = mediaKey.trim()
+        if (key.isEmpty()) return 0.0 to 0.0
+        val raw = plainPrefs.getString("$KEY_SKIP_MARKS_PREFIX$key", "") ?: ""
+        if (raw.isBlank()) return 0.0 to 0.0
+        val parts = raw.split(",")
+        val intro = parts.getOrNull(0)?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val outro = parts.getOrNull(1)?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        return intro to outro
+    }
+
+    fun setLocalSkipMarks(mediaKey: String, introSec: Double, outroSec: Double) {
+        val key = mediaKey.trim()
+        if (key.isEmpty()) return
+        plainPrefs.edit()
+            .putString(
+                "$KEY_SKIP_MARKS_PREFIX$key",
+                "${introSec.coerceAtLeast(0.0)},${outroSec.coerceAtLeast(0.0)}"
+            )
+            .apply()
+    }
+
     var subtitleOffsetMs: Long
         get() = plainPrefs.getLong(KEY_SUB_OFFSET, 0L)
         set(value) = plainPrefs.edit().putLong(KEY_SUB_OFFSET, value).apply()
@@ -232,6 +255,7 @@ class PrefsStore(context: Context) {
         private const val KEY_SPEED = "playback_speed"
         private const val KEY_SKIP_INTRO = "skip_intro_sec"
         private const val KEY_SKIP_OUTRO = "skip_outro_sec"
+        private const val KEY_SKIP_MARKS_PREFIX = "skip_marks_"
         private const val KEY_SUB_OFFSET = "subtitle_offset_ms"
         private const val KEY_HDMI_PASSTHROUGH = "hdmi_passthrough"
         private const val KEY_AUDIO_KEYWORD = "preferred_audio_keyword"

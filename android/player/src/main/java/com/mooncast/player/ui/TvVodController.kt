@@ -56,6 +56,7 @@ class TvVodController(
     private val actionViews: List<View> by lazy {
         listOfNotNull(
             btnKernel, btnDecode, btnSpeed, btnAspect, btnRefresh, btnLoop,
+            btnSkipIntro, btnSkipOutro, btnSkipClear,
             btnQuality, btnSubtitle, btnAudio, btnVideo, btnEpisode
         )
     }
@@ -75,6 +76,11 @@ class TvVodController(
         btnSpeed = root.findViewById(R.id.btn_speed)
         btnAspect = root.findViewById(R.id.btn_aspect)
         btnLoop = root.findViewById(R.id.btn_loop)
+        btnSkipIntro = root.findViewById(R.id.btn_skip_intro)
+        btnSkipOutro = root.findViewById(R.id.btn_skip_outro)
+        btnSkipClear = root.findViewById(R.id.btn_skip_clear)
+        btnSkipIntro?.visibility = View.VISIBLE
+        btnSkipOutro?.visibility = View.VISIBLE
         controlTop = root.findViewById(R.id.control_top)
         controlBottom = root.findViewById(R.id.control_bottom)
         applyWindowInsets(root)
@@ -230,6 +236,13 @@ class TvVodController(
         return false
     }
 
+    override fun showHint(text: String) {
+        txtGesture.text = text
+        txtGesture.isVisible = true
+        handler.removeCallbacks(hideGesture)
+        handler.postDelayed(hideGesture, 1200)
+    }
+
     private fun seekByKey(deltaMs: Long, event: KeyEvent) {
         if (!hudVisible) setHudVisible(true)
         val multiplier = if (event.repeatCount > 0) 3 else 1
@@ -250,6 +263,9 @@ class TvVodController(
         btnAspect?.setOnClickListener { cycleAspect() }
         btnRefresh.setOnClickListener { callbacks?.onRefresh() }
         btnLoop?.setOnClickListener { toggleLoop() }
+        btnSkipIntro?.setOnClickListener { callbacks?.onSkipIntro() }
+        btnSkipOutro?.setOnClickListener { callbacks?.onSkipOutro() }
+        btnSkipClear?.setOnClickListener { callbacks?.onClearSkipMarks() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }

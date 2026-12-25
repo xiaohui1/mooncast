@@ -141,6 +141,13 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var previewDestroyedSent: Boolean = false
     private var exitInProgress: Boolean = false
 
+    private var skipIntroSec: Double = 0.0
+    private var skipOutroSec: Double = 0.0
+    private var skipMarksRevision: Long = 0L
+    private var skipMarksJob: Job? = null
+    private var skipIntroSkippedKey: String = ""
+    private var skipOutroSkippedKey: String = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -184,6 +191,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             ?: playInfo?.fileName.orEmpty()
         val kernel = selectPlaybackKernel(hintName, launchArgs.title)
         initEngine(kernel)
+        loadSkipMarks()
         if (launchArgs.mode == "room" && launchArgs.roomId.isNotBlank()) {
             startRoomSync()
         }
@@ -670,6 +678,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             currentEpisodeName = targetEpName
         }
         currentFid = plan.initialCurrentFid
+        skipIntroSkippedKey = ""
+        skipOutroSkippedKey = ""
         appliedAutoAudioPref = false
         retriedCurrentStream = false
         decoderFallbackToMpvTried = false
@@ -1182,6 +1192,143 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     override fun onNext() {
         if (hasNext()) switchToEpisode(currentIndex + 1)
+    }
+
+    // ---- 片头 / 片尾自动跳过（TV 端 HUD 可设置，登录后与服务端同步） ----
+
+    private fun skipMarkMediaKey(): String {
+        val raw = launchArgs.mediaKey.trim()
+        if (raw.startsWith("preview:") && launchArgs.shareUrl.isNotBlank()) {
+            return "share:${launchArgs.shareUrl.trim()}"
+        }
+        return raw
+    }
+
+    private fun currentSkipEpisodeKey(): String =
+        "$currentIndex:$currentFid:$currentEpisodeName"
+
+    private fun loadSkipMarks() {
+        if (!BuildConfig.IS_TV) return
+        val key = skipMarkMediaKey()
+        if (key.isBlank()) return
+        val (localIntro, localOutro) = prefs.getLocalSkipMarks(key)
+        applySkipMarks(localIntro, localOutro)
+        if (prefs.authToken.isBlank()) return
+        val rev = skipMarksRevision
+        skipMarksJob?.cancel()
+        skipMarksJob = lifecycleScope.launch {
+            val remote = runCatching { api.getSkipMarks(key) }.getOrNull() ?: return@launch
+            if (rev != skipMarksRevision) return@launch
+            applySkipMarks(remote.introSec, remote.outroSec)
+            prefs.setLocalSkipMarks(key, remote.introSec, remote.outroSec)
+        }
+    }
+
+    private fun applySkipMarks(introSec: Double, outroSec: Double) {
+        skipIntroSec = introSec.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        skipOutroSec = outroSec.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        hud?.setSkipMarks(skipIntroSec, skipOutroSec)
+    }
+
+    private fun saveSkipMarks(introSec: Double, outroSec: Double, hint: String) {
+        skipMarksRevision++
+        applySkipMarks(introSec, outroSec)
+        val key = skipMarkMediaKey()
+        if (key.isNotBlank()) {
+            prefs.setLocalSkipMarks(key, skipIntroSec, skipOutroSec)
+            if (prefs.authToken.isNotBlank()) {
+                val i = skipIntroSec
+                val o = skipOutroSec
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    runCatching { api.upsertSkipMarks(key, i, o) }
+                        .onFailure { err ->
+                            DiagnosticLog.w("skip", "upsertSkipMarks failed: ${err.message}")
+                        }
+                }
+            }
+        }
+        showPlayerHint(hint)
+    }
+
+    private fun showPlayerHint(text: String) {
+        if (BuildConfig.IS_TV) {
+            hud?.showHint(text)
+        } else {
+            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun formatSkipClock(sec: Double): String {
+        val total = kotlin.math.round(sec).toLong().coerceAtLeast(0L)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(java.util.Locale.US, "%d:%02d", m, s)
+        }
+    }
+
+    override fun onSkipIntro() {
+        val posSec = (engine?.getCurrentPositionMs() ?: 0L) / 1000.0
+        val intro = kotlin.math.round(posSec).toDouble().coerceAtLeast(0.0)
+        val msg = getString(com.mooncast.player.R.string.player_skip_intro_set_toast, formatSkipClock(intro))
+        saveSkipMarks(intro, skipOutroSec, msg)
+    }
+
+    override fun onSkipOutro() {
+        val durationMs = engine?.getDurationMs() ?: 0L
+        if (durationMs <= 0L) {
+            showPlayerHint(getString(com.mooncast.player.R.string.player_skip_no_duration))
+            return
+        }
+        val posMs = (engine?.getCurrentPositionMs() ?: 0L).coerceIn(0L, durationMs)
+        val tail = kotlin.math.round((durationMs - posMs) / 1000.0).toDouble().coerceAtLeast(0.0)
+        // 当前这一集正在设置位置，不立刻切走；从下一集开始自动跳过片尾
+        skipOutroSkippedKey = currentSkipEpisodeKey()
+        val msg = getString(com.mooncast.player.R.string.player_skip_outro_set_toast, formatSkipClock(tail))
+        saveSkipMarks(skipIntroSec, tail, msg)
+    }
+
+    override fun onClearSkipMarks() {
+        skipIntroSkippedKey = ""
+        skipOutroSkippedKey = ""
+        saveSkipMarks(0.0, 0.0, getString(com.mooncast.player.R.string.player_skip_cleared_toast))
+    }
+
+    override fun onPlaybackProgress(positionMs: Long, durationMs: Long) {
+        if (!BuildConfig.IS_TV) return
+        if (exitInProgress || episodeLoadJob?.isActive == true) return
+        if (durationMs <= 0L) return
+        val player = engine ?: return
+        val epKey = currentSkipEpisodeKey()
+
+        if (skipIntroSec > 5.0) {
+            val introMs = (skipIntroSec * 1000.0).toLong()
+            if (positionMs <= 5_000L &&
+                positionMs < introMs - 1_500L &&
+                skipIntroSkippedKey != epKey
+            ) {
+                skipIntroSkippedKey = epKey
+                player.seekTo(introMs)
+                showPlayerHint(getString(com.mooncast.player.R.string.player_skip_intro_done_hint))
+                return
+            }
+        }
+
+        if (hasNext() && skipOutroSec > 5.0 && durationMs > 60_000L) {
+            val outroMs = (skipOutroSec * 1000.0).toLong()
+            val remaining = durationMs - positionMs
+            if (remaining <= outroMs &&
+                remaining > 1_500L &&
+                skipOutroSkippedKey != epKey
+            ) {
+                skipOutroSkippedKey = epKey
+                showPlayerHint(getString(com.mooncast.player.R.string.player_skip_outro_done_hint))
+                switchToEpisode(currentIndex + 1)
+            }
+        }
     }
 
     private fun showQualityPicker() {
