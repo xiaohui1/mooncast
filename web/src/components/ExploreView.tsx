@@ -15,6 +15,7 @@ import {
   Clock,
   ShieldCheck,
   X,
+  Link2,
 } from 'lucide-react';
 import { api, ApiError, formatBytes } from '../api';
 import { useViewport } from '../hooks/useViewport';
@@ -62,6 +63,50 @@ const SEARCH_PAGE_LIMIT = 20;
 const AUTO_FILL_DELAY_MS = 300;
 const MAX_HISTORY_ITEMS = 20;
 const EMPTY_FILES: ShareFileItem[] = [];
+const MANUAL_SOURCE = '手动添加';
+
+function parseManualShareInput(raw: string, pwdInput: string): { url: string; pwd: string } {
+  const text = raw.trim();
+  let url = '';
+  const urlMatch = text.match(/https?:\/\/[^\s，,。；;）)]+/i);
+  if (urlMatch) {
+    url = urlMatch[0];
+  } else {
+    const token = text.split(/\s+/)[0] || '';
+    if (/pan\.quark\.cn\//i.test(token)) url = `https://${token.replace(/^\/+/, '')}`;
+  }
+  url = url.replace(/[.,，。；;）)]+$/, '');
+  let pwd = pwdInput.trim();
+  if (!pwd) {
+    const fromText = text.match(/(?:提取码|密码|访问码|pwd)\s*[:：=]?\s*([A-Za-z0-9]{4})/i);
+    const fromQuery = url.match(/[?&]pwd=([A-Za-z0-9]{4})/i);
+    pwd = fromText?.[1] || fromQuery?.[1] || '';
+  }
+  return { url, pwd };
+}
+
+function deriveManualTitle(rawTitle: string, files: ShareFileItem[]): string {
+  const title = rawTitle.trim();
+  if (title) return title;
+  const firstVideo = files.find((f) => f.is_video && f.file_name);
+  if (firstVideo?.file_name) return firstVideo.file_name.replace(/\.[^.]+$/, '');
+  return '手动添加的分享';
+}
+
+function formatNowLabel(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function deriveManualTags(title: string, files: ShareFileItem[]): string[] {
+  const text = `${title} ${files.map((f) => f.file_name).join(' ')}`;
+  const tags: string[] = [];
+  if (/4k|2160p/i.test(text)) tags.push('4K');
+  if (/杜比|dolby|\bdv\b/i.test(text)) tags.push('杜比');
+  if (/hdr/i.test(text)) tags.push('HDR');
+  return tags;
+}
 
 const SEARCH_STAGE_STEPS = [
   { label: '聚合片源', text: '正在聚合全网影视片源…' },
@@ -460,6 +505,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [collectingKey, setCollectingKey] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resultFilter, setResultFilter] = useState<SearchResultFilter>('all');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualUrl, setManualUrl] = useState('');
+  const [manualPwd, setManualPwd] = useState('');
+  const [manualParsing, setManualParsing] = useState(false);
 
   const historyStorageKey = useMemo(
     () => `mooncast.search_history.u_${user.authenticated && user.id ? user.id : 'guest'}`,
@@ -663,6 +712,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   useBackHandler(Boolean(expandedURL), () => setExpandedURL(null));
   useBackHandler(historyOpen, () => setHistoryOpen(false));
   useBackHandler(Boolean(guestLimitModal), () => setGuestLimitModal(null));
+  useBackHandler(manualOpen, () => {
+    if (!manualParsing) setManualOpen(false);
+  });
 
   const formatQuarkCopyText = (url: string, pwd?: string) => {
     const cleanPwd = (pwd || '').trim();
@@ -1056,6 +1108,85 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     [dropDeadIfMatched, guestSearchBlocked, onNotify, onOpenAuth]
   );
 
+  const openManualDialog = useCallback(() => {
+    if (guestSearchBlocked) {
+      onNotify('管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
+      onOpenAuth();
+      return;
+    }
+    setManualOpen(true);
+  }, [guestSearchBlocked, onNotify, onOpenAuth]);
+
+  const handleManualParse = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (manualParsing) return;
+    if (guestSearchBlocked) {
+      onNotify('管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
+      onOpenAuth();
+      return;
+    }
+    const { url, pwd } = parseManualShareInput(manualUrl, manualPwd);
+    if (!url) {
+      onNotify('请粘贴有效的夸克分享链接', 'error');
+      return;
+    }
+    setManualParsing(true);
+    try {
+      const res = await api.inspectShare(url, pwd);
+      const files = res.files || [];
+      const hasVideo = files.some((f) => f.is_video);
+      const hasDir = files.some((f) => f.is_dir);
+      if (files.length === 0) {
+        onNotify('分享目录为空或未解析到任何文件', 'error');
+        return;
+      }
+      if (!hasVideo && !hasDir) {
+        onNotify('该分享链接不含可播放视频文件', 'error');
+        return;
+      }
+      const title = deriveManualTitle(res.title || '', files);
+      const videos = files.filter((f) => f.is_video);
+      const totalSize = videos.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+      const manualItem: SearchItem = {
+        url,
+        password: pwd,
+        title,
+        source: MANUAL_SOURCE,
+        datetime: formatNowLabel(),
+        tags: deriveManualTags(title, files),
+        score: 0,
+        episode_count: videos.length > 0 ? videos.length : undefined,
+        share_size: totalSize > 0 ? totalSize : undefined,
+        unit_size_bytes:
+          totalSize > 0 && videos.length > 0 ? Math.round(totalSize / videos.length) : undefined,
+        verified: true,
+      };
+      setInspectedFiles((prev) => ({ ...prev, [url]: files }));
+      setExpandedURL(url);
+      setItems((prev) => [manualItem, ...prev.filter((it) => it.url !== url)]);
+      setHasSearched(true);
+      setResultFilter('all');
+      setManualOpen(false);
+      setManualUrl('');
+      setManualPwd('');
+      onNotify(
+        hasVideo
+          ? `已解析「${title}」，已加入结果列表`
+          : '已解析到子目录，展开后可继续查看视频文件'
+      );
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.errCode === 'guest_search_disabled') {
+        onNotify(err.message || '管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
+        setManualOpen(false);
+        onOpenAuth();
+        return;
+      }
+      onNotify(err instanceof Error ? err.message : '解析分享链接失败', 'error');
+    } finally {
+      setManualParsing(false);
+    }
+  };
+
   const handlePreview = useCallback(
     async (
       item: SearchItem,
@@ -1085,13 +1216,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           title_hint: fileTitle || item.title,
         });
         const activeSearchKw = activeQueryRef.current.trim();
+        const isManualItem = item.source === MANUAL_SOURCE;
         onOpenTheater({
           prepared,
           siblingVideos: sibVideos,
           siblingSubtitles: sibSubs,
-          folderName: activeSearchKw || folderName || item.title,
+          folderName: isManualItem ? folderName || item.title : activeSearchKw || folderName || item.title,
           folderPath: folderCtx?.folderPath,
-          posterPath: activeSearchPosterUrlRef.current || undefined,
+          posterPath: isManualItem ? undefined : activeSearchPosterUrlRef.current || undefined,
           preferredSubtitleName: folderCtx?.preferredSubtitleName,
           preferredSubtitleFid: folderCtx?.preferredSubtitleFid,
         });
@@ -1255,6 +1387,17 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </MacButton>
                   </div>
                 </form>
+
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={openManualDialog}
+                    className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    已有夸克分享链接？手动解析添加
+                  </button>
+                </div>
 
                 {guestSearchBlocked && (
                   <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -1450,6 +1593,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       后台补齐更多资源中… 已就绪 {items.length} 条
                     </span>
                   )}
+                  <MacButton size="sm" onClick={openManualDialog} disabled={searching}>
+                    <Link2 className="w-3.5 h-3.5" />
+                    手动解析
+                  </MacButton>
                   <MacButton size="sm" onClick={() => runSearch(query, true)} disabled={searching}>
                     <RefreshCw className={`w-3.5 h-3.5 ${searching ? 'animate-spin' : ''}`} />
                     刷新
@@ -1639,8 +1786,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             )}
 
             {!searching && !autoFilling && items.length === 0 && (
-              <div className="bento-card rounded-3xl py-16 text-center text-[14px] text-[var(--text-secondary)]">
-                未找到相关夸克资源，可尝试更换关键词或点击刷新
+              <div className="bento-card rounded-3xl py-16 px-4 text-center space-y-3 text-[14px] text-[var(--text-secondary)]">
+                <p>未找到相关夸克资源，可尝试更换关键词或点击刷新</p>
+                <MacButton variant="primary" size="sm" onClick={openManualDialog}>
+                  <Link2 className="w-3.5 h-3.5" />
+                  已有分享链接？手动解析添加
+                </MacButton>
               </div>
             )}
 
@@ -1733,6 +1884,89 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 )}
               </div>
             )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {manualOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => {
+              if (!manualParsing) setManualOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 8 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-3xl glass-sheet border border-[var(--border-hairline)] p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
+                  <Link2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-bold">手动解析夸克分享</h3>
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                    粘贴分享链接（可一并粘贴提取码文字），解析后会和搜片结果一样支持展开选集、预览和收藏。
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleManualParse} className="space-y-3">
+                <label className="block space-y-1.5">
+                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">夸克分享链接</span>
+                  <textarea
+                    value={manualUrl}
+                    onChange={(e) => setManualUrl(e.target.value)}
+                    rows={3}
+                    autoFocus
+                    placeholder="https://pan.quark.cn/s/... 提取码: xxxx"
+                    className="w-full resize-none rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-3.5 py-2.5 text-[13px] outline-none focus:ring-2 focus:ring-[#2563EB]/45 transition-shadow"
+                  />
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">提取码（可选）</span>
+                  <input
+                    type="text"
+                    value={manualPwd}
+                    onChange={(e) => setManualPwd(e.target.value)}
+                    placeholder="如 abcd（未填时会自动从上方文字识别）"
+                    className="w-full rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-hairline)] px-3.5 py-2.5 text-[13px] outline-none focus:ring-2 focus:ring-[#2563EB]/45 transition-shadow"
+                  />
+                </label>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <MacButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={manualParsing}
+                    onClick={() => setManualOpen(false)}
+                  >
+                    取消
+                  </MacButton>
+                  <MacButton type="submit" variant="primary" size="sm" disabled={manualParsing}>
+                    {manualParsing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        正在解析...
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3.5 h-3.5" />
+                        解析并加入列表
+                      </>
+                    )}
+                  </MacButton>
+                </div>
+              </form>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
